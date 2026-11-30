@@ -147,3 +147,26 @@ test('target gate cannot cite impact plan alone instead of actual passing attemp
   const r=call(base,['gate','--dir',fb,'--gate','target','--status','PASS','--attempt','001','--evidence','impact/plan.json','--summary','No actual observed result']);
   assert.equal(r.code,'GATE_EVIDENCE_MISSING');
 }));
+
+test('freshly copied JUnit report with an old suite timestamp is stale',()=>sandbox(async base=>{
+  const {fb}=await fixture(base);
+  assert.equal(call(base,['exec','--dir',fb,'--',process.execPath,'-e','']).exit,0);
+  const xml=join(base,'cached.xml');
+  await writeFile(xml,'<testsuite tests="1" failures="0" errors="0" timestamp="2000-01-01T00:00:00Z"><testcase name="cached"/></testsuite>');
+  assert.equal(gate(base,fb,'existing-tests',['--attempt','001','--test','unit1','--test-report',xml]).code,'TEST_REPORT_STALE');
+}));
+test('Gradle-backed regression cannot use a green command without test reports',()=>sandbox(async base=>{
+  const {fb}=await fixture(base);
+  assert.equal(call(base,['exec','--dir',fb,'--',process.execPath,'-e','console.log("> Task :app:testDebugUnitTest FROM-CACHE")']).exit,0);
+  assert.equal(gate(base,fb,'regression',['--attempt','001','--scenario','B','--scenario','C']).code,'TEST_REPORT_REQUIRED');
+}));
+test('cannot register a new PASS using an attempt from an older source state',()=>sandbox(async base=>{
+  const git=(...args)=>spawnSync('git',args,{cwd:base,encoding:'utf8'});
+  assert.equal(git('init','-q').status,0);
+  await writeFile(join(base,'app.kt'),'class App\n');
+  git('add','app.kt');assert.equal(git('-c','user.email=test@example.com','-c','user.name=Test','commit','-qm','baseline').status,0);
+  const {fb,planPath}=await fixture(base);
+  assert.equal(run(base,fb,planPath).exit,0);
+  await writeFile(join(base,'app.kt'),'class App { fun newThing() = 1 }\n');
+  assert.equal(gate(base,fb,'target',['--attempt','001']).code,'STALE_ATTEMPT');
+}));

@@ -13,7 +13,7 @@ node "$JOURNAL" start --dir "$FB" --skill tap-fix --task "Reported issue / user 
 node "$JOURNAL" event --dir "$FB" --type observation --summary "Original expected behavior and actual failure; exact reproduction conditions"
 ```
 
-Use `--skill tap-check` for feature acceptance. `start` refuses to overwrite a case. `feedback.zip` is generated after every completed journal operation and **never uploaded automatically**.
+Use `--skill tap-check` for feature acceptance. `start` refuses to overwrite a case. `feedback.zip` is generated at start, finish, and explicit `export`; ordinary operations persist journal, summaries and evidence without recompressing the archive. Responses expose `zipCurrent` (journal checkpoint freshness, not proof against external file tampering). **Never uploaded automatically.**
 
 ## Record build/install and identity
 
@@ -118,7 +118,7 @@ Use `start --device SERIAL` whenever the user named a device. All device attempt
 
 ## User handoff and privacy
 
-After every attempt, the user may inspect `<FB>/summary.md` and `<FB>/feedback.zip`; `timeline.jsonl` tracks events and actions, with all earlier failed attempts retained. **The agent must give the user the ZIP path even when FINISH fails**, and explain why the evidence is incomplete. Review and redact credentials, tokens, personal messages, screenshots, logs, patches and script source before sharing. ZIP creation stays local and applies a 32 MB/file, 70 MB uncompressed total size limit; see `zip-omissions.txt`.
+After every attempt, the user may inspect `<FB>/summary.md` and the raw evidence; run `node "$JOURNAL" export --dir "$FB"` to refresh the open-case ZIP before sharing; `timeline.jsonl` tracks events and actions, with all earlier failed attempts retained. **The agent must give the user the ZIP path even when FINISH fails**, and explain why the evidence is incomplete. Review and redact credentials, tokens, personal messages, screenshots, logs, patches and script source before sharing. ZIP creation stays local and applies a 32 MB/file, 70 MB uncompressed total size limit; see `zip-omissions.txt`.
 
 ### v3.6 Oracle and ZIP integrity
 
@@ -133,3 +133,11 @@ Custom `scenario-results.json` v2 requires actual measured equals assertions **a
 ```
 
 The assertion's `actual` must equal the corresponding saved measurement; both must equal `expected`. The Gate verifies attachment paths and digests, and refuses missing/mismatched values (`CUSTOM_OBSERVATION_MISMATCH`). It records `verificationSources` as `runner-step` or `external-measurements` with an `external-script` attestation label. V1 string-only passes are refused. **This guards against inconsistent self-reports, not a malicious or logically incorrect custom script**; the underlying observation is still external, not independently evaluated UI truth.
+
+## v3.7 feedback review
+
+Record `runtime-context.json` automatically at start; it identifies installed Skill and script bytes, not npm/CI provenance. Metrics distinguish incomplete attempts, recorded RED claims, cumulative attempt time, and declared phase time. Label expensive executions with `--phase build`, `--phase target-validation`, etc. For analysis outside a command, use paired `event --type phase-started|phase-finished --phase diagnosis --summary TEXT`. Record meaningful retries using `event --type retry-decision --attempt NNN --summary REASON --details CHANGED_INPUTS`. Do not manufacture timing or retry decisions.
+
+For essential outcomes, use `event --type assertion-evaluated --expectation ID --attempt NNN --evidence attempts/NNN/evidence/observed.json --strength direct|composite|proxy --status passed|failed|unverified --summary TEXT`. This links the Agent's claim and evidence hash to the current Oracle. `coverage.json` is an auditable projection, **not machine-enforced coverage**. An unmapped/proxy-only necessary outcome still calls for INCONCLUSIVE under the Skill policy.
+
+Default `review` export omits unreferenced raw Logcat files from ZIP, preserving originals locally and listing omissions. Attach any log required by a gate or assertion explicitly. `export --mode full` or `finish --mode full` includes unreferenced logs within the existing archive budget; it does not guarantee every byte fits. Confirmed RED evidence, selected attempt snapshots and assertion evidence references have priority. `export-metrics.json` records actual packaging duration and size locally, outside the ZIP (avoids self-referential measurements). If finish fails while the case remains open, export before delivering the feedback path. Finished cases cannot be re-exported or edited.

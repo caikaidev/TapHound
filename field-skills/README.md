@@ -91,3 +91,7 @@ node --test tests/*.test.mjs
 ```
 
 These tests validate local logic and simulated Mobile MCP; they **do not certify real Android, Appium or Mobile MCP behavior**. The Agent should provide `<project>/.taphound/feedback/<case-id>/feedback.zip` even for failures. Inspect `zip-manifest.json` for `status: complete`; a ZIP with omitted bulky screenshots or logs can remain structurally complete, but omitted material may still limit independent proof of a behavior. Never claim untested related scenarios are safe. Review/redact private messages, tokens, credentials, user data, source secrets, APK metadata and screenshots before sharing.
+
+### v3.7 feedback checkpoints
+
+Journal operations persist local evidence immediately. ZIP recompression is deferred to start, finish or explicit `feedback.mjs export --dir FB` while the case is open. `zipCurrent` indicates journal checkpoint freshness; `zip-manifest.json` separately reports omissions and critical evidence integrity. Default review exports retain gate/RED/assertion references and runner-linked artifacts; unreferenced raw Logcat stays local. Use `--mode full` at export/finish for budget-limited raw logs. Runtime identity, cumulative timing, and Agent-attested coverage are included; coverage is not independent semantic certification. Finalized cases remain immutable.

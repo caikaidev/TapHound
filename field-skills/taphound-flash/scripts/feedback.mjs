@@ -313,17 +313,34 @@ async function zipFeedback(dir,mode='review') {
   const currentGates=await readGates(dir);
   const requiredPaths=new Set();
   const selectedAttempts=new Set();
+  const expectedHashes=new Map();
+  const expectHash=(path,digest)=>{if(digest){const values=expectedHashes.get(path)??new Set();values.add(digest);expectedHashes.set(path,values);}};
   for(const g of Object.values(currentGates).filter(Boolean)){
-    for(const e of g.evidence??[])requiredPaths.add(e.path);
-    for(const r of g.reports??[])requiredPaths.add(r.saved);
+    for(const e of g.evidence??[]){requiredPaths.add(e.path);expectHash(e.path,e.sha256);}
+    for(const r of g.reports??[]){requiredPaths.add(r.saved);expectHash(r.saved,r.sha256);}
     for(const id of g.attempts??[])selectedAttempts.add(id);
   }
   for(const e of await events(dir)){
     if(['reproduction-confirmed','assertion-evaluated'].includes(e.type)&&e.attempt&&e.evidence){
-      selectedAttempts.add(e.attempt);requiredPaths.add(e.evidence.split(sep).join('/'));
+      const rel=e.evidence.split(sep).join('/');
+      selectedAttempts.add(e.attempt);requiredPaths.add(rel);expectHash(rel,e.evidenceSha256);
     }
   }
   for(const id of selectedAttempts){
+      // Runner result files refer to actual device artifacts, sometimes via absolute paths.
+      // Preserve their concrete dependencies instead of treating all raw logs as historical.
+      const evidenceRoot=join(dir,'attempts',id,'evidence');
+      for(const name of ['field-result.json','result.json']){
+        const result=await readJson(join(evidenceRoot,name)).catch(()=>null);
+        for(const [key,value] of Object.entries({...result?.evidence,...(result?.logcat?.path?{logcat:result.logcat.path}:{})})){
+          if(!['screenshot','hierarchy','crashLog','logcat'].includes(key)||typeof value!=='string')continue;
+          const target=resolve(evidenceRoot,value);
+          const rel=relative(evidenceRoot,target);
+          if(!rel||rel==='..'||rel.startsWith('..'+sep)||resolve(evidenceRoot,rel)!==target)continue;
+          const exists=await stat(target).then(x=>x.isFile()).catch(()=>false);
+          if(exists||key==='logcat'||(key==='screenshot'&&result.status==='passed'))requiredPaths.add(relative(dir,target).split(sep).join('/'));
+        }
+      }
       for(const name of ['attempt.json','apk-identity.json','git-before.json','git-after.json','oracle-manifest.json'])requiredPaths.add('attempts/'+id+'/'+name);
       for(const path of paths){
         const p=path.split(sep).join('/');
@@ -343,8 +360,14 @@ async function zipFeedback(dir,mode='review') {
     : 'No files omitted from feedback.zip.\n',{mode:0o600});
   const required=['manifest.json','summary.md','timeline.jsonl','index.json','metrics.json','coverage.json'];
   const journalSha256=sha(await readFile(join(dir,JSONL)));
-  const criticalMissing=[...new Set([...policy.criticalOmitted,...required.filter(name=>!policy.included.some(e=>e.path===name))])];
-  await writeFile(join(dir,'zip-manifest.json'),JSON.stringify({version:1,createdAt:now(),journalSha256,mode,status:criticalMissing.length?'incomplete':'complete',archiveStatus:policy.omitted.length||criticalMissing.length?'partial':'complete',verdictEvidenceStatus:criticalMissing.length?'incomplete':'complete',selection:'critical-first',included:policy.included.map(e=>e.path),omitted:policy.omitted,criticalMissing,uncompressedBytes:policy.bytes},null,2)+'\n',{mode:0o600});
+  const criticalChanged=[];
+  for(const [rel,digests] of expectedHashes){
+    if(!policy.included.some(e=>e.path.split(sep).join('/')===rel))continue;
+    const file=resolve(dir,rel);assertInside(dir,file);
+    const actual=sha(await readFile(file));if(digests.size!==1||!digests.has(actual))criticalChanged.push(rel);
+  }
+  const criticalMissing=[...new Set([...policy.criticalOmitted,...required.filter(name=>!policy.included.some(e=>e.path===name)),...criticalChanged])];
+  await writeFile(join(dir,'zip-manifest.json'),JSON.stringify({version:1,createdAt:now(),journalSha256,mode,status:criticalMissing.length?'incomplete':'complete',archiveStatus:policy.omitted.length||criticalMissing.length?'partial':'complete',verdictEvidenceStatus:criticalMissing.length?'incomplete':'complete',selection:'critical-first',included:policy.included.map(e=>e.path),omitted:policy.omitted,criticalMissing,criticalChanged,uncompressedBytes:policy.bytes},null,2)+'\n',{mode:0o600});
   const files=[...policy.included.map(x=>x.path),'zip-omissions.txt','zip-manifest.json'].sort();
   const local=[],central=[];let offset=0;
   for(const rel of files){
@@ -363,7 +386,7 @@ async function zipFeedback(dir,mode='review') {
   const tmp=join(dir,`.feedback.${randomUUID()}.tmp`);await writeFile(tmp,Buffer.concat([...local,directory,e]),{mode:0o600});await rename(tmp,join(dir,'feedback.zip'));
   const exportMetrics={schemaVersion:1,mode,journalSha256,packagingDurationMs:Math.round(performance.now()-packStarted),archiveBytes:(await stat(join(dir,'feedback.zip'))).size,criticalMissing};
   await atomicJson(join(dir,'export-metrics.json'),exportMetrics);
-  if(criticalMissing.length)throw fault('FEEDBACK_CORE_OMITTED',`Archive incomplete: mandatory evidence did not fit: ${criticalMissing.join(', ')}. Full evidence stays on disk.`);
+  if(criticalMissing.length)throw fault('FEEDBACK_CORE_OMITTED',`Archive incomplete: mandatory evidence missing, changed or did not fit: ${criticalMissing.join(', ')}. Full evidence stays on disk.`);
   return exportMetrics;
 }
 async function refresh(dir) { await summary(dir); }
@@ -396,7 +419,8 @@ async function event(o) {
     const {review,current}=await readOracleReview(o.dir);
     const id=o.flags.attempt;
     if(!review.expectations.some(e=>e.id===o.flags.expectation)||!/^\d{3,}$/.test(id??'')||!o.flags.evidence||!['direct','composite','proxy'].includes(o.flags.strength)||!['passed','failed','unverified'].includes(o.flags.status))throw fault('ASSERTION_EVENT_INVALID','Specify --expectation, --attempt, --evidence, --strength direct|composite|proxy, --status passed|failed|unverified');
-    await readJson(join(o.dir,'attempts',id,'attempt.json'));
+    const executed=await readJson(join(o.dir,'attempts',id,'attempt.json'));
+    if(executed.oracleReview?.sha256!==current.sha256)throw fault('ASSERTION_EVENT_INVALID','Assertion requires an attempt recorded under the current Oracle review');
     const source=resolve(o.dir,o.flags.evidence);assertInside(join(o.dir,'attempts',id),source);
     if(!(await stat(source)).isFile())throw fault('ASSERTION_EVENT_INVALID','Assertion evidence must be a file inside its attempt');
     await timeline(o.dir,{type:o.flags.type,expectation:o.flags.expectation,attempt:id,evidence:relative(o.dir,source),evidenceSha256:sha(await readFile(source)),oracleSha256:current.sha256,strength:o.flags.strength,assertionStatus:o.flags.status,summary:o.flags.summary});

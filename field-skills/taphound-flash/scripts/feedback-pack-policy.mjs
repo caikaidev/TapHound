@@ -2,7 +2,7 @@
 const normalized = path => path.replaceAll('\\', '/');
 export function archivePriority(path) {
   const p = normalized(path);
-  if (['manifest.json','summary.md','index.json','timeline.jsonl','zip-omissions.txt','zip-manifest.json'].includes(p)) return 0;
+  if (['manifest.json','summary.md','index.json','timeline.jsonl','zip-omissions.txt','zip-manifest.json','metrics.json','coverage.json','runtime-context.json'].includes(p)) return 0;
   if (/^gates\/[^/]+\.json$/.test(p) || /^impact\/(?:plan|current)\.json$/.test(p)
       || /^oracle\/(?:plan|current)\.json$/.test(p) || /^tests\/(?:discovery|execution-results)\.json$/.test(p)
       || p === 'verification-gaps.json') return 0;
@@ -16,14 +16,15 @@ export function archivePriority(path) {
 }
 export function selectForArchive(entries, limits={maxTotal:70*1024*1024,maxFile:32*1024*1024}) {
   const required=new Set((limits.requiredPaths??[]).map(normalized));
-  const priority=path=>required.has(normalized(path))?0:archivePriority(path);
+  const priority=path=>required.has(normalized(path))?-1:archivePriority(path);
   const ranked=[...entries].sort((a,b)=>priority(a.path)-priority(b.path)||a.path.localeCompare(b.path,'en'));
   const available=new Set(entries.map(e=>normalized(e.path)));
   const included=[],omitted=[],criticalOmitted=[...required].filter(p=>!available.has(p));
   let bytes=0;
   for (const file of ranked) {
     const critical=priority(file.path)<=1;
-    const reason=file.size>limits.maxFile?'per-file-limit':bytes+file.size>limits.maxTotal?'archive-budget':null;
+    const rawLog=/(?:^|\/)logcat(?:[-_.][^/]*)?\.(?:txt|log)$/i.test(normalized(file.path));
+    const reason=limits.mode==='review'&&rawLog&&!required.has(normalized(file.path))?'unreferenced-raw-log':file.size>limits.maxFile?'per-file-limit':bytes+file.size>limits.maxTotal?'archive-budget':null;
     if (reason) {omitted.push({...file,reason});if(critical)criticalOmitted.push(file.path);}
     else {included.push(file);bytes+=file.size;}
   }

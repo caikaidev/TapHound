@@ -319,6 +319,14 @@ export async function validateCompletion(dir,mode,git,attempts,events,deviceBind
     if(!claims.length)throw error('VERDICT_UNSUPPORTED','FIXED requires a confirmed RED reproduction');
     const red=attempts.find(a=>claims.some(e=>e.attempt===a.name)&&a.status==='failed'&&a.exitCode!==127&&a.type===green.type&&a.oracleSha256===green.oracleSha256);
     if(!red||Number(red.name)>=Number(greenId))throw error('VERDICT_UNSUPPORTED','FIXED requires preceding confirmed RED and target GREEN using the exact same frozen oracle');
+    const redClaims=claims.filter(e=>e.attempt===red.name);
+    let redEvidenceValid=false;
+    for(const claim of redClaims){
+      const path=resolve(dir,claim.evidence);requireInside(join(dir,'attempts',red.name),path);
+      const bytes=await readFile(path).catch(()=>null);
+      if(bytes&&(!claim.evidenceSha256||sha(bytes)===claim.evidenceSha256))redEvidenceValid=true;
+    }
+    if(!redEvidenceValid)throw error('GATE_EVIDENCE_CHANGED','Confirmed RED evidence was deleted or modified');
     if(red.oracleChangedDuringRun||green.oracleChangedDuringRun)throw error('VERDICT_UNSUPPORTED','RED/GREEN test oracle changed during execution');
     if(green.type==='command'&&!green.oracleFiles?.some(f=>f.available))throw error('VERDICT_UNSUPPORTED','FIXED via exec requires a saved script or explicit test source');
     if(green.type==='command'&&/gradlew|mvnw|npm|pnpm|yarn/i.test(green.command.join(' '))&&green.explicitOracleCount<1)throw error('VERDICT_UNSUPPORTED','Test wrapper requires explicit --oracle-file');

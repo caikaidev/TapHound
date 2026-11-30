@@ -248,7 +248,9 @@ describe("Field Skills installer integration", () => {
         await installer.installTo(name, join(root, ".agents", "skills", name), "field");
       }
       expect(await readFile(join(root, ".agents", "skills", "tap-check", "SKILL.md"), "utf8"))
-        .toContain("3.6-copy-ready");
+        .toContain("3.7-copy-ready");
+      expect(await readFile(join(root, ".agents", "skills", "tap-fix", "SKILL.md"), "utf8"))
+        .toContain("3.7-copy-ready");
       expect(await readFile(join(root, ".agents", "skills", "taphound-flash", "scripts", "feedback.mjs"), "utf8"))
         .toContain("feedback");
     } finally {

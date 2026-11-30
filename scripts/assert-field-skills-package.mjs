@@ -13,6 +13,8 @@ for (const name of ["tap-check", "tap-fix", "taphound-flash"]) {
 }
 for (const required of [
   "field-skills/taphound-flash/scripts/feedback.mjs",
+  "field-skills/taphound-flash/scripts/feedback-projections.mjs",
+  "field-skills/taphound-flash/scripts/artifact-binding.mjs",
   "field-skills/taphound-flash/scripts/field-runner.mjs",
   "dist/cli/main.js"
 ]) {

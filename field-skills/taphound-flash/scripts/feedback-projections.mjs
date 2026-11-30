@@ -1,0 +1,49 @@
+/** v3.7 feedback projections: observed facts, not inferred business success. */
+import { createHash } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import process from 'node:process';
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+export async function runtimeContext(scripts,skill){
+  const skillFile=await readFile(join(scripts,'..','..',skill,'SKILL.md')).catch(()=>null);
+  const files=[];
+  for(const name of (await readdir(scripts)).filter(x=>x.endsWith('.mjs')).sort()){
+    files.push({name,sha256:sha(await readFile(join(scripts,name)))});
+  }
+  return {schemaVersion:1,feedbackRevision:'3.7',skill,skillVersion:skillFile?.toString('utf8').match(/^\s*version:\s*["']?([^"'\r\n]+)["']?\s*$/m)?.[1]?.trim()??null,skillSha256:skillFile?sha(skillFile):null,runnerSha256:files.find(x=>x.name==='field-runner.mjs')?.sha256??null,scriptsSha256:sha(JSON.stringify(files)),scripts:files,nodeVersion:process.version,platform:process.platform,arch:process.arch};
+}
+const interval=(a,b)=>{const start=Date.parse(a),end=Date.parse(b);return Number.isFinite(start)&&Number.isFinite(end)&&end>=start?end-start:null;};
+export function feedbackMetrics(manifest,runs,events){
+  const terminal=runs.filter(r=>r.status!=='interrupted');
+  const measured=terminal.map(r=>interval(r.startedAt,r.finishedAt)).filter(x=>x!==null);
+  const counts={};const attemptPhaseMs={};
+  for(const r of runs){
+    counts[r.status]=(counts[r.status]??0)+1;
+    const d=interval(r.startedAt,r.finishedAt);
+    if(r.phase&&d!==null)attemptPhaseMs[r.phase]=(attemptPhaseMs[r.phase]??0)+d;
+  }
+  const phases={};const starts=new Map();let unmatchedPhaseEnds=0;
+  for(const e of events){
+    if(e.type==='phase-started'&&e.phase){
+      const pending=starts.get(e.phase)??[];pending.push(e.at);starts.set(e.phase,pending);
+    }else if(e.type==='phase-finished'&&e.phase){
+      const pending=starts.get(e.phase);const d=interval(pending?.shift(),e.at);
+      if(d===null)unmatchedPhaseEnds++;
+      else phases[e.phase]=(phases[e.phase]??0)+d;
+    }
+  }
+  const failureDomains={};
+  for(const r of terminal.filter(r=>r.status!=='passed')){
+    const key=r.failureDomain??'unknown';failureDomains[key]=(failureDomains[key]??0)+1;
+  }
+  const confirmedRedIds=new Set(events.filter(e=>e.type==='reproduction-confirmed').map(e=>e.attempt));
+  const elapsed=interval(manifest.createdAt,manifest.final?.finishedAt??events.at(-1)?.at??manifest.createdAt);
+  return {schemaVersion:1,totalDurationMs:elapsed,attemptCount:runs.length,terminalAttemptCount:terminal.length,incompleteAttemptCount:runs.length-terminal.length,statusCounts:counts,attemptDurationSumMs:measured.reduce((a,b)=>a+b,0),timedAttemptCount:measured.length,attemptPhaseMs,declaredPhaseDurationMs:phases,unmatchedPhaseStarts:[...starts.values()].reduce((n,x)=>n+x.length,0),unmatchedPhaseEnds,failureDomains,confirmedRedCount:runs.filter(r=>r.status==='failed'&&confirmedRedIds.has(r.name)).length,recordedRetryDecisions:events.filter(e=>e.type==='retry'||e.type==='retry-decision').length,oracleRegistrationCount:events.filter(e=>e.type==='oracle-review').length,verificationGapCount:events.filter(e=>e.type==='verification-gap').length,notes:['Attempt and phase durations are cumulative and may overlap; undeclared time is not attributed.','RED and retry counts describe recorded claims, not independent business proof.']};
+}
+export function coverageProjection(review,currentHash,events){
+  const records=events.filter(e=>e.type==='assertion-evaluated'&&e.oracleSha256===currentHash);
+  return {schemaVersion:1,oracleSha256:currentHash??null,source:'agent-attestation',machineEnforced:false,expectations:(review?.expectations??[]).map(e=>{
+    const assertions=records.filter(r=>r.expectation===e.id).map(({at,attempt,evidence,evidenceSha256,strength,assertionStatus,summary})=>({at,attempt,evidence,evidenceSha256,strength,status:assertionStatus,summary}));
+    return {id:e.id,scope:e.scope,when:e.when,then:e.then,confidence:e.confidence,status:assertions.length?'reported-not-independently-verified':'unmapped',assertions};
+  })};
+}

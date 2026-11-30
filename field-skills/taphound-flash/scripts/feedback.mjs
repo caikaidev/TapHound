@@ -13,6 +13,7 @@ import process from 'node:process';
 import {saveImpact, gate as recordGate, validateCompletion, readGates, codeFingerprint} from './regression-gates.mjs';
 import {discoverTests} from './test-discovery.mjs';
 import {selectForArchive} from './feedback-pack-policy.mjs';
+import {priorApkBinding} from './artifact-binding.mjs';
 import {saveOracleReview,readOracleReview} from './oracle-review.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -297,14 +298,31 @@ async function zipFeedback(dir) {
   const paths=(await listFiles(dir)).filter(name=>!['zip-omissions.txt','zip-manifest.json'].includes(name));
   const candidates=await Promise.all(paths.map(async path=>({path,size:(await stat(join(dir,path))).size})));
   // Reserve space for the pack report, and keep the original evidence locally.
-  const policy=selectForArchive(candidates,{maxFile:MAX_FILE_BYTES,maxTotal:MAX_ZIP_BYTES-128*1024});
+  const currentGates=await readGates(dir);
+  const requiredPaths=new Set();
+  for(const g of Object.values(currentGates).filter(Boolean)){
+    for(const e of g.evidence??[])requiredPaths.add(e.path);
+    for(const r of g.reports??[])requiredPaths.add(r.saved);
+    for(const id of g.attempts??[]){
+      for(const name of ['attempt.json','apk-identity.json','git-before.json','git-after.json','oracle-manifest.json'])requiredPaths.add('attempts/'+id+'/'+name);
+      for(const path of paths){
+        const p=path.split(sep).join('/');
+        if(p==='attempts/'+id+'/plan.snapshot.json'||p.startsWith('attempts/'+id+'/oracles/'))requiredPaths.add(p);
+      }
+    }
+  }
+  for(const kind of ['impact','oracle']){
+    const current=await readJson(join(dir,kind,'current.json')).catch(()=>null);
+    if(current?.versionPath)requiredPaths.add(current.versionPath);
+  }
+  const policy=selectForArchive(candidates,{maxFile:MAX_FILE_BYTES,maxTotal:MAX_ZIP_BYTES-128*1024,requiredPaths:[...requiredPaths]});
   const omissions=policy.omitted.map(e=>`${e.path} (${e.reason}, ${e.size} bytes)`);
   await writeFile(join(dir,'zip-omissions.txt'),omissions.length
     ? `Excluded from feedback.zip; files remain on disk:\n${omissions.join('\n')}\n`
     : 'No files omitted from feedback.zip.\n',{mode:0o600});
   const required=['manifest.json','summary.md','timeline.jsonl','index.json'];
   const criticalMissing=[...new Set([...policy.criticalOmitted,...required.filter(name=>!policy.included.some(e=>e.path===name))])];
-  await writeFile(join(dir,'zip-manifest.json'),JSON.stringify({version:1,createdAt:now(),status:criticalMissing.length?'incomplete':'complete',selection:'critical-first',included:policy.included.map(e=>e.path),omitted:policy.omitted,criticalMissing,uncompressedBytes:policy.bytes},null,2)+'\n',{mode:0o600});
+  await writeFile(join(dir,'zip-manifest.json'),JSON.stringify({version:1,createdAt:now(),status:criticalMissing.length?'incomplete':'complete',archiveStatus:policy.omitted.length||criticalMissing.length?'partial':'complete',verdictEvidenceStatus:criticalMissing.length?'incomplete':'complete',selection:'critical-first',included:policy.included.map(e=>e.path),omitted:policy.omitted,criticalMissing,uncompressedBytes:policy.bytes},null,2)+'\n',{mode:0o600});
   const files=[...policy.included.map(x=>x.path),'zip-omissions.txt','zip-manifest.json'].sort();
   const local=[],central=[];let offset=0;
   for(const rel of files){
@@ -434,7 +452,9 @@ async function commandRun(o) {
   if(input){try{planPackage=JSON.parse(input.toString('utf8')).packageName;}catch{}}
   const serial=selected || undefined;
   const packageName=o.flags.package || planPackage;
-  const apk=await devicePackageIdentity(serial,packageName,o.flags.apk,attempt);
+  const prior=await priorApkBinding(o.dir,number,serial,packageName);
+  const inheritedApk=packageName?prior?.apk?.path:undefined;
+  const apk=await devicePackageIdentity(serial,packageName,o.flags.apk??inheritedApk,attempt);
   const gitPatch=await snapshotPatch(attempt);
   const startedAt=now();const before=await captureGit(process.cwd(),o.dir);await atomicJson(join(attempt,'git-before.json'),before);
   const captureDevice=type==='command' && !!serial && !!packageName;
@@ -505,7 +525,7 @@ async function commandRun(o) {
   const oracleFilesAfter=type==='command'?await Promise.all(oracle.oracleFiles.filter(x=>x.available).map(async x=>{try{return {path:x.path,sha256:sha(await readFile(x.path))};}catch{return {path:x.path,sha256:null};}})):[];
   const oracleChangedDuringRun=oracleFilesAfter.some(x=>oracle.oracleFiles.find(y=>y.path===x.path)?.sha256!==x.sha256);
   const deviceEvidenceStatus=captureDevice?(preEvidence?.status==='complete'&&postEvidence?.status==='complete'&&logcatResult?.status==='captured'?'complete':'partial'):(type==='device'?'runner-managed':'notRequested');
-  const detail={schemaVersion:3,type,status,device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(runnerResult?.failure?{failure:runnerResult.failure}:{}),...(spawnError?{spawnError}:{})};
+  const detail={schemaVersion:3,type,status,deviceVerification:!!(type==='device'||deviceLike),device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(runnerResult?.failure?{failure:runnerResult.failure}:{}),...(spawnError?{spawnError}:{})};
   await writeFile(join(attempt,'attempt.json'),JSON.stringify(detail,null,2)+'\n',{flag:'wx'});
   await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:`${status} (exit ${code})`,...(detail.failure?{details:detail.failure.code??errText(detail.failure)}:{})});
   if(classification==='UNDETERMINED_FAILURE'||classification==='INCONCLUSIVE'||classification==='LOGCAT_EVIDENCE_UNAVAILABLE')

@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, readdir, stat, copyFile, rename } from 'node:fs/promises';
 import { join, relative, resolve, sep, basename } from 'node:path';
 import {readOracleReview} from './oracle-review.mjs';
+import {validateArtifactAttempt} from './artifact-binding.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const error = (code, message) => Object.assign(new Error(message), { code });
@@ -129,7 +130,17 @@ async function captureTestReports(dir, list, firstAttemptAt){
     if(!info?.isFile()||info.size>4*1024*1024)throw error('TEST_REPORT_MISSING',`Test report missing or too large: ${source}`);
     if(firstAttemptAt && info.mtimeMs < firstAttemptAt-1500)throw error('TEST_REPORT_STALE',`Test report predates the recorded test attempt: ${source}`);
     const bytes=await readFile(source), digest=sha(bytes);
-    const parsed=parseTestReport(bytes.toString('utf8'),source);
+    const text=bytes.toString('utf8');
+    const parsed=parseTestReport(text,source);
+    // A restored Gradle cache can have a fresh mtime but an old suite timestamp.
+    // Only compare unambiguous offset-bearing timestamps; other formats retain the mtime check.
+    if(parsed.format==='junit'&&firstAttemptAt){
+      for(const tag of text.matchAll(/<testsuite\b[^>]*>/g)){
+        const stamp=tag[0].match(/\btimestamp=["']([^"']+)["']/)?.[1];
+        if(stamp&&/(?:Z|[+-]\d{2}:?\d{2})$/i.test(stamp)&&Date.parse(stamp)<firstAttemptAt-1500)
+          throw error('TEST_REPORT_STALE', 'JUnit suite timestamp predates the recorded test attempt: '+source);
+      }
+    }
     const file=join(dir,'tests','reports',`${Date.now()}-${randomUUID().slice(0,8)}-${basename(path).replace(/[^\w.-]/g,'_')}`);
     await copyFile(source,file);
     results.push({...parsed,sha256:digest,saved:requireInside(dir,file)});
@@ -169,9 +180,34 @@ export async function gate(dir,input,git,deviceBinding){
   if(isPass&&!attached.some(e=>selected.some(id=>e.path.startsWith(`attempts/${id}/`))))throw error('GATE_EVIDENCE_MISSING','PASS gate needs evidence from the referenced passing attempt, not just a plan or agent note');
   if(isPass&&attempts.some(a=>a.status!=='passed'||a.oracleChangedDuringRun||a.apkAgreement==='mismatched'))throw error('GATE_ATTEMPT_FAILED','PASS gate requires successful attempts, unchanged test oracles and no APK mismatch');
   if(isPass&&deviceBinding && attempts.some(a=>a.device && a.device!==deviceBinding))throw error('DEVICE_CONFLICT','Gate attempt used a different device');
+  if(isPass){
+    for(let i=0;i<selected.length;i++){
+      await validateArtifactAttempt(dir,selected[i],attempts[i]);
+      if(fingerprint!==null){
+        for(const file of ['git-before.json','git-after.json']){
+          const snapshot=await readJson(join(dir,'attempts',selected[i],file)).catch(()=>null);
+          if(snapshot?.sourceSnapshotComplete===false||codeFingerprint(snapshot)!==fingerprint)
+            throw error('STALE_ATTEMPT','Attempt '+selected[i]+' did not execute against the current source snapshot');
+        }
+      }
+    }
+  }
   if(input.status==='NOT_APPLICABLE'&&input.gate==='target')throw error('GATE_INVALID','Target verification cannot be not-applicable');
   let reports=[];
   const verificationSources=[];
+  // One validator for machine test evidence regardless of the logical gate.
+  if(isPass&&(input.gate==='existing-tests'||(input.reports??[]).length)){
+    reports=await captureTestReports(dir,input.reports??[],Math.min(...attempts.map(x=>Date.parse(x.startedAt))));
+    if(!reports.length||reports.reduce((n,r)=>n+r.tests,0)===0||reports.some(r=>r.failures>0||r.passed===0))
+      throw error('TEST_REPORT_EMPTY','PASS needs a nonempty machine report with no failures and at least one passed test');
+  }
+  if(isPass&&input.gate==='regression'&&!reports.length){
+    for(const id of selected){
+      const stdout=await readFile(join(dir,'attempts',id,'stdout.txt'),'utf8').catch(()=>'');
+      if(/^\s*> Task :[^\r\n]*:?(?:test\w*UnitTest|test\w*AndroidTest|test)(?:\s|$)/mi.test(stdout))
+        throw error('TEST_REPORT_REQUIRED','Gradle test-backed regression requires actual --test-report evidence');
+    }
+  }
   if(input.gate==='existing-tests'){
     const relevant=plan.existingTests.filter(t=>t.required).map(t=>t.id);
     if(input.status==='NOT_APPLICABLE'){
@@ -190,8 +226,7 @@ export async function gate(dir,input,git,deviceBinding){
       if(missing.length)throw error('TEST_DISCOVERY_INCOMPLETE',`Test discovery did not cover changed source files: ${missing.join(', ')}`);
     }else if(isPass){
       if(relevant.some(id=>!(input.tests??[]).includes(id)))throw error('GATE_COVERAGE_MISSING',`Required existing tests not covered: ${relevant.filter(id=>!(input.tests??[]).includes(id)).join(', ')}`);
-      reports=await captureTestReports(dir,input.reports??[],Math.min(...attempts.map(x=>Date.parse(x.startedAt))));
-      if(!reports.length||reports.reduce((n,r)=>n+r.tests,0)===0||reports.some(r=>r.failures>0||r.passed===0))throw error('TEST_REPORT_EMPTY','Existing tests PASS needs a nonempty machine report with no failures and at least one passed test');
+
     }
   }
   if(input.gate==='regression'){
@@ -260,10 +295,16 @@ export async function validateCompletion(dir,mode,git,attempts,events,deviceBind
       const content=await readFile(file).catch(()=>undefined);
       if(!content||sha(content)!==e.sha256)throw error('GATE_EVIDENCE_CHANGED',`${key} gate evidence was deleted or modified`);
     }
+    for(const r of g.reports??[]){
+      const file=resolve(dir,r.saved);requireInside(dir,file);
+      const content=await readFile(file).catch(()=>undefined);
+      if(!content||sha(content)!==r.sha256)throw error('GATE_EVIDENCE_CHANGED',key+' gate test report was deleted or modified');
+    }
     if(g.status==='PASS'){
       for(const a of g.attempts){
         const actual=await readAttempt(dir,a);
         if(actual.status!=='passed'||actual.oracleChangedDuringRun||actual.apkAgreement==='mismatched')throw error('GATE_ATTEMPT_FAILED',`Gate ${key} attempt ${a} was not passed`);
+        await validateArtifactAttempt(dir,a,actual);
       }
     }
   }

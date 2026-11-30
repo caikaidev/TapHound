@@ -309,3 +309,17 @@ test('impact risks create reviewable timeline records and summary scope',async()
   assert.ok(eventRows.some(e=>e.type==='risk'&&e.riskId==='single-chat-no-data'&&e.blocking===false));
   assert.match(await read(home,'summary.md'),/Single chat had no historical messages/);
 }));
+
+test('local APK binding cannot be downgraded by omitting --apk',async()=>context(async dir=>{
+  const {home}=await prep(dir,'tap-check');
+  const fakeAdb=join(root,'fixtures','fake-feedback-adb.mjs');
+  const apk=join(dir,'app-debug.apk');await writeFile(apk,'FAKE APK BYTES');
+  const args=['exec','--dir',home,'--device','FAKE123','--package','dev.example.app'];
+  const cmd=['--',process.execPath,'-e',''];
+  assert.equal(invoke(dir,[...args,'--apk',apk,...cmd],{ADB:fakeAdb}).exit,0);
+  assert.equal(invoke(dir,[...args,...cmd],{ADB:fakeAdb}).exit,0);
+  const identity=JSON.parse(await read(home,'attempts/002/apk-identity.json'));
+  assert.equal(identity.apk.path,apk);
+  assert.equal(identity.agreement,'mismatched');
+  assert.equal(targetGate(dir,home,'002').code,'GATE_ATTEMPT_FAILED');
+}));

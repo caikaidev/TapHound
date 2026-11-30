@@ -1,3 +1,11 @@
+## Unreleased — Field Skills v3.7 candidate
+
+- Preserve local APK bindings across attempts; refuse unverified bound attempts at PASS gates.
+- Prioritize current Gate evidence and saved reports in feedback ZIPs; expose archive and verdict evidence completeness.
+- Validate machine test reports across gates; check unambiguous JUnit suite timestamps and recheck saved report hashes at finish.
+- Reject stale source attempts when recording PASS. Clarify semantic coverage and tap-check product-code boundaries.
+- See [v3.7 revision plan](docs/v3.7-revision-plan.md) for remaining P0/P1 work. No Skill name changes beyond the already-correct tap-check and tap-fix; no release certification.
+
 ## 0.2.0-dev.16 — 2026-11-22
 
 ### Fixed

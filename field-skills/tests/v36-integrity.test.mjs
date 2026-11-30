@@ -77,3 +77,13 @@ test('custom regression claims must bind actual/expected to separately attached 
  const wrongDevice=structuredClone(report);wrongDevice.scenarios[0].assertions[0].evidence='attempts/004/evidence/observed.json';
  assert.throws(()=>verifyCustomScenarioReport(wrongDevice,'003',attached),e=>e.code==='CUSTOM_ASSERTION_UNVERIFIED');
 });
+
+test('archive prioritizes a gate-referenced screenshot over historical logcat and reports missing evidence',()=>{
+  const gateEvidence='attempts/051/evidence/final.png';
+  const history='attempts/001/evidence/logcat.txt';
+  const chosen=selectForArchive([{path:history,size:12},{path:gateEvidence,size:8}],{maxTotal:12,maxFile:20,requiredPaths:[gateEvidence]});
+  assert.deepEqual(chosen.included.map(x=>x.path),[gateEvidence]);
+  assert.deepEqual(chosen.criticalOmitted,[]);
+  const missing=selectForArchive([],{maxTotal:12,maxFile:20,requiredPaths:[gateEvidence]});
+  assert.deepEqual(missing.criticalOmitted,[gateEvidence]);
+});

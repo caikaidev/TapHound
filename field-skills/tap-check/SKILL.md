@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools, optional mobile-mcp/Appium, ADB for source-derived Logcat and APK evidence; no TapHound CLI required.
 metadata:
   author: TapHound
-  version: "3.6-copy-ready"
+  version: "3.7-copy-ready"
 ---
 
 # tap-check — acceptance AND behavior preservation
@@ -30,6 +30,16 @@ This directory is copy-ready only alongside `../taphound-flash/`. Resolve shared
 - **Finish is the last write.** Before `finish PASS`, check the final Git HEAD/working-tree fingerprint, Oracle/Impact versions, all three gates, declared risks, and unresolved `verification-gap` events. Confirm that evidence and the report describe only scenarios actually exercised. The journal now writes Impact `risk` events and unknown/inconclusive attempt `verification-gap` events automatically; inspect them rather than treating every failed attempt as a product regression. A nonblocking gap may be disclosed with a scoped PASS only when the claimed behavior has independent positive evidence; a gap covering an essential behavior requires `INCONCLUSIVE` or `BLOCKED`.
 - **Never revise a finished case.** `feedback.mjs` returns `ALREADY_FINISHED` on all mutating commands after `finish`; `status` is read-only. Late requirements, a corrected Oracle, changed source/test files, or a newly discovered risk must be addressed in a **new unique case**, naming the previous case in the new task/event. Do not rewrite the old Oracle, Impact, Gate, verdict or ZIP. Do not reuse stale gates for a different HEAD, even for comment/test-literal changes; run the applicable verification again and record fresh gates.
 - **Separate verification strength from APK identity.** A local APK hash matching the installed APK does not prove it was built from the gated HEAD or from CI. Declare the build source/variant and unavailable log assertions in the final analysis. Do not claim CI artifact certification, full-chain logging, or release readiness on the strength of UI-only smoke evidence.
+
+## v3.7 trusted evidence (no new approval step)
+
+- A local APK binding is sticky for the same device/package. Supply the correct APK and package for device verification; omitting the APK reuses the last recorded path. An unverified or mismatched bound APK cannot support a PASS gate. For pure black-box testing without a local APK, explicitly identify the installed application and disclose the provenance limit. Build/install attempts are not acceptance evidence.
+- Map every essential Oracle expectation to actual assertions and their evidence before marking PASS/FIXED. Prefer direct business observations (e.g. request count for once-only reporting, rendered chat text for font scaling). A saved flag, log message, or UI setting alone is not proof of the downstream behavior. If evidence is insufficient, report INCONCLUSIVE and the specific uncovered expectation; never relax the requirement to match the available script.
+- Attach actual machine reports for test-backed regressions as well as existing tests (`--test-report`). Reuse the same valid test Attempt where it genuinely covers both gates; unknown cached results are not fresh proof. Check the original JUnit timestamp and retain the copied report.
+- For composite builds, record every participating repository and its source state; the automatic fingerprint currently covers the current Git root only. Do not assert complete workspace/build provenance when other source roots are untracked.
+- Test infrastructure adjustments must be recorded separately from product changes; no weakened assertions. Final gate-referenced evidence takes priority in the feedback archive. Inspect `zip-manifest.json` for `archiveStatus` and `verdictEvidenceStatus`.
+- Product business logic is read-only by default for tap-check. Repair automation, test initialization and test-only configuration as needed without changing acceptance expectations; use tap-fix if product changes are required.
+
 
 ## Shared reliability tools
 

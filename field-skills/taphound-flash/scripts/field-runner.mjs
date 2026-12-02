@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** TapHound portable field runner v3.6. Uses the bundled Flash ADB runner.
+/** TapHound portable field runner. Uses the bundled Flash ADB runner.
  *  Auto priority: mobile-mcp -> Appium -> bundled flash/ADB. Never switch after a test has begun.
  *  Node 22+; no required npm dependency (MCP protocol uses stdio JSON-RPC).
  */

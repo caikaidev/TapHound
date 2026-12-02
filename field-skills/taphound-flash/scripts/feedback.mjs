@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** TapHound v3.7 append-only local feedback journal and evidence packager.
+/** TapHound append-only local feedback journal and evidence packager.
  * No npm dependencies. Does not transmit any data; ZIP is local and may contain secrets.
  */
 import { spawn, execFile } from 'node:child_process';

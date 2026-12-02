@@ -245,12 +245,12 @@ describe("Field Skills installer integration", () => {
       const targets = names.map((name) => join(root, ".agents", "skills", name));
       await installer.checkConflicts("field", targets);
       for (const name of names) {
-        await installer.installTo(name, join(root, ".agents", "skills", name), "field");
+        const target = join(root, ".agents", "skills", name);
+        await installer.installTo(name, target, "field");
+        const document = await readFile(join(target, "SKILL.md"), "utf8");
+        const [frontmatter] = document.split(/\r?\n---(?:\r?\n|$)/, 1);
+        expect(frontmatter, name).toMatch(/^ {2}version: "3\.8-copy-ready"\r?$/m);
       }
-      expect(await readFile(join(root, ".agents", "skills", "tap-check", "SKILL.md"), "utf8"))
-        .toContain("3.7-copy-ready");
-      expect(await readFile(join(root, ".agents", "skills", "tap-fix", "SKILL.md"), "utf8"))
-        .toContain("3.7-copy-ready");
       expect(await readFile(join(root, ".agents", "skills", "taphound-flash", "scripts", "feedback.mjs"), "utf8"))
         .toContain("feedback");
     } finally {

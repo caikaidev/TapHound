@@ -5,10 +5,10 @@ description: >-
 compatibility: Node.js 22+, Android device/emulator; Mobile MCP/Appium/ADB for UI and ADB for optional Logcat checks. No TapHound CLI/install script.
 metadata:
   author: TapHound
-  version: "3.6-copy-ready"
+  version: "3.8-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.6
+# TapHound Flash — copy-ready UI + Logcat runner v3.8
 
 This is a standard Skill folder with `SKILL.md`, `scripts/` and optional `references/`, `templates/`. Copy **all three** TapHound Skill folders side by side to your Agent's skills directory. No installer; invoking a test runs the bundled Node script.
 

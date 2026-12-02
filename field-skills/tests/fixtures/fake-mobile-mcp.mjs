@@ -16,7 +16,7 @@ function call(name, args) {
       const elements = config.appearance && !clicked
         ? [{ identifier:'open', text:'Open', coordinates }]
         : [{ identifier:'result', text:'Hello', label:'Messages, 46 new notifications', enabled:!config.disabled, coordinates }];
-      return 'Found these elements on screen: ' + JSON.stringify(elements);
+      return 'Found these elements on screen: ' + JSON.stringify(config.elements ?? elements);
     }
     case 'mobile_click_on_screen_at_coordinates':
       clicked = true;

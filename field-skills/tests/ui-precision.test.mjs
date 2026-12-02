@@ -1,0 +1,271 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { coordinateMatches, coordinateTap, parseUiXml } from '../taphound-flash/scripts/ui-locator.mjs';
+import { observeUi, waitForTarget } from '../taphound-flash/scripts/ui-observation.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const scripts = join(here,'..','taphound-flash','scripts');
+const exec = promisify(execFile);
+const pkg = 'dev.taphound.demo';
+const serial = 'FAKE123';
+const fakeAdb = join(here,'fixtures','fake-adb.mjs');
+const handleKey = 'element-6066-11e4-a52e-4f735466cecf';
+const screenshot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WTn23wAAAAASUVORK5CYII=';
+const tapOpen = {action:'tap',target:{id:'open'}};
+const expectSaved = {action:'expect',target:{text:'Saved'}};
+const fresh = [tapOpen,{...expectSaved,newSinceAction:true}];
+
+async function workspace(t) {
+  const dir = await mkdtemp(join(tmpdir(),'tap-precision-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  return dir;
+}
+async function cli(dir, script, args, env) {
+  const options = {cwd:dir,env:{...process.env,ADB:fakeAdb,...env},timeout:20000};
+  try {
+    const {stdout} = await exec(process.execPath,[join(scripts,script),...args],options);
+    return {exit:0,body:JSON.parse(stdout)};
+  } catch (error) {
+    if (!Number.isInteger(error.code) || error.signal) throw error;
+    return {exit:error.code,body:JSON.parse(error.stdout)};
+  }
+}
+async function planFile(dir,steps) {
+  const path = join(dir,'plan.json');
+  await writeFile(path,JSON.stringify({version:1,packageName:pkg,activity:'.MainActivity',verificationMode:'smoke',steps}));
+  return path;
+}
+async function run(dir,backend,steps,env={}) {
+  const path = await planFile(dir,steps);
+  const out = join(dir,'out');
+  const result = await cli(dir,'field-runner.mjs',['run',path,'--backend',backend,'--device',serial,'--out',out],env);
+  assert.deepEqual(JSON.parse(await readFile(join(out,'field-result.json'),'utf8')),result.body);
+  return result;
+}
+function hierarchy(neighborX) {
+  return '<hierarchy><node package="'+pkg+'" bounds="[0,0][1080,2000]">' +
+    '<node resource-id="icon" clickable="true" bounds="[60,760][204,904]"/>' +
+    '<node text="OTP" clickable="true" bounds="['+neighborX+',796][917,868]"/></node></hierarchy>';
+}
+
+// Use a real HTTP session. The fixture controls observations before and after the single mutation.
+async function appium(t, {find,source,clickFails=false}) {
+  const calls = [];
+  let clicked = false;
+  const server = createServer(async (req,res)=>{
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const data = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+    const path = req.url.replace(/^\/session\/test/,'');
+    let value = null;
+    if (path === '/status') value = {ready:true};
+    else if (path === '/session') value = {sessionId:'test',capabilities:{'appium:udid':serial}};
+    else if (path === '/source') {
+      calls.push('source');
+      value = source ?? hierarchy(189);
+    } else if (path === '/elements') {
+      const name = data.value.includes('Saved') ? 'Saved' : 'open';
+      calls.push('find '+name);
+      value = find(name,clicked);
+    } else if (path.endsWith('/click') || path === '/actions') {
+      calls.push(path);
+      clicked = true;
+      if (clickFails) { res.statusCode=500; value={error:'unknown error',message:'driver lost acknowledgement'}; }
+    } else if (path === '/screenshot') value = screenshot;
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify({value}));
+  });
+  await new Promise(done=>server.listen(0,'127.0.0.1',done));
+  t.after(()=>new Promise(done=>server.close(done)));
+  return {calls,env:{ADB:'__no_adb__',TAPHOUND_APPIUM_URL:'http://127.0.0.1:'+server.address().port}};
+}
+
+test('Appium checks the real pre-action selector and links the native click to its session handle', async t=>{
+  const dir = await workspace(t);
+  for (const alreadyPresent of [true,false]) {
+    const {calls,env} = await appium(t,{find:(name,clicked)=>
+      name==='open' || alreadyPresent || clicked ? [{[handleKey]:name}] : []});
+    const {exit,body} = await run(dir,'appium',fresh,env);
+    assert.equal(exit,alreadyPresent ? 1 : 0);
+    assert.deepEqual(calls.slice(0,3),['find Saved','find open','/element/open/click']);
+    assert.deepEqual(body.steps[0].tap,{target:tapOpen.target,method:'appium-element',sessionElementId:'open',outcome:'acknowledged'});
+    if (alreadyPresent) assert.equal(body.failure.code,'STALE_EXPECTATION');
+    else assert.deepEqual(body.steps[1].freshness,{verifiedNotPresentBeforeAction:true,sourceAction:0});
+  }
+});
+
+test('Appium refuses malformed freshness responses before injecting a tap', async t=>{
+  const dir = await workspace(t);
+  for (const response of [null,[{}]]) {
+    const {calls,env} = await appium(t,{find:()=>response});
+    const {exit,body} = await run(dir,'appium',fresh,env);
+    assert.equal(exit,4);
+    assert.equal(body.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+    assert.deepEqual(calls,['find Saved','source']);
+  }
+});
+
+test('a visible disabled Appium element satisfies exact and regex expect, and a regex tap is blocked', async t=>{
+  const dir = await workspace(t);
+  const source = '<hierarchy><android.widget.Button package="'+pkg+'" text="Saved" enabled="false" clickable="true" bounds="[2,3][12,7]"/></hierarchy>';
+  const {calls,env} = await appium(t,{find:()=>[{[handleKey]:'saved'}],source});
+  const regex = {text:'^Saved$',match:'regex'};
+  const {body,exit} = await run(dir,'appium',[expectSaved,{action:'expect',target:regex},{action:'tap',target:regex}],env);
+  assert.equal(exit,1);
+  assert.deepEqual(body.steps.map(step=>step.status),['passed','passed','failed']);
+  assert.equal(body.failure.code,'TARGET_DISABLED');
+  assert.equal(body.steps[2].tap.outcome,'blocked');
+  assert.ok(!calls.includes('/actions'));
+});
+
+test('a lost click acknowledgement is inconclusive and the mutation is sent once', async t=>{
+  const dir = await workspace(t);
+  const {calls,env} = await appium(t,{find:()=>[{[handleKey]:'open'}],clickFails:true});
+  const {body,exit} = await run(dir,'appium',[tapOpen,expectSaved],env);
+  assert.equal(exit,4);
+  assert.equal(body.failure.code,'TAP_DISPATCH_UNCONFIRMED');
+  assert.equal(body.steps[0].tap.outcome,'unconfirmed');
+  assert.equal(calls.filter(path=>path.endsWith('/click')).length,1);
+});
+
+test('expect hold observes a second frame and records the achieved interval', async t=>{
+  const dir = await workspace(t);
+  const step = {...expectSaved,absent:true,timeoutMs:700,holdMs:40};
+  for (const lateCard of [true,false]) {
+    let reads = 0;
+    const {env} = await appium(t,{find:()=>++reads > 1 && lateCard ? [{[handleKey]:'saved'}] : []});
+    const {body,exit} = await run(dir,'appium',[step],env);
+    assert.ok(reads>=2);
+    if (lateCard) {
+      assert.equal(exit,4);
+      assert.equal(body.failure.code,'EXPECT_HOLD_UNVERIFIED');
+      assert.ok(body.failure.observations.valid>=2);
+    } else {
+      assert.equal(exit,0);
+      const {observation} = body.steps[0];
+      assert.ok(observation.consecutiveSamples>=2 && observation.observedMs>=40);
+    }
+  }
+});
+
+test('an unavailable read resets an active hold, while readable mismatches can still fail the oracle',async()=>{
+  let reads = 0;
+  const target = {id:'x'};
+  const result = await waitForTarget(()=>observeUi(async()=>{
+    if (++reads===2) throw new Error('no root');
+    return [];
+  }),target,true,1700,20);
+  assert.ok(reads>=4);
+  assert.ok(result.observation.observedMs>=20);
+  await assert.rejects(waitForTarget(async()=>[],target,false,5,1),error=>
+    error.code==='TARGET_NOT_FOUND' && error.observations.valid>0 && error.observations.unavailable===0);
+});
+
+test('ADB and ui-probe only inject when the chosen point clears the adjacent clickable target',async t=>{
+  const dir = await workspace(t);
+  const trace = join(dir,'adb.jsonl');
+  const target = {id:'icon'};
+  for (const x of [189,115]) {
+    const env = {FAKE_ADB_TRACE:trace,FAKE_UI_XML:hierarchy(x)};
+    const blocked = x===115;
+    for (const entry of ['field','probe']) {
+      await writeFile(trace,'');
+      const {body,exit} = entry==='field'
+        ? await run(dir,'adb',[{action:'tap',target},{action:'expect',target:{text:'OTP'}}],env)
+        : await cli(dir,'ui-probe.mjs',['tap','--device',serial,'--package',pkg,'--id','icon'],env);
+      assert.equal(exit,blocked ? 4 : 0);
+      const tap = entry==='field' ? body.steps[0].tap : body.tap;
+      assert.equal(tap.boundsSource,'accessibility');
+      assert.deepEqual(tap.matched.bounds,[60,760,204,904]);
+      assert.deepEqual(tap.point,{x:132,y:832});
+      if (blocked) {
+        assert.equal(body.failure?.code ?? body.code,'TAP_POINT_AMBIGUOUS');
+        assert.equal(tap.competitorCount,1);
+        assert.equal(tap.competitors[0].text,'OTP');
+      }
+      const sent = (await readFile(trace,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args[3]==='input');
+      assert.deepEqual(sent,blocked ? [] : [['-s',serial,'shell','input','tap','132','832']]);
+    }
+  }
+});
+
+test('clipping, hidden ancestors and right edges do not manufacture competing hits',()=>{
+  const nodes = parseUiXml('<hierarchy><node resource-id="row" clickable="true" bounds="[0,0][100,100]">' +
+    '<node text="Label" bounds="[40,40][60,60]"/>' +
+    '<node displayed="false"><node clickable="true" text="Hidden" bounds="[0,0][100,100]"/></node>' +
+    '<node bounds="[0,0][50,100]"><node clickable="true" bounds="[0,0][100,100]"/></node>' +
+    '</node></hierarchy>',pkg);
+  assert.equal(coordinateMatches(nodes,{text:'Hidden'},pkg).length,0);
+  const tap = coordinateTap(coordinateMatches(nodes,{text:'Label'},pkg)[0]);
+  assert.deepEqual(tap.point,{x:50,y:50});
+  assert.equal(tap.clickableAncestor.id,'row');
+  const children = parseUiXml('<hierarchy><node resource-id="row" clickable="true" bounds="[0,0][100,100]">' +
+    '<node text="Button" clickable="true" bounds="[49,49][51,51]"/></node></hierarchy>',pkg);
+  assert.throws(()=>coordinateTap(coordinateMatches(children,{id:'row'},pkg)[0]),{code:'TAP_POINT_AMBIGUOUS'});
+});
+
+test('XML keeps reported foreign touch targets for collision checks and rejects out-of-app or incomplete observations',()=>{
+  const app = '<node package="'+pkg+'" resource-id="icon" clickable="true" bounds="[0,0][100,100]"/>';
+  const overlay = '<node package="com.android.systemui"><node text="Shade" clickable="true" bounds="[0,0][100,100]"/></node>';
+  const nodes = parseUiXml('<hierarchy>'+app+overlay+'</hierarchy>',pkg,{includeOtherPackages:true});
+  assert.equal(coordinateMatches(nodes,{text:'Shade'},pkg).length,0);
+  assert.throws(()=>coordinateTap(coordinateMatches(nodes,{id:'icon'},pkg)[0]),{code:'TAP_POINT_AMBIGUOUS'});
+  for (const xml of ['<hierarchy>'+overlay+'</hierarchy>','<hierarchy>'+app,'<hierarchy>'+app+'</other>']) {
+    assert.throws(()=>parseUiXml(xml,pkg),{code:'UI_DUMP_FAILED'});
+  }
+});
+
+test('duplicate semantic candidates give an inconclusive verdict without injection',async t=>{
+  const dir = await workspace(t);
+  const {calls,env} = await appium(t,{find:()=>[{[handleKey]:'one'},{[handleKey]:'two'}]});
+  const {exit,body} = await run(dir,'appium',[tapOpen,expectSaved],env);
+  assert.equal(exit,4);
+  assert.equal(body.failure.code,'TARGET_AMBIGUOUS');
+  assert.ok(!calls.some(path=>path.endsWith('/click')));
+});
+
+test('unreadable ADB hierarchies produce a journal gap and a readable mismatch can substantiate RED',async t=>{
+  const dir = await workspace(t);
+  const journal = join(dir,'journal');
+  const path = await planFile(dir,[{...expectSaved,timeoutMs:50}]);
+  const event = id => ['event','--dir',journal,'--type','reproduction-confirmed','--summary','Saved is missing',
+    '--attempt',id,'--evidence','attempts/'+id+'/evidence/field-result.json'];
+  const start = await cli(dir,'feedback.mjs',['start','--dir',journal,'--skill','tap-fix','--task','Check Saved','--device',serial]);
+  assert.equal(start.exit,0);
+  const args = ['run','--dir',journal,'--backend','adb','--plan',path];
+  const unknown = await cli(dir,'feedback.mjs',args,{FAKE_UI_DUMP_ERROR:'ERROR: null root node'});
+  assert.equal(unknown.exit,4);
+  assert.equal(unknown.body.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+  const detail = JSON.parse(await readFile(join(journal,'attempts','001','attempt.json'),'utf8'));
+  assert.equal(detail.failureCode,'UI_OBSERVATION_UNAVAILABLE');
+  assert.equal(detail.failure.observations.valid,0);
+  assert.ok(detail.failure.observations.unavailable>=1);
+  const refused = await cli(dir,'feedback.mjs',event('001'));
+  assert.equal(refused.body.code,'INVALID_REPRO');
+  const missing = await cli(dir,'feedback.mjs',args,{FAKE_UI_XML:hierarchy(189)});
+  assert.equal(missing.exit,1);
+  assert.equal(missing.body.failure.code,'EXPECT_FAILED');
+  assert.equal((await cli(dir,'feedback.mjs',event('002'))).exit,0);
+});
+
+test('both plan entry points reject unsupported bounds and invalid holds before device access',async t=>{
+  const dir = await workspace(t);
+  const trace = join(dir,'adb.jsonl');
+  await writeFile(trace,'');
+  for (const invalid of [{expectedBounds:[0,0,1,1]},{boundsKind:'layout'},{holdMs:0},{holdMs:20,timeoutMs:20}]) {
+    const path = await planFile(dir,[{...expectSaved,...invalid}]);
+    for (const script of ['field-runner.mjs','flash.mjs']) {
+      const {exit,body} = await cli(dir,script,['run',path,'--out',join(dir,'invalid')],{FAKE_ADB_TRACE:trace});
+      assert.equal(exit,2);
+      assert.equal(body.code ?? body.failure.code,'PLAN_INVALID');
+    }
+  }
+  assert.equal(await readFile(trace,'utf8'),'');
+});

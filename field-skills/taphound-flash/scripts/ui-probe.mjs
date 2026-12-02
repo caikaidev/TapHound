@@ -5,7 +5,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { parseUiXml, selectMatches, centerOf, validateTarget } from './ui-locator.mjs';
+import { parseUiXml, selectMatches, centerOf, coordinateTap, dispatchTap, validateTarget } from './ui-locator.mjs';
+import { observeUi, stepFailureStatus } from './ui-observation.mjs';
 const execAsync=promisify(execFile);
 const fail=(code,message)=>Object.assign(new Error(message),{code});
 const adb=process.env.ADB||'adb';
@@ -28,12 +29,15 @@ function parse(args){
 async function main(){
   const opts=parse(process.argv.slice(2));
   const remote=`/data/local/tmp/taphound-probe-${randomUUID().slice(0,12)}.xml`;
-  let xml;
-  try {
-    await exec(opts.device,['shell','uiautomator','dump',remote],20000);
-    xml=await exec(opts.device,['exec-out','cat',remote]);
-  }finally {await exec(opts.device,['shell','rm','-f',remote],3000).catch(()=>undefined);}
-  const found=selectMatches(parseUiXml(xml,opts.package),opts.target,opts.package);
+  const nodes=await observeUi(async () => {
+    try {
+      const dumped=await exec(opts.device,['shell','uiautomator','dump',remote],20000);
+      if (/ERROR:|null root node|FAILED/i.test(dumped)) throw fail('UI_DUMP_FAILED',dumped.trim());
+      const xml=await exec(opts.device,['exec-out','cat',remote]);
+      return parseUiXml(xml,opts.package,{includeOtherPackages:true});
+    } finally {await exec(opts.device,['shell','rm','-f',remote],3000).catch(()=>undefined);}
+  });
+  const found=selectMatches(nodes,opts.target,opts.package);
   if(found.length>1)throw fail('TARGET_AMBIGUOUS',`Found ${found.length} matches; do not guess`);
   const element=found[0];
   if(opts.action==='expect'){
@@ -42,8 +46,13 @@ async function main(){
     console.log(JSON.stringify(result));if(!passed)process.exitCode=1;return;
   }
   if(!element)throw fail('TARGET_NOT_FOUND','No UI element matched the target');
-  const point=centerOf(element,{requireClickable:opts.action==='tap'});
-  if(opts.action==='tap')await exec(opts.device,['shell','input','tap',String(point.x),String(point.y)]);
-  console.log(JSON.stringify({status:'passed',device:opts.device,action:opts.action,target:opts.target,point}));
+  const tap=opts.action==='tap' ? await dispatchTap(coordinateTap({element,nodes}), ({point}) =>
+    exec(opts.device,['shell','input','tap',String(point.x),String(point.y)])) : undefined;
+  const point=tap?.point ?? centerOf(element,{requireClickable:false});
+  console.log(JSON.stringify({status:'passed',device:opts.device,action:opts.action,target:opts.target,point,...(tap?{tap}:{})}));
 }
-try{await main()}catch(e){console.log(JSON.stringify({status:'error',code:e.code||'PROBE_ERROR',message:e.message}));process.exitCode=e.code==='USAGE'||e.code==='PLAN_INVALID'?2:1;}
+try{await main()}catch(e){
+  const incomplete=stepFailureStatus(e.code)==='inconclusive';
+  console.log(JSON.stringify({status:incomplete?'inconclusive':'error',code:e.code||'PROBE_ERROR',message:e.message,...(e.tap?{tap:e.tap}:{})}));
+  process.exitCode=incomplete?4:e.code==='USAGE'||e.code==='PLAN_INVALID'?2:1;
+}

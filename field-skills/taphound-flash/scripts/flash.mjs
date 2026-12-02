@@ -11,7 +11,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import process from 'node:process';
-import { validateTarget, parseUiXml, selectMatches, centerOf } from './ui-locator.mjs';
+import { validateTarget, parseUiXml, selectMatches, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
+import { observeUi, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
 import { appProcessState } from './adb-process.mjs';
 
 const execAsync = promisify(execFile);
@@ -41,6 +42,7 @@ function validate(p) {
   if (!p.steps.some(s => s.action === 'expect' || s.action === 'expectActivity')) throw fail('PLAN_INVALID', 'Plan requires at least one observable assertion');
   for (const [i,s] of p.steps.entries()) {
     if (!s || !['tap','type','back','wait','expect','expectActivity'].includes(s.action)) throw fail('PLAN_INVALID', `Invalid step ${i}`);
+    validateObservationOptions(s,p.timeoutMs);
     if (s.action === 'tap' || s.action === 'expect') {
       const t = s.target;
       try { validateTarget(t); } catch (error) { throw fail('PLAN_INVALID', `Invalid target at step ${i}: ${error.message}`); }
@@ -77,13 +79,6 @@ async function detectSerial(requested) {
   return requested ?? devices[0];
 }
 
-function unique(nodes,target,pkg) {
-  const selected=selectMatches(nodes,target,pkg);
-  if (selected.length > 1) throw fail('TARGET_AMBIGUOUS', `Target ${JSON.stringify(target)} matched ${selected.length} elements`);
-  return selected[0];
-}
-function location(node) { const {x,y}=centerOf(node); return [x,y]; }
-
 function activityName(name,pkg) { return name?.startsWith('.') ? pkg+name : name; }
 async function currentActivity(serial,pkg) {
   const output=await adb(['-s',serial,'shell','dumpsys','activity','activities'],6000);
@@ -110,21 +105,14 @@ async function hierarchy(serial) {
     await adb(['-s',serial,'shell','rm','-f',remote],3000).catch(()=>undefined);
   }
 }
-async function snapshot(serial,pkg) { const xml=await hierarchy(serial);return {xml,nodes:parseUiXml(xml,pkg)}; }
-async function waitTarget(serial,pkg,target,absent,timeoutMs) {
-  const deadline=Date.now()+timeoutMs;let lastError;
-  for (;;) {
+function snapshot(serial,pkg) {
+  return observeUi(async () => parseUiXml(await hierarchy(serial),pkg,{includeOtherPackages:true}));
+}
+async function waitTarget(serial,pkg,target,absent,timeoutMs,holdMs) {
+  return waitForTarget(async () => {
     await requireAppProcess(serial,pkg);
-    try {
-      const snap=await snapshot(serial,pkg);const hit=unique(snap.nodes,target,pkg);
-      if (absent ? !hit : !!hit) return hit;
-    } catch(error) {
-      if(error.code==='TARGET_AMBIGUOUS'||error.code==='APP_CRASHED') throw error;
-      lastError=error;
-    }
-    if(Date.now()>=deadline)throw fail(absent?'EXPECT_FAILED':'TARGET_NOT_FOUND',`${JSON.stringify(target)} ${absent?'still present':'not found'}${lastError?` (${lastError.message})`:''}`);
-    await sleep(Math.min(POLL_MS,deadline-Date.now()));
-  }
+    return coordinateMatches(await snapshot(serial,pkg),target,pkg);
+  },target,absent,timeoutMs,holdMs);
 }
 async function waitActivity(serial,pkg,expect,timeoutMs) {
   const deadline=Date.now()+timeoutMs;let last='';
@@ -136,12 +124,13 @@ async function waitActivity(serial,pkg,expect,timeoutMs) {
     await sleep(Math.min(POLL_MS,deadline-Date.now()));
   }
 }
-async function doStep(step,serial,plan) {
+async function doStep(step,serial,plan,record) {
   const timeout=step.timeoutMs??plan.timeoutMs??10000;
   if(step.action==='tap') {
-    const node=await waitTarget(serial,plan.packageName,step.target,false,timeout);
-    const [x,y]=location(node);
-    await adb(['-s',serial,'shell','input','tap',String(x),String(y)]);
+    const {match}=await waitTarget(serial,plan.packageName,step.target,false,timeout);
+    const tap=await dispatchTap(coordinateTap(match), ({point}) =>
+      adb(['-s',serial,'shell','input','tap',String(point.x),String(point.y)]));
+    record.tap={target:step.target,...tap};
   } else if(step.action==='type') {
     // Constrain to printable ASCII. Shell quoting is handled by adb command argument vector;
     // spaces use Android input's documented %s escape.
@@ -152,7 +141,10 @@ async function doStep(step,serial,plan) {
   } else if(step.action==='wait') await sleep(step.ms);
   else if(step.action==='expectActivity') await waitActivity(serial,plan.packageName,step.activity,timeout);
   else if(step.action==='expect') {
-    try {await waitTarget(serial,plan.packageName,step.target,step.absent===true,timeout);}
+    try {
+      const {observation}=await waitTarget(serial,plan.packageName,step.target,step.absent===true,timeout,step.holdMs);
+      if (observation) record.observation=observation;
+    }
     catch(e){if(e.code==='TARGET_NOT_FOUND')e.code='EXPECT_FAILED';throw e;}
   }
   await requireAppProcess(serial,plan.packageName);
@@ -180,6 +172,7 @@ async function run(opts,plan) {
     await waitActivity(serial,plan.packageName,startupActivity??(await currentActivity(serial,plan.packageName)),plan.launchTimeoutMs??30000);
     for(const [index,step] of plan.steps.entries()){
       const at=Date.now();
+      const record={index,action:step.action,startedAtMs:at};
       try {
         if(['tap','type','back'].includes(step.action)){
           const follow=[];
@@ -189,7 +182,7 @@ async function run(opts,plan) {
           }
           if(follow.length){
             const before=await snapshot(serial,plan.packageName);
-            for(const item of follow){const found=selectMatches(before.nodes,item.target,plan.packageName);if(found.length>1)throw fail('TARGET_AMBIGUOUS','Freshness precondition matched multiple elements');freshBefore.set(item.index,{beforeCount:found.length,sourceAction:index});}
+            for(const item of follow){const found=selectMatches(before,item.target,plan.packageName);if(found.length>1)throw fail('TARGET_AMBIGUOUS','Freshness precondition matched multiple elements');freshBefore.set(item.index,{beforeCount:found.length,sourceAction:index});}
           }
         }
         if(step.action==='expect'&&step.newSinceAction===true){
@@ -197,8 +190,8 @@ async function run(opts,plan) {
           if(!proof)throw fail('FRESHNESS_UNVERIFIED','Missing pre-action UI observation');
           if(proof.beforeCount>0)throw fail('STALE_EXPECTATION','Expected element was already present before the preceding action');
         }
-        await doStep(step,serial,plan);
-        steps.push({index,action:step.action,status:'passed',...(step.newSinceAction===true?{freshness:{verifiedNotPresentBeforeAction:true,sourceAction:freshBefore.get(index)?.sourceAction}}:{}),startedAtMs:at,finishedAtMs:Date.now(),durationMs:Date.now()-at});
+        await doStep(step,serial,plan,record);
+        steps.push({...record,status:'passed',...(step.newSinceAction===true?{freshness:{verifiedNotPresentBeforeAction:true,sourceAction:freshBefore.get(index)?.sourceAction}}:{}),finishedAtMs:Date.now(),durationMs:Date.now()-at});
       }
       catch(error) {
         let cause = error;
@@ -207,7 +200,9 @@ async function run(opts,plan) {
           cause = fail('APP_CRASHED', `App process terminated during ${step.action}`);
         }
         failure={stepIndex:index,code:cause.code??'STEP_FAILED',message:errorText(cause)};
-        steps.push({index,action:step.action,status:failure.code==='CRASH_CHECK_UNAVAILABLE'?'inconclusive':'failed',startedAtMs:at,finishedAtMs:Date.now(),durationMs:Date.now()-at});
+        if (cause.observations) failure.observations=cause.observations;
+        if (error.tap) record.tap={target:step.target,...error.tap};
+        steps.push({...record,status:stepFailureStatus(failure.code),failure,finishedAtMs:Date.now(),durationMs:Date.now()-at});
         break;
       }
     }
@@ -219,7 +214,7 @@ async function run(opts,plan) {
   try {const log=await adb(['-s',serial,'logcat','-d','-b','crash','-t','1000'],6000);await writeFile(join(opts.out,'crash.log'),log);evidence.crashLog=join(opts.out,'crash.log');}
   catch(error){evidence.crashError=errorText(error);}
   let status=evidence.screenshot?'passed':'error';
-  if (failure?.code === 'CRASH_CHECK_UNAVAILABLE') status='inconclusive';
+  if (failure && stepFailureStatus(failure.code) === 'inconclusive') status='inconclusive';
   else if (failure) status=failure.stepIndex===null && failure.code!=='APP_CRASHED'?'error':'failed';
   if(status==='error'&&!failure) failure={stepIndex:null,code:'EVIDENCE_MISSING',message:evidence.screenshotError??'Screenshot missing'};
   const result={schemaVersion:1,status,backend:'adb',device:serial,startedAt,finishedAt:new Date().toISOString(),steps,evidence,...(failure?{failure}:{})};

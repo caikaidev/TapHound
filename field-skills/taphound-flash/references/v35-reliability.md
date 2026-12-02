@@ -20,6 +20,20 @@ node '<skill-root>/taphound-flash/scripts/ui-probe.mjs' find --device SERIAL --p
 
 `ui-probe.mjs tap` and `expect` are also available, but **production acceptance must still use `feedback.mjs run`** so the plan and evidence are frozen and replayable. Appium XPath uses exact/prefix/contains; regex falls back to a fresh Appium UI source + deterministic W3C pointer tap. Mobile MCP matches the same target syntax against its accessibility elements. No backend should silently select an ambiguous target.
 
+### Choosing points and reading an attempt
+
+ADB and Appium regex taps derive the point from the current accessibility hierarchy. A clickable ancestor can receive a tap on its label. When a different visible, enabled clickable node also covers the chosen point, the runner records `TAP_POINT_AMBIGUOUS` and stops before injection. Overlap elsewhere in the rectangles is allowed. A flat MCP list may omit parentage and clickability. Another named element covering the point with unknown clickability makes that hit inconclusive. Coverage depends on which nodes the backend exposes.
+
+Inspect `steps[].tap` in `field-result.json`. Coordinate actions record the selector, matched bounds, `boundsSource: "accessibility"`, point, and any blocking candidates. Native Appium clicks record the session element handle. The driver can acknowledge a dispatch, or its outcome can be unconfirmed. Use an independent assertion to verify the effect. Accessibility rectangles do not establish layout dimensions. Flash v1 rejects step fields `expectedBounds` and `boundsKind` during validation.
+
+A normal `expect` can pass on one matching observation. To verify that an error banner stays absent for 500 ms after an action, freeze the duration in the plan.
+
+```json
+{"action":"expect","target":{"id":"error_banner"},"absent":true,"holdMs":500,"timeoutMs":3000}
+```
+
+`holdMs` must be a positive integer shorter than the effective timeout. The runner polls for consecutive valid matches spanning that duration. A read error or a contrary observation resets the interval. A first matching sample followed by insufficient evidence returns `EXPECT_HOLD_UNVERIFIED`. An unreadable final sample returns `UI_OBSERVATION_UNAVAILABLE`. A sampled mismatch throughout can still fail the assertion. Attempts record the achieved interval on success and observation counts on timeout. Sampling checks the selected predicate and cannot establish that every pixel stayed still between reads.
+
 ## 2. Make Logcat capture errors visible
 
 ADB `-d` has different meanings depending on position. `adb -d shell ...` is an alternative global device selector and is forbidden for a serial-bound task; `adb -s SERIAL logcat -d` uses the Logcat *dump* flag and must be allowed. The PATH guard parses ADB global options only, and always retains the bound serial. It is not an OS sandbox.

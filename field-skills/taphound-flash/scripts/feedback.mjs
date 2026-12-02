@@ -466,7 +466,7 @@ export function classifyExecution({type,status,code,spawnError,stderr='',stdout=
   if(commandLifecycle?.complete===false)return known('ASYNC_NOT_COMPLETED','execution','reported-nonterminal');
   if(spawnError||code===126||code===127)return known('INFRA_ERROR','infrastructure','command-launch');
   if(status==='passed')return known('PASS','none','completed-success');
-  if(status==='inconclusive')return known(requireLogcat?'LOGCAT_EVIDENCE_UNAVAILABLE':'INCONCLUSIVE','verification','missing-positive-evidence');
+  if(status==='inconclusive')return known(requireLogcat?'LOGCAT_EVIDENCE_UNAVAILABLE':'INCONCLUSIVE','verification','missing-positive-evidence',runnerFailure?.code??null);
   if(status==='error')return known('ENVIRONMENT_ERROR',runnerFailure?.code==='APP_CRASHED'?'runtime':'environment','runner-error',runnerFailure?.code??null);
   if(/TapHound device guard/.test(stderr))return known('DEVICE_GUARD_ERROR','infrastructure','device-guard');
   if(/syntax error|command not found|declare: -A|No such file or directory/i.test(stderr))return known('SCRIPT_ERROR','test-script','command-stderr');

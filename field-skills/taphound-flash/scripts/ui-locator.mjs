@@ -29,34 +29,52 @@ function attributes(token) {
   for (const match of token.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) result[match[1]] = decode(match[2] ?? match[3] ?? '');
   return result;
 }
-export function parseUiXml(xml, packageName, {appium=false}={}) {
+export function parseUiXml(xml, packageName, {appium=false,includeOtherPackages=false}={}) {
   if (typeof xml !== 'string' || !(appium ? /<[^!?/][^>]*>/.test(xml) : /<(?:hierarchy|node)\b/.test(xml))) throw Object.assign(new Error('Invalid UI hierarchy XML'), {code:'UI_DUMP_FAILED'});
   const roots = [], stack = [];
-  const tokens=appium ? xml.matchAll(/<\/?[A-Za-z_][\w.:-]*\b[^>]*>/g) : xml.matchAll(/<\/?node\b[^>]*>/g);
+  const malformed = () => Object.assign(new Error('Incomplete or unbalanced UI hierarchy'), {code:'UI_DUMP_FAILED'});
+  const tokens=xml.matchAll(/<\/?([A-Za-z_][\w.$:-]*)(?=[\s/>])[^>]*>/g);
+  let sawRoot = false;
   for (const found of tokens) {
-    const token = found[0];
-    const tag=/<\/?([A-Za-z_][\w.:-]*)/.exec(token)?.[1];
-    if (appium && tag==='hierarchy') continue;
-    if (token.startsWith('</')) { if (!stack.length) throw Object.assign(new Error('Unbalanced UI nodes'), {code:'UI_DUMP_FAILED'}); stack.pop(); continue; }
+    const [token,tag] = found;
+    if (!appium && tag!=='hierarchy' && tag!=='node') throw malformed();
+    if (token.startsWith('</')) {
+      if (stack.pop()?.tag !== tag) throw malformed();
+      continue;
+    }
+    if (!stack.length) {
+      if (sawRoot) throw malformed();
+      sawRoot = true;
+    }
+    if (tag==='hierarchy') {
+      if (!token.endsWith('/>')) stack.push({tag});
+      continue;
+    }
+    const parent = stack.at(-1)?.element;
     const attr = attributes(token);
     const nums = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(attr.bounds ?? '');
     const bounds = nums ? nums.slice(1).map(Number) : undefined;
     const element = {
       id: attr['resource-id'] ?? '', text: attr.text ?? '', desc: attr['content-desc'] ?? '',
-      pkg: attr.package ?? '', enabled: attr.enabled !== 'false', clickable: attr.clickable === 'true',
-      bounds, parent: stack.at(-1), children: []
+      pkg: attr.package || parent?.pkg || '', enabled: attr.enabled !== 'false', clickable: attr.clickable === 'true',
+      visible: parent?.visible !== false && attr.displayed !== 'false' && attr['visible-to-user'] !== 'false',
+      bounds, parent, children: []
     };
     if (element.parent) element.parent.children.push(element); else roots.push(element);
-    if (!token.endsWith('/>')) stack.push(element);
+    if (!token.endsWith('/>')) stack.push({tag,element});
   }
   if (stack.length || roots.length === 0) throw Object.assign(new Error('Invalid or empty UI hierarchy'), {code:'UI_DUMP_FAILED'});
   const nodes = [];
-  const walk = element => { if (!packageName || !element.pkg || element.pkg === packageName) nodes.push(element); element.children.forEach(walk); };
+  const walk = element => { nodes.push(element); element.children.forEach(walk); };
   roots.forEach(walk);
-  return nodes;
+  if (packageName && nodes.some(node=>node.pkg) && !nodes.some(node=>node.pkg===packageName && node.visible)) {
+    throw Object.assign(new Error(`Hierarchy contains no visible nodes for ${packageName}`),{code:'UI_DUMP_FAILED'});
+  }
+  return packageName && !includeOtherPackages ? nodes.filter(node=>!node.pkg || node.pkg===packageName) : nodes;
 }
 export function targetMatches(element, target, packageName) {
   validateTarget(target);
+  if (element.visible === false) return false;
   if (packageName && element.pkg && element.pkg !== packageName) return false;
   const key = KEYS.find(name => target[name] !== undefined);
   const desired = target[key];
@@ -71,6 +89,9 @@ export function targetMatches(element, target, packageName) {
 }
 export function selectMatches(elements, target, packageName) {
   return elements.filter(element => targetMatches(element, target, packageName));
+}
+export function coordinateMatches(nodes, target, packageName) {
+  return selectMatches(nodes,target,packageName).map(element => ({element,nodes}));
 }
 export function centerOf(element, {requireClickable=true, viewport} = {}) {
   if (element.enabled === false) throw Object.assign(new Error('Element is disabled'), {code:'TARGET_DISABLED'});
@@ -88,6 +109,58 @@ export function centerOf(element, {requireClickable=true, viewport} = {}) {
   if (left >= right || top >= bottom) throw Object.assign(new Error('Element has no visible bounds'), {code:'TARGET_UNAVAILABLE'});
   return {x:Math.floor((left+right)/2),y:Math.floor((top+bottom)/2)};
 }
+
+function describeNode({id,text,desc,bounds}) {
+  return { ...(id ? {id} : {}), ...(text ? {text} : {}), ...(desc ? {desc} : {}), bounds };
+}
+
+function coversPoint(node, {x,y}) {
+  if (!node.bounds) return false;
+  for (let item = node; item; item = item.parent) {
+    if (item.visible === false) return false;
+    if (!item.bounds) continue;
+    const [left,top,right,bottom] = item.bounds;
+    if (x < left || x >= right || y < top || y >= bottom) return false;
+  }
+  return true;
+}
+
+// The point and competing targets must come from the very same hierarchy.
+export function coordinateTap({element,nodes}, {requireClickable=true, flat=false} = {}) {
+  const tap = {method:'coordinates', boundsSource:'accessibility', matched:describeNode(element)};
+  try {
+    tap.point = centerOf(element,{requireClickable});
+    const ancestors = new Set();
+    for (let node = element; node; node = node.parent) ancestors.add(node);
+    const owner = [...ancestors].find(node => node.clickable === true);
+    if (owner && owner !== element) tap.clickableAncestor = describeNode(owner);
+    const competing = nodes.filter(node => {
+      if (ancestors.has(node) || node.enabled === false || node.visible === false) return false;
+      // Flat MCP lists do not attest parentage or clickability for every named element.
+      const possibleTarget = node.clickable === true || (flat && node.clickable !== false && (node.id || node.text || node.desc));
+      return possibleTarget && coversPoint(node,tap.point);
+    });
+    if (competing.length) {
+      tap.competitorCount = competing.length;
+      tap.competitors = competing.slice(0,3).map(describeNode);
+      throw Object.assign(new Error('The tap point is also covered by another possible target'), {code:'TAP_POINT_AMBIGUOUS'});
+    }
+    return tap;
+  } catch (error) {
+    error.tap = {...tap,outcome:'blocked'};
+    throw error;
+  }
+}
+
+export async function dispatchTap(tap, send) {
+  try { await send(tap); }
+  catch (cause) {
+    throw Object.assign(new Error(cause?.message ?? String(cause), {cause}), {
+      code:'TAP_DISPATCH_UNCONFIRMED', tap:{...tap,outcome:'unconfirmed',driverCode:cause?.code}
+    });
+  }
+  return {...tap,outcome:'acknowledged'};
+}
 export function targetXpath(target, packageName) {
   validateTarget(target);
   const key = KEYS.find(name => target[name] !== undefined), mode=target.match ?? 'exact';
@@ -96,6 +169,8 @@ export function targetXpath(target, packageName) {
   const literal = value => !value.includes("'") ? `'${value}'` : !value.includes('"') ? `"${value}"` : `concat(${value.split("'").map(x=>`'${x}'`).join(',"\'",')})`;
   const predicate = value => mode === 'exact' ? `@${attr}=${literal(value)}` : mode === 'prefix' ? `starts-with(@${attr},${literal(value)})` : `contains(@${attr},${literal(value)})`;
   const raw = target[key];
-  if (key !== 'id') return `//*[${predicate(raw)}]`;
-  return `//*[${predicate(raw)} or ${predicate(`${packageName}:id/${raw}`)}]`;
+  const selector = key === 'id' ? `(${predicate(raw)} or ${predicate(`${packageName}:id/${raw}`)})` : predicate(raw);
+  const visible = "not(ancestor-or-self::*[@displayed='false' or @visible-to-user='false'])";
+  const scope = packageName ? ` and (not(@package) or @package='' or @package=${literal(packageName)})` : '';
+  return `//*[${selector} and ${visible}${scope}]`;
 }

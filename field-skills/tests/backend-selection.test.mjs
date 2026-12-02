@@ -172,6 +172,29 @@ test('two freshness assertions for one MCP tap share a before-action snapshot an
   assert.ok(run.mcp.filter(call=>call.name==='mobile_list_elements_on_screen').every(call=>call.args.format==='json'));
 }));
 
+test('flat MCP refuses a named competing hit and ignores explicitly inert and anonymous bounds',()=>temp(async dir=>{
+  const coordinates = {x:60,y:760,width:144,height:144};
+  const icon = {identifier:'icon',coordinates};
+  const neighbor = {text:'OTP',coordinates:{x:115,y:796,width:802,height:72}};
+  const unknownRoot = {coordinates:{x:0,y:0,width:1080,height:2400}};
+  const input = {...plan,steps:[{action:'tap',target:{id:'icon'}},{action:'expect',target:{id:'icon'}}]};
+  for (const [other,blocked] of [[neighbor,true],[{...neighbor,clickable:false},false],[{...neighbor,visible:false},false]]) {
+    const mcp = await fakeMcp(dir,['FAKE123'],false,{elements:[unknownRoot,icon,other]});
+    const run = await invoke(dir,mcp,'run',{input,args:['--backend','mobile-mcp']});
+    assert.equal(run.exit,blocked ? 4 : 0);
+    const {tap} = run.body.steps[0];
+    assert.equal(tap.boundsSource,'accessibility');
+    assert.deepEqual(tap.point,{x:132,y:832});
+    assert.equal(tap.outcome,blocked ? 'blocked' : 'acknowledged');
+    const sent = run.mcp.filter(call=>call.name==='mobile_click_on_screen_at_coordinates');
+    assert.equal(sent.length,blocked ? 0 : 1);
+    if (blocked) {
+      assert.equal(run.body.failure.code,'TAP_POINT_AMBIGUOUS');
+      assert.equal(tap.competitors[0].text,'OTP');
+    }
+  }
+}));
+
 test('bundled ADB fallback preserves an unavailable startup process check through its CLI exit and report',()=>temp(async dir=>{
   const run = await invoke(dir,await fakeMcp(dir),'run',{args:['--backend','adb','--require-crash-check'],
     input:{...plan,activity:'.MainActivity'},env:{FAKE_PID_STATE:'offline'}});

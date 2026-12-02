@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { LogcatObserver, evaluateLogChecks, logCheckDeadline } from './logcat-evidence.mjs';
 import { appProcessState } from './adb-process.mjs';
-import { validateTarget, selectMatches, targetXpath, parseUiXml, centerOf } from './ui-locator.mjs';
+import { validateTarget, selectMatches, targetXpath, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
+import { observeUi, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APPIUM = 'http://127.0.0.1:4723';
@@ -49,6 +50,7 @@ function validatePlan(data) {
   if (data.launchMode !== undefined && !['launcher','activity'].includes(data.launchMode)) throw fail('PLAN_INVALID','launchMode must be launcher or activity');
   for (const [i, s] of data.steps.entries()) {
     if (!s || !ACTIONS.includes(s.action)) throw fail('PLAN_INVALID', `Invalid action at step ${i}`);
+    validateObservationOptions(s,data.timeoutMs);
     if (['tap', 'expect'].includes(s.action)) {
       const t = s.target;
       try { validateTarget(t); } catch (error) { throw fail('PLAN_INVALID', `Invalid target at step ${i}: ${message(error)}`); }
@@ -168,7 +170,8 @@ function parseMcpElements(raw) {
     const r = e?.coordinates ?? {};
     if (![r.x, r.y, r.width, r.height].every(Number.isFinite) || r.width <= 0 || r.height <= 0) throw fail('UI_UNAVAILABLE', 'Mobile MCP element lacks valid coordinates');
     const bounds=[r.x,r.y,r.x+r.width,r.y+r.height];
-    return {id:e.identifier,text:e.text ?? e.value,desc:e.label ?? e.name,enabled:e.enabled !== false,clickable:true,bounds,raw:e};
+    return {id:e.identifier,text:e.text ?? e.value,desc:e.label ?? e.name,enabled:e.enabled !== false,
+      visible:e.visible !== false && e.displayed !== false,clickable:e.clickable,bounds};
   });
 }
 async function openMobile(opts, plan, adbSerial) {
@@ -193,7 +196,8 @@ async function openMobile(opts, plan, adbSerial) {
       kind: 'mobile-mcp', device: serial, crashSerial, close: () => client.close(),
       start: async () => { await client.tool('mobile_terminate_app', { device: serial, packageName: plan.packageName }).catch(() => undefined); await client.tool('mobile_launch_app', { device: serial, packageName: plan.packageName }); },
       elements: async () => parseMcpElements(await readElements()),
-      tap: async element => client.tool('mobile_click_on_screen_at_coordinates', { device: serial, ...centerOf(element) }),
+      tap: hit => dispatchTap(coordinateTap(hit,{requireClickable:false,flat:true}),
+        ({point}) => client.tool('mobile_click_on_screen_at_coordinates', { device:serial, ...point })),
       type: async text => client.tool('mobile_type_keys', { device: serial, text, submit: false }),
       back: async () => client.tool('mobile_press_button', { device: serial, button: 'BACK' }),
       activity: async () => adbActivity(crashSerial, plan.packageName),
@@ -244,24 +248,33 @@ async function openAppium(opts, plan, adbSerial) {
     kind: 'appium', device: udid, crashSerial: adbSerial,
     close: () => api('DELETE', '').catch(() => undefined),
     start: async () => { await api('POST', '/appium/app/terminate', { appId: plan.packageName }).catch(() => undefined); await api('POST', '/appium/app/activate', { appId: plan.packageName }); },
-    elements: async () => [],
     find: async target => {
       const xpath=targetXpath(target,plan.packageName);
       if (xpath !== null) {
         const all = await api('POST','/elements',{using:'xpath',value:xpath});
-        return (all ?? []).map(e=>({id:e['element-6066-11e4-a52e-4f735466cecf'] || e.ELEMENT}));
+        if (!Array.isArray(all)) throw new Error('Appium returned an invalid element list');
+        return all.map(e => {
+          const elementId = e?.['element-6066-11e4-a52e-4f735466cecf'] || e?.ELEMENT;
+          if (typeof elementId !== 'string' || !elementId) throw new Error('Appium returned an invalid element handle');
+          return {elementId};
+        });
       }
       // Regex cannot be expressed in XPath 1.0. Read the live hierarchy and
       // select deterministically; tap by W3C pointer action at the clipped center.
       const source=await api('GET','/source');
-      const nodes=parseUiXml(typeof source==='string'?source:String(source),plan.packageName,{appium:true});
-      return selectMatches(nodes,target,plan.packageName).map(e=>({point:centerOf(e,{requireClickable:false})}));
+      const nodes=parseUiXml(source,plan.packageName,{appium:true,includeOtherPackages:true});
+      return coordinateMatches(nodes,target,plan.packageName);
     },
-    tap: async element => element.point
-      ? api('POST','/actions',{actions:[{type:'pointer',id:'taphound-touch',parameters:{pointerType:'touch'},actions:[
-          {type:'pointerMove',duration:0,origin:'viewport',x:element.point.x,y:element.point.y},
-          {type:'pointerDown',button:0},{type:'pause',duration:60},{type:'pointerUp',button:0}]}]})
-      : api('POST',`/element/${encodeURIComponent(element.id)}/click`,{}),
+    tap: hit => {
+      if (hit.elementId) {
+        return dispatchTap({method:'appium-element',sessionElementId:hit.elementId},
+          () => api('POST',`/element/${encodeURIComponent(hit.elementId)}/click`,{}));
+      }
+      return dispatchTap(coordinateTap(hit,{requireClickable:false}), ({point}) =>
+        api('POST','/actions',{actions:[{type:'pointer',id:'taphound-touch',parameters:{pointerType:'touch'},actions:[
+          {type:'pointerMove',duration:0,origin:'viewport',...point},
+          {type:'pointerDown',button:0},{type:'pause',duration:60},{type:'pointerUp',button:0}]}]}));
+    },
     type: async text => { const el = await api('GET', '/element/active'); const id = el?.['element-6066-11e4-a52e-4f735466cecf'] || el?.ELEMENT; if (!id) throw fail('NO_FOCUSED_INPUT', 'No active Appium element'); await api('POST', `/element/${encodeURIComponent(id)}/value`, { text }); },
     back: async () => api('POST', '/back', {}),
     activity: async () => api('GET', '/appium/device/current_activity'),
@@ -300,17 +313,9 @@ async function choose(opts, plan) {
   }
   throw fail('NO_BACKEND', 'No backend with required capabilities. ' + probed.map(x => `${x.backend}: ${x.unavailable}`).join('; '));
 }
-function matchesTarget(elements, target) { return selectMatches(elements, target); }
-async function find(runner, target) { return runner.find ? runner.find(target) : matchesTarget(await runner.elements(), target); }
-async function pollFind(runner, target, absent, timeoutMs) {
-  const until = Date.now() + timeoutMs;
-  for (;;) {
-    const found = await find(runner, target);
-    if (found.length > 1) throw fail('TARGET_AMBIGUOUS', `Target ${JSON.stringify(target)} matched ${found.length} elements`);
-    if ((found.length === 0) === absent) return found[0];
-    if (Date.now() >= until) throw fail(absent ? 'EXPECT_FAILED' : 'TARGET_NOT_FOUND', `Target ${JSON.stringify(target)} ${absent ? 'still exists' : 'not found'}`);
-    await sleep(Math.min(WINDOW_MS, until - Date.now()));
-  }
+async function find(runner, target) {
+  if (runner.find) return observeUi(() => runner.find(target));
+  return coordinateMatches(await observeUi(runner.elements),target);
 }
 async function runUi(runner, opts, plan, probed) {
   const out = opts.out;
@@ -323,7 +328,7 @@ async function runUi(runner, opts, plan, probed) {
     await runner.start();
     for (const [index, step] of plan.steps.entries()) {
       const started = Date.now();
-      let stepError;
+      let stepError, tap, observation;
       try {
         const timeoutMs = step.timeoutMs ?? plan.timeoutMs ?? 10000;
         if (['tap','type','back'].includes(step.action)) {
@@ -333,14 +338,17 @@ async function runUi(runner, opts, plan, probed) {
             if(['tap','type','back'].includes(following.action))break;
             if(following.action==='expect'&&following.newSinceAction===true)upcoming.push({index:j,target:following.target});
           }
-          const before = upcoming.length > 0 && runner.elements ? await runner.elements() : undefined;
+          const before = upcoming.length > 0 && runner.elements ? await observeUi(runner.elements) : undefined;
           for(const item of upcoming){
-            const found=before ? matchesTarget(before,item.target) : await find(runner,item.target);
+            const found=before !== undefined ? selectMatches(before,item.target) : await find(runner,item.target);
             if(found.length>1)throw fail('TARGET_AMBIGUOUS',`Freshness precondition ${item.index} matched multiple elements`);
             freshBefore.set(item.index,{beforeCount:found.length,sourceAction:index});
           }
         }
-        if (step.action === 'tap') await runner.tap(await pollFind(runner, step.target, false, timeoutMs));
+        if (step.action === 'tap') {
+          const {match} = await waitForTarget(() => find(runner,step.target),step.target,false,timeoutMs);
+          tap = await runner.tap(match);
+        }
         else if (step.action === 'type') await runner.type(step.text);
         else if (step.action === 'back') await runner.back();
         else if (step.action === 'wait') await sleep(step.ms);
@@ -350,7 +358,10 @@ async function runUi(runner, opts, plan, probed) {
             if(!proof)throw fail('FRESHNESS_UNVERIFIED','No before-action observation for newSinceAction expectation');
             if(proof.beforeCount>0)throw fail('STALE_EXPECTATION','Expected element already matched before the preceding action; presence alone cannot prove a new result');
           }
-          try { await pollFind(runner, step.target, step.absent === true, timeoutMs); }
+          try {
+            const result = await waitForTarget(() => find(runner,step.target),step.target,step.absent === true,timeoutMs,step.holdMs);
+            observation = result.observation;
+          }
           catch (e) { if (e.code === 'TARGET_NOT_FOUND') e.code = 'EXPECT_FAILED'; throw e; }
         }
         else if (step.action === 'expectActivity') {
@@ -358,7 +369,7 @@ async function runUi(runner, opts, plan, probed) {
           let actual;
           for (;;) { actual = await runner.activity(); if (expectedActivity(actual, plan.packageName) === expectedActivity(step.activity, plan.packageName)) break; if (Date.now() >= deadline) throw fail('ACTIVITY_MISMATCH', `Expected ${step.activity}, observed ${actual}`); await sleep(Math.min(WINDOW_MS, deadline - Date.now())); }
         }
-      } catch (error) { stepError = error; }
+      } catch (error) { stepError = error; tap = error.tap; }
       if (runner.crashSerial) {
         const state = await appProcessState(runner.crashSerial, plan.packageName);
         if (state === 'missing') stepError = fail('APP_CRASHED', `App process terminated during ${step.action}`);
@@ -368,9 +379,12 @@ async function runUi(runner, opts, plan, probed) {
       }
       const finished = Date.now();
       const record = { index, action: step.action, startedAtMs:started, finishedAtMs:finished, durationMs:finished-started };
+      if (tap) record.tap = {target:step.target,...tap};
+      if (observation) record.observation = observation;
       if (stepError) {
         failure = { stepIndex:index, code:stepError.code || 'STEP_FAILED', message:message(stepError) };
-        steps.push({ ...record, status:failure.code === 'CRASH_CHECK_UNAVAILABLE' ? 'inconclusive' : 'failed', failure });
+        if (stepError.observations) failure.observations = stepError.observations;
+        steps.push({ ...record, status:stepFailureStatus(failure.code), failure });
         break;
       }
       steps.push({ ...record, status:'passed', ...(step.newSinceAction===true ? {freshness:{verifiedNotPresentBeforeAction:true,sourceAction:freshBefore.get(index).sourceAction}} : {}) });

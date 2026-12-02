@@ -1,5 +1,7 @@
 ## Unreleased — Field Skills v3.7 candidate
 
+- Field UI assertions now use the live Appium pre-action state for `newSinceAction`. Unreadable observations, ambiguous targets and unconfirmed taps produce an inconclusive attempt. Coordinate taps check competing hit bounds and record the proposed point and driver outcome. An optional `expect.holdMs` requires consecutive valid samples.
+
 - Field runner probes Mobile MCP's JSON hierarchy before launch, shares one pre-action snapshot across freshness checks, and binds ADB evidence to the selected serial. Required process or crash-buffer checks return `inconclusive` when unavailable. Each Logcat check observes its own deadline.
 
 - Feedback adds installed runtime identity, attempt allocation/interruption markers, phase and retry events, metrics and Oracle-linked Agent assertion coverage. Defer ZIP recompression to start, finish and explicit export; review mode omits unreferenced raw Logcat while retaining local originals. Preserve and hash confirmed RED evidence. Update installer version assertions and packed-module checks.

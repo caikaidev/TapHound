@@ -2,11 +2,36 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import process from 'node:process';
 const args = process.argv.slice(2);
+if (process.env.FAKE_ADB_TRACE) appendFileSync(process.env.FAKE_ADB_TRACE, JSON.stringify(args) + '\n');
 if (args[0] === 'devices') { process.stdout.write('List of devices attached\nFAKE123\tdevice\n'); process.exit(0); }
-const log = process.env.FAKE_LOG_FILE;
-if (!log) { process.stderr.write('Missing FAKE_LOG_FILE'); process.exit(1); }
 if (args[0] !== '-s' || args[1] !== 'FAKE123') process.exit(2);
 const cmd=args.slice(2);
+const state = process.env.FAKE_PID_STATE ?? 'running';
+if (cmd[0] === 'shell') {
+  switch (cmd[1]) {
+    case 'pidof':
+      if (state === 'running') { console.log('4242'); process.exit(0); }
+      if (state === 'offline') console.error('error: device offline');
+      process.exit(1);
+    case 'ps':
+      if (state === 'unknown') process.exit(1);
+      console.log('PID NAME\n1 init\n4243 dev.taphound.demo:worker');
+      if (state === 'listed') console.log('4242 dev.taphound.demo');
+      process.exit(0);
+    case 'pm':
+      console.log('package:/data/app/demo/base.apk'); process.exit(0);
+    case 'am':
+      process.exit(0);
+    case 'dumpsys':
+      console.log('topResumedActivity: dev.taphound.demo/.MainActivity'); process.exit(0);
+  }
+}
+if (cmd[0] === 'logcat' && cmd.includes('-d')) {
+  if (process.env.FAKE_CRASH_DENIED) { console.error('crash buffer unavailable'); process.exit(1); }
+  process.exit(0);
+}
+const log = process.env.FAKE_LOG_FILE;
+if (!log) { process.stderr.write('Missing FAKE_LOG_FILE'); process.exit(1); }
 if (cmd[0] === 'shell' && cmd[1] === 'log') {
   const marker=cmd.at(-1);
   appendFileSync(log,`10-30 14:00:00.000  1010  1010 I TapHoundFieldProbe: ${marker}\n`);

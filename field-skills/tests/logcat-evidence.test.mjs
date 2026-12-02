@@ -6,6 +6,7 @@ import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { evaluateLogChecks } from '../taphound-flash/scripts/logcat-evidence.mjs';
 const exec=promisify(execFile);
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 const runner=join(root,'taphound-flash','scripts','field-runner.mjs');
@@ -53,4 +54,27 @@ test('full-chain mode with no log oracle cannot greenlight UI-only',async t=>{
 test('invalid log matching regex is rejected before any device work',async t=>{
   const {code,result}=await run(t,'pass',{...basePlan,logChecks:[{id:'invalid',fromStep:0,messageRegex:'('}]});
   assert.equal(code,2);assert.equal(result.code,'PLAN_INVALID');
+});
+
+test('each Logcat check has its own inclusive deadline and toStep closes at the step boundary',()=>{
+  const steps=[{startedAtMs:100,finishedAtMs:200},{startedAtMs:200,finishedAtMs:300}];
+  const entries=[99,100,200,400,401,500].map((receivedAtMs,sequence)=>({receivedAtMs,sequence,raw:'saved',message:'saved'}));
+  const common={fromStep:0,messageContains:'saved'};
+  const checks=[
+    {...common,id:'short',timeoutMs:100,minCount:3,maxCount:3},
+    {...common,id:'long',timeoutMs:200,minCount:5,maxCount:5},
+    {...common,id:'bounded',toStep:0,timeoutMs:20000,minCount:2,maxCount:2},
+    {...common,id:'no-grace',timeoutMs:0,minCount:2,maxCount:2},
+    {...common,id:'unexecuted',toStep:2}
+  ];
+  const result=evaluateLogChecks(checks,steps,{ready:true,entries},300);
+  assert.deepEqual(result.checks.map(check=>[check.status,check.observedCount]),
+    [['passed',3],['passed',5],['passed',2],['passed',2],['notRun',undefined]]);
+});
+
+test('runner finishes a step-bounded Logcat check without waiting its 20 second post-UI budget',async t=>{
+  const check={id:'forbidden',fromStep:0,toStep:1,timeoutMs:20000,messageContains:'unexpected error',maxCount:0};
+  const {code,result}=await run(t,'pass',{...basePlan,verificationMode:'smoke',logChecks:[check]});
+  assert.equal(code,0);
+  assert.equal(result.logcat.checks[0].status,'passed');
 });

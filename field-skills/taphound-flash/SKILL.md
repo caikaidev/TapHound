@@ -41,7 +41,9 @@ Use `--skill tap-fix` and a suitable outcome when troubleshooting bugs. **Always
 
 Use `--backend mobile-mcp|appium|adb` to pin UI backend; default is `auto`. **Mobile MCP remains first priority**. When several Android devices are connected, always explicitly use `--device SERIAL`; bind the same serial in `feedback.mjs start --device SERIAL` and all tests. The runner refuses an arbitrary Appium session without a verified device UDID. Different connected devices are never valid fallback choices. ADB may remain a same-device Logcat/Crash/Activity sidecar when UI runs through MCP or Appium. `--require-crash-check` insists on an auxiliary ADB process/Crash check. `TAPHOUND_MCP_COMMAND` overrides the MCP executable, `TAPHOUND_APPIUM_URL` the local Appium endpoint, and `ADB` the ADB executable.
 
-Exit status: `0` PASS, `1` FAIL (demonstrable mismatch), `2` invalid plan, `3` environment error, `4` INCONCLUSIVE (required positive logs missing, incomplete logcat, or full mode has no log oracle). Inspect `field-result.json` and `logcat.txt`; for ADB UI-only runs also see `result.json`. A green UI action alone never proves an app's downstream chain in full mode.
+The Mobile MCP probe reads the JSON element list before launching the app. If MCP and ADB report conflicting device identities, specify the intended serial. A UI-only smoke run can use an explicitly selected MCP device without ADB.
+
+Exit codes are `0` for PASS, `1` for a demonstrated mismatch, `2` for an invalid plan, `3` for an environment error, and `4` for INCONCLUSIVE. A passing UI run becomes inconclusive when a required process or crash-buffer check is unavailable, positive log evidence is missing, capture is incomplete, or full mode has no log oracle. Inspect `field-result.json` for the final verdict and `logcat.txt` for captured logs. The bundled ADB runner also writes its own `result.json`.
 
 ## Cautions
 

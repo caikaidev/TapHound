@@ -15,7 +15,9 @@ test('runtime identity, delayed archive, explicit export, read-only status and f
  const start=call(root,fb,'start','--skill','tap-check','--task','Review');
  assert.equal(start.exit,0,JSON.stringify(start));
  const runtime=JSON.parse(await readFile(join(fb,'runtime-context.json'),'utf8'));
- assert.equal(runtime.skillVersion,'3.7-copy-ready');assert.match(runtime.scriptsSha256,/^[a-f0-9]{64}$/);
+ assert.equal(runtime.skillVersion,'3.8-copy-ready');
+ assert.equal(runtime.feedbackRevision,'3.8');
+ assert.match(runtime.scriptsSha256,/^[a-f0-9]{64}$/);
  const initial=await readFile(join(fb,'feedback.zip'));
  assert.equal(call(root,fb,'event','--type','phase-started','--phase','diagnosis','--summary','Begin').exit,0);
  assert.equal(call(root,fb,'exec','--phase','diagnosis','--',process.execPath,'-e','').zipCurrent,false);

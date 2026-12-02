@@ -1,4 +1,6 @@
-## Unreleased — Field Skills v3.7 candidate
+## 0.2.0-dev.17 — 2026-12-02
+
+- Bundle `tap-check`, `tap-fix` and `taphound-flash` at `3.8-copy-ready`. New Field feedback cases record the active Skill version and feedback revision `3.8` in `runtime-context.json`.
 
 - Field UI assertions now use the live Appium pre-action state for `newSinceAction`. Unreadable observations, ambiguous targets and unconfirmed taps produce an inconclusive attempt. Coordinate taps check competing hit bounds and record the proposed point and driver outcome. An optional `expect.holdMs` requires consecutive valid samples.
 

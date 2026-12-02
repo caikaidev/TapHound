@@ -9,7 +9,8 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
-import { LogcatObserver, evaluateLogChecks } from './logcat-evidence.mjs';
+import { LogcatObserver, evaluateLogChecks, logCheckDeadline } from './logcat-evidence.mjs';
+import { appProcessState } from './adb-process.mjs';
 import { validateTarget, selectMatches, targetXpath, parseUiXml, centerOf } from './ui-locator.mjs';
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -105,26 +106,6 @@ async function adbDeviceList() {
   try {const {stdout}=await adbCommand(['devices'],2000);return stdout.split(/\r?\n/).filter(l=>/\sdevice\s*$/.test(l)).map(l=>l.trim().split(/\s+/)[0]);}
   catch {return [];}
 }
-async function adbAvailable(serial) {
-  try {
-    const devices = await adbDeviceList();
-    if (serial && !devices.includes(serial)) return undefined;
-    return serial || (devices.length === 1 ? devices[0] : undefined);
-  } catch { return undefined; }
-}
-async function adbCrash(serial, out) {
-  if (!serial) return;
-  try {
-    const { stdout } = await adbCommand(['-s', serial, 'logcat', '-d', '-b', 'crash', '-t', '1000'], 5000);
-    await writeFile(join(out, 'crash.log'), stdout);
-  } catch { /* non-fatal; the result records whether crash monitoring was available */ }
-}
-async function adbAlive(serial, packageName) {
-  try {
-    const { stdout } = await adbCommand(['-s', serial, 'shell', 'pidof', packageName], 4000);
-    return stdout.trim().length > 0;
-  } catch { return undefined; }
-}
 async function adbActivity(serial, packageName) {
   const { stdout } = await adbCommand(['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], 5000);
   const line = stdout.split(/\r?\n/).find(x => /topResumedActivity|mResumedActivity/.test(x)) ?? '';
@@ -179,42 +160,45 @@ class McpClient {
 function parseMcpElements(raw) {
   const prefix = 'Found these elements on screen: ';
   if (!raw.startsWith(prefix)) throw fail('UI_UNAVAILABLE', 'Unexpected Mobile MCP elements response');
-  const list = JSON.parse(raw.slice(prefix.length));
+  let list;
+  try { list = JSON.parse(raw.slice(prefix.length)); }
+  catch { throw fail('UI_UNAVAILABLE', 'Mobile MCP returned invalid JSON for the element list'); }
   if (!Array.isArray(list)) throw fail('UI_UNAVAILABLE', 'Mobile MCP did not provide an element list');
   return list.map(e => {
-    const r = e.coordinates ?? {};
+    const r = e?.coordinates ?? {};
     if (![r.x, r.y, r.width, r.height].every(Number.isFinite) || r.width <= 0 || r.height <= 0) throw fail('UI_UNAVAILABLE', 'Mobile MCP element lacks valid coordinates');
     const bounds=[r.x,r.y,r.x+r.width,r.y+r.height];
-    const node={id:e.identifier,text:e.text ?? e.value,desc:e.label ?? e.name, enabled:true,clickable:true,bounds,raw:e};
-    const point=centerOf(node);
-    return {...node,...point};
+    return {id:e.identifier,text:e.text ?? e.value,desc:e.label ?? e.name,enabled:e.enabled !== false,clickable:true,bounds,raw:e};
   });
 }
-function locateMcp(elements, target) { return selectMatches(elements, target); }
 async function openMobile(opts, plan, adbSerial) {
   const client = new McpClient(process.env.TAPHOUND_MCP_COMMAND || 'mcp-server-mobile');
   try {
     await client.connect();
     const listed = JSON.parse(await client.tool('mobile_list_available_devices'));
     const android = (listed.devices ?? []).filter(d => d.platform?.toLowerCase() === 'android' && d.state !== 'offline');
-    const chosen = opts.device ? android.find(x => x.id === opts.device) : android.length === 1 ? android[0] : undefined;
+    if (!opts.device && adbSerial && android.some(d => d.id !== adbSerial)) {
+      throw fail('DEVICE_CONFLICT', `ADB selected ${adbSerial}, but Mobile MCP lists other Android devices. Specify --device SERIAL`);
+    }
+    const bound = opts.device ?? adbSerial;
+    const chosen = bound ? android.find(x => x.id === bound) : android.length === 1 ? android[0] : undefined;
     if (!chosen) throw fail('MCP_DEVICE_UNAVAILABLE', 'Mobile MCP requires one Android device; use --device if several are connected');
     const serial = chosen.id;
-    const crashSerial = adbSerial ?? await adbAvailable(serial);
+    const crashSerial = adbSerial === serial ? serial : undefined;
     if ((opts.requireCrashCheck || plan.logChecks?.length) && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Crash/Logcat evidence');
     if (plan.steps.some(x => x.action === 'expectActivity') && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Activity assertions');
-    const screenSize = await client.tool('mobile_get_screen_size', { device: serial });
-    if (!/^Screen size is [1-9]\d*x[1-9]\d* pixels$/.test(screenSize)) throw fail('UI_UNAVAILABLE', 'Mobile MCP screen-size probe failed');
+    const readElements = () => client.tool('mobile_list_elements_on_screen', { device: serial, format: 'json' });
+    parseMcpElements(await readElements());
     return {
       kind: 'mobile-mcp', device: serial, crashSerial, close: () => client.close(),
       start: async () => { await client.tool('mobile_terminate_app', { device: serial, packageName: plan.packageName }).catch(() => undefined); await client.tool('mobile_launch_app', { device: serial, packageName: plan.packageName }); },
-      elements: async () => parseMcpElements(await client.tool('mobile_list_elements_on_screen', { device: serial })),
-      tap: async element => client.tool('mobile_click_on_screen_at_coordinates', { device: serial, x: element.x, y: element.y }),
+      elements: async () => parseMcpElements(await readElements()),
+      tap: async element => client.tool('mobile_click_on_screen_at_coordinates', { device: serial, ...centerOf(element) }),
       type: async text => client.tool('mobile_type_keys', { device: serial, text, submit: false }),
       back: async () => client.tool('mobile_press_button', { device: serial, button: 'BACK' }),
       activity: async () => adbActivity(crashSerial, plan.packageName),
       screenshot: async out => { await client.tool('mobile_save_screenshot', { device: serial, saveTo: out }); },
-      evidence: async out => writeFile(out, await client.tool('mobile_list_elements_on_screen', { device: serial }))
+      evidence: async out => writeFile(out, await readElements())
     };
   } catch (e) { await client.close(); throw e; }
 }
@@ -290,13 +274,9 @@ async function choose(opts, plan) {
   const specified=opts.device??plan.device;
   const online=await adbDeviceList();
   if(!specified&&online.length>1)throw fail('DEVICE_REQUIRED',`Multiple connected Android devices (${online.join(', ')}); specify --device SERIAL before any test`);
-  if(specified&&online.length>0&&!online.includes(specified)){
-    // Mobile MCP might use a distinct identifier, but a declared ADB identity must not silently map to another device.
-    // Keep probing MCP exact ID; ADB/Appium will still enforce the bound value.
-  }
   const probed = [];
   const order = opts.backend === 'auto' ? ['mobile-mcp','appium','adb'] : [opts.backend];
-  const adbSerial = await adbAvailable(specified);
+  const adbSerial = specified ? online.find(serial => serial === specified) : online[0];
   for (const choice of order) {
     try {
       if (choice === 'mobile-mcp') {
@@ -313,6 +293,7 @@ async function choose(opts, plan) {
         return { runner: { kind: 'adb', device: adbSerial, crashSerial: adbSerial }, probed };
       }
     } catch (error) {
+      if (error.code === 'DEVICE_CONFLICT') throw error;
       probed.push({ backend: choice, unavailable: message(error) });
       if (opts.backend !== 'auto') break;
     }
@@ -342,6 +323,7 @@ async function runUi(runner, opts, plan, probed) {
     await runner.start();
     for (const [index, step] of plan.steps.entries()) {
       const started = Date.now();
+      let stepError;
       try {
         const timeoutMs = step.timeoutMs ?? plan.timeoutMs ?? 10000;
         if (['tap','type','back'].includes(step.action)) {
@@ -351,8 +333,9 @@ async function runUi(runner, opts, plan, probed) {
             if(['tap','type','back'].includes(following.action))break;
             if(following.action==='expect'&&following.newSinceAction===true)upcoming.push({index:j,target:following.target});
           }
+          const before = upcoming.length > 0 && runner.elements ? await runner.elements() : undefined;
           for(const item of upcoming){
-            const found=await find(runner,item.target);
+            const found=before ? matchesTarget(before,item.target) : await find(runner,item.target);
             if(found.length>1)throw fail('TARGET_AMBIGUOUS',`Freshness precondition ${item.index} matched multiple elements`);
             freshBefore.set(item.index,{beforeCount:found.length,sourceAction:index});
           }
@@ -375,35 +358,43 @@ async function runUi(runner, opts, plan, probed) {
           let actual;
           for (;;) { actual = await runner.activity(); if (expectedActivity(actual, plan.packageName) === expectedActivity(step.activity, plan.packageName)) break; if (Date.now() >= deadline) throw fail('ACTIVITY_MISMATCH', `Expected ${step.activity}, observed ${actual}`); await sleep(Math.min(WINDOW_MS, deadline - Date.now())); }
         }
-        const alive = runner.crashSerial && await adbAlive(runner.crashSerial, plan.packageName);
-        if (alive === false) throw fail('APP_CRASHED', 'App process is not running after step');
-        steps.push({ index, action: step.action, status: 'passed', ...(step.newSinceAction===true?{freshness:{verifiedNotPresentBeforeAction:true,sourceAction:freshBefore.get(index)?.sourceAction}}:{}), startedAtMs:started, finishedAtMs:Date.now(), durationMs: Date.now() - started });
-      } catch (error) {
-        // If a tool failed because the app died mid-command, preserve the meaningful crash verdict.
-        const alive = runner.crashSerial && await adbAlive(runner.crashSerial, plan.packageName);
-        const code = alive === false ? 'APP_CRASHED' : (error.code || 'STEP_FAILED');
-        failure = { stepIndex: index, code, message: alive === false ? `App process terminated during ${step.action}` : message(error) };
-        steps.push({ index, action: step.action, status: 'failed', failure, startedAtMs:started, finishedAtMs:Date.now(), durationMs: Date.now() - started });
+      } catch (error) { stepError = error; }
+      if (runner.crashSerial) {
+        const state = await appProcessState(runner.crashSerial, plan.packageName);
+        if (state === 'missing') stepError = fail('APP_CRASHED', `App process terminated during ${step.action}`);
+        else if (state === 'unknown' && opts.requireCrashCheck && !stepError) {
+          stepError = fail('CRASH_CHECK_UNAVAILABLE', 'ADB could not verify the app process on the selected device');
+        }
+      }
+      const finished = Date.now();
+      const record = { index, action: step.action, startedAtMs:started, finishedAtMs:finished, durationMs:finished-started };
+      if (stepError) {
+        failure = { stepIndex:index, code:stepError.code || 'STEP_FAILED', message:message(stepError) };
+        steps.push({ ...record, status:failure.code === 'CRASH_CHECK_UNAVAILABLE' ? 'inconclusive' : 'failed', failure });
         break;
       }
+      steps.push({ ...record, status:'passed', ...(step.newSinceAction===true ? {freshness:{verifiedNotPresentBeforeAction:true,sourceAction:freshBefore.get(index).sourceAction}} : {}) });
     }
   } catch (error) { failure = { stepIndex: null, code: error.code || 'EXECUTION_ERROR', message: message(error) }; }
   const evidence = {};
   try { await runner.screenshot(join(out,'screenshot.png')); evidence.screenshot = 'screenshot.png'; } catch (error) { evidence.screenshotError = message(error); }
   try { await runner.evidence(join(out,'hierarchy.txt')); evidence.hierarchy = 'hierarchy.txt'; } catch (error) { evidence.hierarchyError = message(error); }
-  await adbCrash(runner.crashSerial, out);
-  if (runner.crashSerial) evidence.crashLog = 'crash.log';
+  if (runner.crashSerial) {
+    try {
+      const { stdout } = await adbCommand(['-s', runner.crashSerial, 'logcat', '-d', '-b', 'crash', '-t', '1000']);
+      await writeFile(join(out, 'crash.log'), stdout);
+      evidence.crashLog = 'crash.log';
+    } catch (error) { evidence.crashError = message(error); }
+  }
   const status = failure
-    ? (failure.stepIndex === null ? 'error' : 'failed')
+    ? (failure.stepIndex === null ? 'error' : steps.at(-1).status)
     : (evidence.screenshot ? 'passed' : 'error');
-  const result = {
+  return {
     schemaVersion: 1, status, backend: runner.kind,
     device: runner.device, startedAt, finishedAt: new Date().toISOString(),
     plan: opts.planPath, probes: probed, steps, evidence,
     ...(failure ? { failure } : (!evidence.screenshot ? { failure: { stepIndex: null, code: 'EVIDENCE_MISSING', message: evidence.screenshotError || 'Screenshot capture unavailable' } } : {}))
   };
-  await writeFile(join(out,'result.json'), JSON.stringify(result,null,2)+'\n');
-  return result;
 }
 async function runAdb(opts, plan, probed, serial) {
   const flash = process.env.TAPHOUND_FLASH_SCRIPT || join(HERE, 'flash.mjs');
@@ -415,9 +406,7 @@ async function runAdb(opts, plan, probed, serial) {
   const exit = await new Promise((done, reject) => { child.on('error', reject); child.on('close', done); });
   let underlying;
   try { underlying = JSON.parse(stdout); } catch { throw fail('FLASH_OUTPUT_INVALID', `Flash did not return JSON (exit ${exit}): ${stderr.slice(-800)}`); }
-  const result = { schemaVersion:1, backend:'adb', device:serial, probes:probed, status:underlying.status, failure:underlying.failure, evidence:underlying.evidence, steps:underlying.steps ?? [], flashExit: exit, source:'existing-taphound-flash', plan:opts.planPath };
-  await writeFile(join(opts.out,'field-result.json'), JSON.stringify(result,null,2)+'\n');
-  return result;
+  return { schemaVersion:1, backend:'adb', device:serial, probes:probed, status:underlying.status, failure:underlying.failure, evidence:underlying.evidence, steps:underlying.steps ?? [], flashExit: exit, source:'existing-taphound-flash', plan:opts.planPath };
 }
 async function main() {
   const opts = parseOptions(process.argv.slice(2));
@@ -444,12 +433,13 @@ async function main() {
     const result = runner.kind === 'adb'
       ? await runAdb(opts,plan,probed,runner.device)
       : await runUi(runner,opts,plan,probed);
-    const uiFinishedAt = Date.now();
     if (observer !== undefined) {
-      // A late asynchronous callback can produce its log after UI settles.
-      if (result.status === 'passed') await observer.wait(Math.max(0,...plan.logChecks.map(x=>x.timeoutMs ?? 1500)));
+      const now = Date.now();
+      const uiFinishedAt = Math.min(result.steps.at(-1)?.finishedAtMs ?? now, now);
+      const deadlines = plan.logChecks.map(check => logCheckDeadline(check, result.steps, uiFinishedAt) ?? 0);
+      if (result.status === 'passed') await observer.wait(Math.max(...deadlines) - now);
       const logEvidence = await observer.finish(opts.out);
-      const assessment = evaluateLogChecks(plan.logChecks, result.steps, observer, uiFinishedAt + Math.max(0,...plan.logChecks.map(x=>x.timeoutMs ?? 1500)));
+      const assessment = evaluateLogChecks(plan.logChecks, result.steps, observer, uiFinishedAt);
       observer = undefined;
       result.logcat = { ...logEvidence, ...assessment };
       if (result.status === 'passed') {
@@ -465,13 +455,18 @@ async function main() {
           result.failure = {code:'LOG_EVIDENCE_INSUFFICIENT',message:'Required Logcat evidence was not established'};
         }
       }
-      await writeFile(join(opts.out,'field-result.json'),JSON.stringify(result,null,2)+'\n');
     }
     if (plan.verificationMode === 'full' && !plan.logChecks?.length && result.status === 'passed') {
       result.status = 'inconclusive';
       result.failure = {code:'LOG_ORACLE_NOT_DEFINED',message:'Full-chain verification requires app-derived Logcat checks or separately documented independent integration evidence'};
-      await writeFile(join(opts.out,'field-result.json'),JSON.stringify(result,null,2)+'\n');
     }
+    if (opts.requireCrashCheck && result.status === 'passed' && !result.evidence?.crashLog) {
+      result.status = 'inconclusive';
+      result.failure = {code:'CRASH_CHECK_UNAVAILABLE',message:result.evidence?.crashError || 'ADB crash buffer was unavailable'};
+    }
+    const report = JSON.stringify(result,null,2)+'\n';
+    await writeFile(join(opts.out,'field-result.json'),report);
+    if (runner.kind !== 'adb') await writeFile(join(opts.out,'result.json'),report);
     console.log(JSON.stringify(result,null,2));
     if (result.status !== 'passed') process.exitCode = result.status === 'inconclusive' ? 4
       : result.status === 'error' ? (runner.kind === 'adb' && result.flashExit >= 2 ? result.flashExit : 3) : 1;

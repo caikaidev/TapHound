@@ -1,5 +1,7 @@
 ## Unreleased — Field Skills v3.7 candidate
 
+- Field runner probes Mobile MCP's JSON hierarchy before launch, shares one pre-action snapshot across freshness checks, and binds ADB evidence to the selected serial. Required process or crash-buffer checks return `inconclusive` when unavailable. Each Logcat check observes its own deadline.
+
 - Feedback adds installed runtime identity, attempt allocation/interruption markers, phase and retry events, metrics and Oracle-linked Agent assertion coverage. Defer ZIP recompression to start, finish and explicit export; review mode omits unreferenced raw Logcat while retaining local originals. Preserve and hash confirmed RED evidence. Update installer version assertions and packed-module checks.
 
 - Preserve local APK bindings across attempts; refuse unverified bound attempts at PASS gates.

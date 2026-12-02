@@ -3,6 +3,7 @@
  *  This is NOT an app log assertion library: the agent must derive predicates from source.
  */
 import { spawn, execFile } from 'node:child_process';
+import { once } from 'node:events';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -66,10 +67,7 @@ export class LogcatObserver {
     this.child.on('error', error => { this.fault = msg(error); });
     this.child.on('exit', code => { if (!this.closed) this.fault = `logcat exited (${code}): ${stderr}`; });
     // Wait for spawn before writing the marker; the marker itself provides the ready fence.
-    await Promise.race([
-      new Promise((resolve,reject) => { this.child.once('spawn', resolve); this.child.once('error', reject); }),
-      sleep(2000).then(() => { throw new Error('logcat spawn timeout'); })
-    ]);
+    await once(this.child, 'spawn', { signal: AbortSignal.timeout(2000) });
     try {
       await execAsync(this.adb, ['-s', this.serial, 'shell', 'log', '-p', 'i', '-t', TAG, this.marker], {
         timeout: 3000, maxBuffer: 1024 * 1024
@@ -102,17 +100,21 @@ function matches(entry, check) {
   return true;
 }
 
+export function logCheckDeadline(check, steps, uiFinishedAtMs) {
+  return check.toStep === undefined
+    ? uiFinishedAtMs + (check.timeoutMs ?? 1500)
+    : steps[check.toStep]?.finishedAtMs;
+}
+
 /** Evaluate predicates only in declared device-operation windows. Missing positive logs
  *  are INCONCLUSIVE, not automatically a product failure (builds may suppress logging).
  */
-export function evaluateLogChecks(checks, steps, observer, runFinishedAtMs) {
+export function evaluateLogChecks(checks, steps, observer, uiFinishedAtMs) {
   const results = [];
   let failing = false, inconclusive = !!observer.fault || observer.overflow;
   for (const check of checks) {
     const begin = steps[check.fromStep]?.startedAtMs;
-    const end = check.toStep === undefined
-      ? runFinishedAtMs
-      : steps[check.toStep]?.finishedAtMs;
+    const end = logCheckDeadline(check, steps, uiFinishedAtMs);
     if (begin === undefined || end === undefined) {
       results.push({ id:check.id, status:'notRun', message:'Reference UI step was not executed' });
       inconclusive = true; continue;

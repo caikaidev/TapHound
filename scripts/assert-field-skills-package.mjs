@@ -16,6 +16,7 @@ for (const required of [
   "field-skills/taphound-flash/scripts/feedback-projections.mjs",
   "field-skills/taphound-flash/scripts/artifact-binding.mjs",
   "field-skills/taphound-flash/scripts/field-runner.mjs",
+  "field-skills/taphound-flash/scripts/adb-process.mjs",
   "dist/cli/main.js"
 ]) {
   if (!entries.has(required)) throw new Error("Missing published file " + required);

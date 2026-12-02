@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, chmod } from 'node:fs/promises';
+import { mkdtemp, copyFile, writeFile, readFile, rm, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,10 +8,12 @@ import { spawnSync } from 'node:child_process';
 const here=dirname(fileURLToPath(import.meta.url));
 const runner=join(here,'..','taphound-flash','scripts','field-runner.mjs');
 async function temp(fn){const d=await mkdtemp(join(tmpdir(),'tap-mcp-'));try{await fn(d)}finally{await rm(d,{recursive:true,force:true})}}
-async function fakeMcp(dir,devices=['FAKE123'],appearance=false){
-  const exe=join(dir,'mcp-server-mobile');
-  const script=`#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\nlet clicked=false;const appearance=${JSON.stringify(appearance)};let pending='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>{pending+=chunk;let i;while((i=pending.indexOf('\\n'))>=0){const line=pending.slice(0,i);pending=pending.slice(i+1);let req;try{req=JSON.parse(line)}catch{continue}if(req.id===undefined)continue;const tool=req.params?.name;let data;switch(tool){case 'mobile_list_available_devices':data=JSON.stringify({devices:${JSON.stringify(devices)}.map(id=>({id,platform:'Android',state:'online'}))});break;case 'mobile_get_screen_size':data='Screen size is 1080x1920 pixels';break;case 'mobile_list_elements_on_screen':data='Found these elements on screen: '+JSON.stringify(appearance&&!clicked?[{identifier:'open',text:'Open',coordinates:{x:100,y:100,width:100,height:60}}]:[{identifier:'result',text:'Hello',label:'Messages, 46 new notifications',coordinates:{x:100,y:100,width:100,height:60}}]);break;case 'mobile_click_on_screen_at_coordinates':clicked=true;data='ok';break;case 'mobile_save_screenshot':writeFileSync(req.params.arguments.saveTo,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WTn23wAAAAASUVORK5CYII=','base64'));data='ok';break;default:data='ok'};const result=tool?{content:[{type:'text',text:data}]}:{protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'fake-mobile-mcp',version:'0.1'}};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:req.id,result})+'\\n')}});\n`;
-  await writeFile(exe,script,{mode:0o700});await chmod(exe,0o700);return exe;
+async function fakeMcp(dir, devices=['FAKE123'], appearance=false, options={}) {
+  const exe = join(dir,'mcp-server-mobile.mjs');
+  await copyFile(join(here,'fixtures','fake-mobile-mcp.mjs'), exe);
+  await writeFile(join(dir,'mcp-config.json'), JSON.stringify({devices,appearance,...options}));
+  await chmod(exe,0o700);
+  return exe;
 }
 const plan={version:1,packageName:'dev.taphound.demo',verificationMode:'smoke',steps:[{action:'expect',target:{text:'Hello'}}]};
 test('auto prioritizes an available Mobile MCP for UI, even with Appium/ADB fallback configured',()=>temp(async dir=>{
@@ -56,4 +58,126 @@ test('newSinceAction passes when the result appears only after the tap',()=>temp
   const result=spawnSync(process.execPath,[runner,'run',p,'--device','FAKE123','--out',out,'--backend','mobile-mcp'],{env:{...process.env,TAPHOUND_MCP_COMMAND:mcp,ADB:'___NO_ADB___'},encoding:'utf8',timeout:17000});
   assert.equal(result.status,0,`${result.stderr} ${result.stdout}`);
   const data=JSON.parse(result.stdout);assert.equal(data.status,'passed');assert.equal(data.steps[1].freshness.verifiedNotPresentBeforeAction,true);
+}));
+
+async function invoke(dir, mcp, command, {args=[], env={}, input=plan}={}) {
+  const planPath = join(dir,'plan.json'), out = join(dir,'evidence');
+  const adbTrace = join(dir,'adb.jsonl'), mcpTrace = join(dir,'mcp.jsonl');
+  await Promise.all([writeFile(planPath,JSON.stringify(input)),writeFile(adbTrace,''),writeFile(mcpTrace,'')]);
+  const result = spawnSync(process.execPath, [
+    runner, command, planPath, ...(command==='run'?['--out',out]:[]), ...args
+  ], {
+    env:{...process.env, ADB:join(here,'fixtures','fake-adb.mjs'), TAPHOUND_MCP_COMMAND:mcp,
+      TAPHOUND_APPIUM_URL:'http://127.0.0.1:1', FAKE_ADB_TRACE:adbTrace, FAKE_MCP_TRACE:mcpTrace, ...env},
+    encoding:'utf8', timeout:17000
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null,result.stderr);
+  const readTrace = async path => (await readFile(path,'utf8')).split('\n').filter(Boolean).map(line=>JSON.parse(line));
+  return {exit:result.status, body:JSON.parse(result.stdout), adb:await readTrace(adbTrace), mcp:await readTrace(mcpTrace), out};
+}
+
+test('probe reads MCP JSON before launch and enumerates ADB once',()=>temp(async dir=>{
+  const run = await invoke(dir,await fakeMcp(dir),'probe');
+  assert.equal(run.exit,0);
+  assert.deepEqual(run.mcp,[
+    {name:'mobile_list_available_devices',args:{}},
+    {name:'mobile_list_elements_on_screen',args:{device:'FAKE123',format:'json'}}
+  ]);
+  assert.deepEqual(run.adb,[['devices']]);
+}));
+
+test('unreadable MCP hierarchy fails a pinned probe and permits auto fallback before launch',()=>temp(async dir=>{
+  const mcp = await fakeMcp(dir,['FAKE123'],false,{textOnly:true});
+  const pinned = await invoke(dir,mcp,'probe',{args:['--backend','mobile-mcp']});
+  assert.equal(pinned.exit,3);
+  assert.equal(pinned.body.code,'NO_BACKEND');
+  assert.match(pinned.body.message,/elements response/);
+  const auto = await invoke(dir,mcp,'probe');
+  assert.equal(auto.exit,0);
+  assert.equal(auto.body.selected,'adb');
+  assert.ok(auto.mcp.every(call=>['mobile_list_available_devices','mobile_list_elements_on_screen'].includes(call.name)));
+}));
+
+test('conflicting serials stop automatic selection and an explicit MCP device gets only its own evidence',()=>temp(async dir=>{
+  const mcp = await fakeMcp(dir,['MCP_ONLY']);
+  const implicit = await invoke(dir,mcp,'run');
+  assert.equal(implicit.exit,3);
+  assert.equal(implicit.body.code,'DEVICE_CONFLICT');
+  assert.deepEqual(implicit.mcp.map(call=>call.name),['mobile_list_available_devices']);
+  const args = ['--backend','mobile-mcp','--device','MCP_ONLY'];
+  const strict = await invoke(dir,mcp,'run',{args:[...args,'--require-crash-check']});
+  assert.equal(strict.exit,3);
+  assert.match(strict.body.message,/auxiliary ADB/);
+  const ui = await invoke(dir,mcp,'run',{args});
+  assert.equal(ui.exit,0);
+  assert.equal(ui.body.device,'MCP_ONLY');
+  assert.deepEqual(ui.adb,[['devices']]);
+  assert.equal(ui.body.evidence.crashLog,undefined);
+  assert.deepEqual(JSON.parse(await readFile(join(ui.out,'field-result.json'),'utf8')),ui.body);
+}));
+
+test('required process checks distinguish missing, unobservable and running processes',()=>temp(async dir=>{
+  const mcp = await fakeMcp(dir), args = ['--backend','mobile-mcp','--require-crash-check'];
+  for (const [state,exit,code,ps] of [
+    ['missing',1,'APP_CRASHED',1], ['unknown',4,'CRASH_CHECK_UNAVAILABLE',1],
+    ['offline',4,'CRASH_CHECK_UNAVAILABLE',0], ['listed',0,undefined,1], ['running',0,undefined,0]
+  ]) {
+    const run = await invoke(dir,mcp,'run',{args,env:{FAKE_PID_STATE:state}});
+    assert.equal(run.exit,exit,state);
+    assert.equal(run.body.failure?.code,code,state);
+    assert.equal(run.body.steps[0].status,run.body.status,state);
+    assert.equal(run.adb.filter(call=>call[3]==='pidof').length,1,state);
+    assert.equal(run.adb.filter(call=>call[3]==='ps').length,ps,state);
+  }
+  const env = {FAKE_PID_STATE:'offline'};
+  assert.equal((await invoke(dir,mcp,'run',{env})).exit,0);
+  const bad = await invoke(dir,mcp,'run',{args,env,input:{...plan,steps:[{action:'expect',target:{text:'Missing'},timeoutMs:1}]}});
+  assert.equal(bad.exit,1);
+  assert.equal(bad.body.failure.code,'EXPECT_FAILED');
+}));
+
+test('unavailable crash buffer is reported without a dangling evidence path',()=>temp(async dir=>{
+  const mcp = await fakeMcp(dir), env = {FAKE_CRASH_DENIED:'1'};
+  const strict = await invoke(dir,mcp,'run',{args:['--require-crash-check'],env});
+  assert.equal(strict.exit,4);
+  assert.equal(strict.body.failure.code,'CRASH_CHECK_UNAVAILABLE');
+  assert.match(strict.body.evidence.crashError,/crash buffer unavailable/);
+  assert.equal(strict.body.evidence.crashLog,undefined);
+  await assert.rejects(readFile(join(strict.out,'crash.log')),{code:'ENOENT'});
+  assert.deepEqual(JSON.parse(await readFile(join(strict.out,'field-result.json'),'utf8')),strict.body);
+  assert.deepEqual(JSON.parse(await readFile(join(strict.out,'result.json'),'utf8')),strict.body);
+  assert.equal((await invoke(dir,mcp,'run',{env})).exit,0);
+}));
+
+test('disabled MCP elements can be observed and refuse touches',()=>temp(async dir=>{
+  const mcp = await fakeMcp(dir,['FAKE123'],false,{disabled:true});
+  assert.equal((await invoke(dir,mcp,'run')).exit,0);
+  const run = await invoke(dir,mcp,'run',{input:{...plan,steps:[{action:'tap',target:{text:'Hello'}},...plan.steps]}});
+  assert.equal(run.body.failure.code,'TARGET_DISABLED');
+  assert.equal(run.exit,1);
+  assert.ok(!run.mcp.some(call=>call.name==='mobile_click_on_screen_at_coordinates'));
+}));
+
+test('two freshness assertions for one MCP tap share a before-action snapshot and each observe the result',()=>temp(async dir=>{
+  const mcp = await fakeMcp(dir,['FAKE123'],true);
+  const run = await invoke(dir,mcp,'run',{input:{...plan,steps:[
+    {action:'tap',target:{text:'Open'}}, {action:'expect',target:{text:'Hello'},newSinceAction:true},
+    {action:'expect',target:{desc:'Messages',match:'prefix'},newSinceAction:true}
+  ]}});
+  assert.equal(run.exit,0);
+  const names=run.mcp.map(call=>call.name), tap=names.indexOf('mobile_click_on_screen_at_coordinates');
+  assert.equal(names.slice(names.indexOf('mobile_launch_app')+1,tap).filter(name=>name==='mobile_list_elements_on_screen').length,2);
+  assert.equal(names.slice(tap+1).filter(name=>name==='mobile_list_elements_on_screen').length,3);
+  assert.ok(run.mcp.filter(call=>call.name==='mobile_list_elements_on_screen').every(call=>call.args.format==='json'));
+}));
+
+test('bundled ADB fallback preserves an unavailable startup process check through its CLI exit and report',()=>temp(async dir=>{
+  const run = await invoke(dir,await fakeMcp(dir),'run',{args:['--backend','adb','--require-crash-check'],
+    input:{...plan,activity:'.MainActivity'},env:{FAKE_PID_STATE:'offline'}});
+  assert.equal(run.exit,4);
+  assert.equal(run.body.flashExit,4);
+  assert.equal(run.body.status,'inconclusive');
+  assert.equal(run.body.failure.code,'CRASH_CHECK_UNAVAILABLE');
+  assert.deepEqual(JSON.parse(await readFile(join(run.out,'field-result.json'),'utf8')),run.body);
 }));

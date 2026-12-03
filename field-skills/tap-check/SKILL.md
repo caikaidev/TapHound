@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools, optional mobile-mcp/Appium, ADB for source-derived Logcat and APK evidence; no TapHound CLI required.
 metadata:
   author: TapHound
-  version: "3.8-copy-ready"
+  version: "3.9-copy-ready"
 ---
 
 # tap-check — acceptance AND behavior preservation
@@ -26,6 +26,11 @@ When the acceptance condition must stay true across a UI transition, freeze an `
 6. **Build/install and execute target acceptance.** Use correct project build/installation commands and the bound serial. UI driver selection: **Mobile MCP first → Appium → ADB**, all on the exact same device; ADB is allowed as a Logcat/Crash/Activity sidecar. A backend may fall back during preflight, never after a failed business assertion. Save screenshot, UI hierarchy, Logcat, package/APK metadata where available and source-aware test oracles.
 7. **Run connected regressions separately.** Build plans/tests for each required B...N scenario (normal path, exit/re-entry, state reset, other call sites, boundary values); one test can cover multiple scenarios only if actual assertions demonstrate each. Device plan should include `scenarioIds: ["B","C"]`, and a separate Attempt from A. For custom scripts save detailed `attempts/NNN/evidence/scenario-results.json`. Focus on risk-based coverage, not a fixed arbitrary number. Rerun all gates after any subsequent code change.
 8. **Finish via THREE evidence-backed gates.** First register the versioned plan with `feedback.mjs impact`; then record `gate target`, `gate existing-tests`, `gate regression`, each pointing to passing attempts and evidence. `existing-tests PASS` needs a fresh nonempty test report; `regression PASS` needs all required scenario IDs. `finish PASS` is allowed only when all three gates are complete, no blocking risks remain and code/oracles are fresh. `FAIL` for a reproduced regression, `INCONCLUSIVE` when critical evidence/coverage is insufficient, `BLOCKED` when environment prevents execution.
+9. **Return the review result.** When this is the final verification requested for an attached `review.md`, run the command below after a successful `finish`, using the absolute path supplied with the attachment. In a fix followed by a separate `/tap-check`, only that final check publishes. Give the user the emitted verdict and one-line summary. Without a usable review attachment, give the verdict, summary and journal path in the final reply. See the [result contract](../taphound-flash/references/check-result.md).
+
+   ```bash
+   node "$JOURNAL" write-check-result --dir "$FB" --review-file "$REVIEW_FILE"
+   ```
 
 ## dev.16 evidence lifecycle and honest verification scope
 

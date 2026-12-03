@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.8-copy-ready"
+  version: "3.9-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior
@@ -33,6 +33,13 @@ If the runner reports an unreadable tree, ambiguous hit or unconfirmed tap, reco
 6. **Execute all related EXISTING tests.** Discover tests for modified symbols **and other users** of them. Run the required tests on the final source, preserving actual JUnit XML or Node TAP counts; zero tests, all skipped, cached results or tests newly disabled cannot satisfy the gate. If a preexisting failure exists, produce real before-change/CI evidence rather than a guess. Refuse silently editing old assertions just to greenlight.
 7. **Run separate related regressions.** Verify every required affected B...N: alternate caller, state reset, exit/return, boundary and durable state behavior as appropriate. Use an independent device plan with `scenarioIds`, `scenarioChecks` mapped to independent actual assertion steps or an explicit custom `scenario-results.json`. The regression Attempt cannot simply be the same A-only target Attempt. If a regression fails, fix the issue and rerun target GREEN, related original tests, and all necessary regressions *after the last source edit*.
 8. **Finalize.** Record all three gates (`target`, `existing-tests`, `regression`) with evidence. `finish FIXED` requires confirmed RED, identical target GREEN, all relevant original tests passed, B...N regression coverage, and no blocking unverified risk. A failure of B or C means `FAILED`, not FIXED. Missing evidence is `INCONCLUSIVE` or `BLOCKED`, not a false green. Always return the local `feedback.zip` path to the user.
+9. **Return the review result.** When this is the final verification requested for an attached `review.md`, run the command below after a successful `finish`, using the absolute path supplied with the attachment. In a fix followed by a separate `/tap-check`, only that final check publishes. Give the user the emitted verdict and one-line summary. Without a usable review attachment, give the verdict, summary and journal path in the final reply. See the [result contract](../taphound-flash/references/check-result.md).
+
+   ```bash
+   node "$JOURNAL" write-check-result --dir "$FB" --review-file "$REVIEW_FILE"
+   ```
+
+If the pre-fix trigger completed and the original defect was absent, record `reproduction-not-observed` with the attempt and its evidence before changing code. The result contract gives the command.
 
 ## dev.16 evidence lifecycle and failure attribution
 

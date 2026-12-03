@@ -1,3 +1,8 @@
+## 0.2.0-dev.18 — 2026-12-03
+
+- Ship the three Field Skills at `3.9-copy-ready` with feedback revision `3.9`. The final verification of an attached Adby review can publish a schema v1 `check-result.json`, its feedback ZIP and its evidence summary with `feedback.mjs write-check-result`.
+- Export the sealed verdict and gate snapshot. A linked pre-fix observation can distinguish a reproduced defect from an exercised trigger that showed no defect. Cases without that evidence omit the RED flag.
+
 ## 0.2.0-dev.17 — 2026-12-02
 
 - Bundle `tap-check`, `tap-fix` and `taphound-flash` at `3.8-copy-ready`. New Field feedback cases record the active Skill version and feedback revision `3.8` in `runtime-context.json`.

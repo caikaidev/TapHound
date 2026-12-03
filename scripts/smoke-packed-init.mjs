@@ -2,7 +2,7 @@
  * Exercise the actual npm tarball from a fresh temporary project, not the source tree.
  * CI-only: build and npm dependencies must already be installed.
  */
-import { mkdtemp, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
@@ -46,7 +46,21 @@ try {
     throw Error("Expected three default Field Skills");
   }
   for (const name of ["tap-check", "tap-fix", "taphound-flash"]) await assertSkill(fieldProject, name);
-  await stat(join(fieldProject, ".agents", "skills", "taphound-flash", "scripts", "feedback.mjs"));
+  const journal = join(fieldProject, ".agents", "skills", "taphound-flash", "scripts", "feedback.mjs");
+  const caseDir = join(fieldProject, ".taphound", "feedback", "packed-smoke");
+  const review = join(fieldProject, "review.md");
+  await writeFile(review, "Verify the change.");
+  run(process.execPath, [journal, "start", "--dir", caseDir, "--skill", "tap-check", "--task", "Packed result smoke"], temp);
+  run(process.execPath, [journal, "finish", "--dir", caseDir, "--status", "BLOCKED", "--summary", "Device unavailable"], temp);
+  run(process.execPath, [journal, "write-check-result", "--dir", caseDir, "--review-file", review], temp);
+  const result = JSON.parse(await readFile(join(fieldProject, "check-result.json"), "utf8"));
+  if (result.schemaVersion !== 1 || result.verdict !== "blocked" || Object.hasOwn(result, "redReproduction")) {
+    throw Error("Packed Field journal produced an incorrect review result");
+  }
+  for (const [path, source] of [[result.feedbackZip, "feedback.zip"], [result.evidence, "summary.md"]]) {
+    const delivered = await readFile(join(fieldProject, path));
+    if (!delivered.equals(await readFile(join(caseDir, source)))) throw Error("Incorrect packed review evidence: " + path);
+  }
   const original = await readFile(join(fieldProject, ".agents", "skills", "tap-check", "SKILL.md"), "utf8");
   const reinstalled = await init(cli, fieldProject, []);
   if (reinstalled.status !== "installed") throw Error("Same profile reinstall failed");
@@ -74,7 +88,7 @@ try {
   if (oldFlash !== await readFile(join(legacyProject, ".agents", "skills", "taphound-flash", "SKILL.md"), "utf8")) {
     throw Error("Conflicting installation changed existing flash");
   }
-  process.stdout.write("npm tarball smoke: default Field, explicit legacy, same-profile reinstall, both conflict directions passed\n");
+  process.stdout.write("npm tarball smoke: default Field, review result and evidence, explicit legacy, same-profile reinstall, both conflict directions passed\n");
 } finally {
   await rm(temp, { recursive: true, force: true });
 }

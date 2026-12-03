@@ -5,10 +5,10 @@ description: >-
 compatibility: Node.js 22+, Android device/emulator; Mobile MCP/Appium/ADB for UI and ADB for optional Logcat checks. No TapHound CLI/install script.
 metadata:
   author: TapHound
-  version: "3.8-copy-ready"
+  version: "3.9-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.8
+# TapHound Flash — copy-ready UI + Logcat runner v3.9
 
 This is a standard Skill folder with `SKILL.md`, `scripts/` and optional `references/`, `templates/`. Copy **all three** TapHound Skill folders side by side to your Agent's skills directory. No installer; invoking a test runs the bundled Node script.
 
@@ -39,13 +39,15 @@ node "$JOURNAL" finish --dir "$FB" --status PASS --summary "What was proven"
 # Review $FB/summary.md; share $FB/feedback.zip after redaction.
 ```
 
-Use `--skill tap-fix` and a suitable outcome when troubleshooting bugs. **Always use the journal for test runs in either business Skill.** `start` and every subsequent journal operation produce an updated local ZIP; tests are executable commands but copying/installing the Skill never requires running a setup script. See `references/feedback-workflow.md` for events, preserved attempts, focused unit tests, and verdict constraints.
+Use `--skill tap-fix` and a suitable outcome when troubleshooting bugs. **Always use the journal for test runs in either business Skill.** `start`, `finish` and explicit `export` produce a local ZIP; tests are executable commands but copying/installing the Skill never requires running a setup script. See `references/feedback-workflow.md` for events, preserved attempts, focused unit tests, and verdict constraints.
 
 Use `--backend mobile-mcp|appium|adb` to pin UI backend; default is `auto`. **Mobile MCP remains first priority**. When several Android devices are connected, always explicitly use `--device SERIAL`; bind the same serial in `feedback.mjs start --device SERIAL` and all tests. The runner refuses an arbitrary Appium session without a verified device UDID. Different connected devices are never valid fallback choices. ADB may remain a same-device Logcat/Crash/Activity sidecar when UI runs through MCP or Appium. `--require-crash-check` insists on an auxiliary ADB process/Crash check. `TAPHOUND_MCP_COMMAND` overrides the MCP executable, `TAPHOUND_APPIUM_URL` the local Appium endpoint, and `ADB` the ADB executable.
 
 The Mobile MCP probe reads the JSON element list before launching the app. If MCP and ADB report conflicting device identities, specify the intended serial. A UI-only smoke run can use an explicitly selected MCP device without ADB.
 
 Exit codes are `0` for PASS, `1` for a demonstrated mismatch, `2` for an invalid plan, `3` for an environment error, and `4` for INCONCLUSIVE. A passing UI run becomes inconclusive when a required process or crash-buffer check is unavailable, positive log evidence is missing, capture is incomplete, or full mode has no log oracle. Inspect `field-result.json` for the final verdict and `logcat.txt` for captured logs. The bundled ADB runner also writes its own `result.json`.
+
+A final host-triggered verification can deliver its sealed verdict beside the attached review. See the [check-result.json contract](references/check-result.md).
 
 ## Cautions
 

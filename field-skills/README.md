@@ -1,4 +1,4 @@
-# TapHound Skills v3.8 · Copy Ready
+# TapHound Skills v3.9 · Copy Ready
 
 This is the **default** TapHound workflow. Run `taphound init --agent codex`
 (or another supported Agent) to install the three Field Skills. They also
@@ -40,6 +40,8 @@ is idempotent; to upgrade, back up and move the old directory outside the Skills
 - The built-in Runner checks the actual steps it executes. JUnit/TAP results are checked from machine reports. Custom regression scripts must provide `scenario-results.json` v2 and separately attached JSON with `measurements`; the Gate cross-checks those values and labels them **external-script attestation**, not an independent device observation.
 - `PASS/FIXED` applies only to the executed, evidence-backed scenarios. It does not assert global bug freedom. Source-derived Logcat, UI freshness and matched APK identity add evidence, but are not interchangeable.
 - Synthetic tests and npm package smoke checks are not a certification of real Android, Appium or Mobile MCP compatibility.
+
+An Adby review can receive a machine-readable verdict, gate states and local evidence beside its `review.md` attachment. See the [check-result.json contract](taphound-flash/references/check-result.md).
 
 ## Invocation
 

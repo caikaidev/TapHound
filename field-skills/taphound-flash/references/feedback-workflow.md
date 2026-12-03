@@ -1,5 +1,7 @@
 # v3.6 Local feedback, regression gates & device identity
 
+When an attached review requests a result, the final verification step runs the read-only [check-result.json export](check-result.md) after `finish`. Its output goes to the review folder.
+
 **Finished-case evidence is immutable (dev.16).** After a successful `finish`, every mutating command (`event`, `attach`, `impact`, `oracle`, `discover`, `run`, `exec`, `gate` and another `finish`) returns `ALREADY_FINISHED`; even rejected writes do not append to the archived timeline. `status` only reads an already finished case, without rebuilding its summary or ZIP. The final manifest captures Impact/Oracle hashes and gate fingerprints. For late discoveries or new HEAD validation, create a **new case** and note the predecessor in the new task/events; never rewrite an old case. This blocks CLI mutations, not direct filesystem tampering or concurrent writers.
 
 Keep the three Skill directories adjacent. All commands below are run **by the Agent after installing Skills by Copy**, not by the user during installation. Use `node /absolute/path/to/taphound-flash/scripts/feedback.mjs` from the Android project root; no npm dependency or TapHound CLI required.

@@ -15,6 +15,13 @@ function invoke(dir,args,env={}){
   return {...response,exit:r.status};
 }
 function read(dir,rel){return readFile(join(dir,rel),'utf8');}
+async function publish(dir,home) {
+  const review=join(dir,'review.md');
+  await writeFile(review,'Verify the reported issue');
+  const result=invoke(dir,['write-check-result','--dir',home,'--review-file',review]);
+  assert.equal(result.exit,0,JSON.stringify(result));
+  return JSON.parse(await read(dir,'check-result.json'));
+}
 async function prep(dir,skill='tap-check'){
   const home=join(dir,'feedback');const plan=join(dir,'plan.json');await writeFile(plan,'{"version":1,"packageName":"dev.example.app","steps":[{"action":"expect","target":{"text":"Done"}}]}\n');
   assert.equal(invoke(dir,['start','--dir',home,'--skill',skill,'--task','Verify form submit']).exit,0);
@@ -49,6 +56,10 @@ test('Skill A: failed attempt survives automatic self-repair and final PASS, ZIP
   const zip=await readFile(join(home,'feedback.zip'));assert.equal(zip.readUInt32LE(0),0x04034b50);
   assert.ok(zip.includes(Buffer.from('attempts/001/attempt.json')));
   assert.ok(zip.includes(Buffer.from('attempts/002/attempt.json')));
+  const result=await publish(dir,home);
+  assert.equal(result.verdict,'passed');
+  assert.equal(Object.hasOwn(result,'redReproduction'),false);
+  assert.deepEqual(result.gates,[{name:'target',state:'passed'},{name:'existing_tests',state:'skipped'},{name:'regression',state:'skipped'}]);
 }));
 test('Skill B: FIXED verdict refuses unconfirmed RED or different plan; accepts frozen RED -> GREEN',async()=>context(async dir=>{
   const {home,plan}=await prep(dir,'tap-fix');
@@ -61,6 +72,22 @@ test('Skill B: FIXED verdict refuses unconfirmed RED or different plan; accepts 
   assert.equal(targetGate(dir,home,'002').exit,0);
   r=invoke(dir,['finish','--dir',home,'--status','FIXED','--summary','Same frozen scenario now passes']);assert.equal(r.exit,0);
   assert.match(await read(home,'summary.md'),/Final verdict: \*\*FIXED\*\*/);
+  const result=await publish(dir,home);
+  assert.equal(result.verdict,'fixed');
+  assert.equal(result.redReproduction,true);
+}));
+test('a failed regression survives result export alongside a passing target',async()=>context(async dir=>{
+  const {home,plan}=await prep(dir,'tap-fix');
+  assert.equal(invoke(dir,['run','--dir',home,'--plan',plan,'--runner',fake]).exit,0);
+  assert.equal(targetGate(dir,home,'001').exit,0);
+  assert.equal(invoke(dir,['run','--dir',home,'--plan',plan,'--runner',fake],{TAPHOUND_TEST_STATUS:'failed'}).exit,1);
+  assert.equal(invoke(dir,['gate','--dir',home,'--gate','regression','--status','FAIL','--attempt','002','--evidence','attempts/002/evidence/field-result.json','--summary','Related flow crashed']).exit,0);
+  assert.equal(invoke(dir,['finish','--dir',home,'--status','FIXED','--summary','Target alone passed']).code,'GATE_INCOMPLETE');
+  assert.equal(invoke(dir,['finish','--dir',home,'--status','FAILED','--summary','Related flow crashed']).exit,0);
+  const result=await publish(dir,home);
+  assert.equal(result.verdict,'not_fixed');
+  assert.deepEqual(result.gates,[{name:'target',state:'passed'},{name:'existing_tests',state:'skipped'},{name:'regression',state:'failed'}]);
+  assert.equal(Object.hasOwn(result,'redReproduction'),false);
 }));
 test('cannot claim PASS on a missing-log INCONCLUSIVE; allow retaining summary',async()=>context(async dir=>{
   const {home,plan}=await prep(dir);

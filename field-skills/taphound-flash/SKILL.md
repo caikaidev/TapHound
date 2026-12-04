@@ -5,10 +5,10 @@ description: >-
 compatibility: Node.js 22+, Android device/emulator; Mobile MCP/Appium/ADB for UI and ADB for optional Logcat checks. No TapHound CLI/install script.
 metadata:
   author: TapHound
-  version: "3.9-copy-ready"
+  version: "3.10-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.9
+# TapHound Flash — copy-ready UI + Logcat runner v3.10
 
 This is a standard Skill folder with `SKILL.md`, `scripts/` and optional `references/`, `templates/`. Copy **all three** TapHound Skill folders side by side to your Agent's skills directory. No installer; invoking a test runs the bundled Node script.
 
@@ -78,6 +78,6 @@ Custom device commands started with `feedback.mjs exec --device SERIAL` use a be
 
 Both business Skills record `feedback.mjs oracle --dir FB --file <oracle-review.json>` after a small task/source/old-test expectation check, before PASS gates. No routine user confirmation or fourth independent Gate. The source review is versioned and its SHA-256 bound to target/regression green gates; later oracle revisions make old gates stale. See `templates/oracle-review.example.json` and `references/v36-oracle-evidence.md`.
 
-Opt-in `expect.newSinceAction:true` rejects an expected result already visible before the preceding tap/type/back. It adds a pre-action observation and should be used for output that must be newly produced, not every basic existence check. `plan.launchMode:"launcher"` explicitly starts through the exported public launcher even when an internal Activity appears elsewhere in the plan; ADB Flash also tries Launcher on known non-exported Activity startup errors. Appium retries without `appActivity` when it detects an equivalent export denial, keeping the same verified UDID.
+Opt-in `expect.newSinceAction:true` checks the baseline after the control is ready. A result already visible at dispatch stops tap/type/back as `inconclusive`; reset the case state or use a request-specific target, not a blind retry. Use this for output that must be newly produced, not every basic existence check. `plan.launchMode:"launcher"` explicitly starts through the exported public launcher even when an internal Activity appears elsewhere in the plan; ADB Flash also tries Launcher on known non-exported Activity startup errors. Appium retries without `appActivity` when it detects an equivalent export denial, keeping the same verified UDID.
 
 `feedback.mjs exec` refuses a spurious PASS for a structured nonterminal task status such as `state:running, exit_code:null`. `feedback.zip` always selects `summary.md`, Gate JSON, timeline, oracle/impact plans and attempt metadata ahead of large logs. Read `zip-manifest.json` for completeness and `zip-omissions.txt` for skipped large raw evidence. An incomplete archive is not independently auditable; raw files remain available on disk.

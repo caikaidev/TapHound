@@ -49,8 +49,8 @@ test('newSinceAction fails closed when a result card already existed before the 
   const mcp=await fakeMcp(dir),p=join(dir,'stale.json'),out=join(dir,'stale-out');
   await writeFile(p,JSON.stringify({version:1,packageName:'dev.taphound.demo',steps:[{action:'tap',target:{text:'Hello'}},{action:'expect',target:{text:'Hello'},newSinceAction:true}]}));
   const result=spawnSync(process.execPath,[runner,'run',p,'--device','FAKE123','--out',out,'--backend','mobile-mcp'],{env:{...process.env,TAPHOUND_MCP_COMMAND:mcp,ADB:'___NO_ADB___'},encoding:'utf8',timeout:17000});
-  assert.equal(result.status,1,`${result.stderr} ${result.stdout}`);
-  const data=JSON.parse(result.stdout);assert.equal(data.status,'failed');assert.equal(data.failure.code,'STALE_EXPECTATION');
+  assert.equal(result.status,4,`${result.stderr} ${result.stdout}`);
+  const data=JSON.parse(result.stdout);assert.equal(data.status,'inconclusive');assert.equal(data.failure.code,'STALE_EXPECTATION');
 }));
 test('newSinceAction passes when the result appears only after the tap',()=>temp(async dir=>{
   const mcp=await fakeMcp(dir,['FAKE123'],true),p=join(dir,'fresh.json'),out=join(dir,'fresh-out');
@@ -167,9 +167,23 @@ test('two freshness assertions for one MCP tap share a before-action snapshot an
   ]}});
   assert.equal(run.exit,0);
   const names=run.mcp.map(call=>call.name), tap=names.indexOf('mobile_click_on_screen_at_coordinates');
-  assert.equal(names.slice(names.indexOf('mobile_launch_app')+1,tap).filter(name=>name==='mobile_list_elements_on_screen').length,2);
+  assert.equal(names.slice(names.indexOf('mobile_launch_app')+1,tap).filter(name=>name==='mobile_list_elements_on_screen').length,1);
   assert.equal(names.slice(tap+1).filter(name=>name==='mobile_list_elements_on_screen').length,3);
   assert.ok(run.mcp.filter(call=>call.name==='mobile_list_elements_on_screen').every(call=>call.args.format==='json'));
+}));
+
+test('MCP never clicks or passes when the result arrives before its tap target is ready',()=>temp(async dir=>{
+  const element = (text,x) => ({text,coordinates:{x,y:20,width:50,height:30}});
+  const mcp = await fakeMcp(dir,['FAKE123'],false,{frames:[
+    [element('Loading',0)], [element('Open',0),element('Hello',100)]
+  ]});
+  const run = await invoke(dir,mcp,'run',{args:['--backend','mobile-mcp'],input:{...plan,steps:[
+    {action:'tap',target:{text:'Open'}},{action:'expect',target:{text:'Hello'},newSinceAction:true}
+  ]}});
+  assert.equal(run.body.status,'inconclusive');
+  assert.equal(run.exit,4);
+  assert.equal(run.body.failure.code,'STALE_EXPECTATION');
+  assert.ok(!run.mcp.some(call=>call.name==='mobile_click_on_screen_at_coordinates'));
 }));
 
 test('flat MCP refuses a named competing hit and ignores explicitly inert and anonymous bounds',()=>temp(async dir=>{

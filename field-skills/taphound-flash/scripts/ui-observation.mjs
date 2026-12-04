@@ -76,6 +76,6 @@ export async function waitForTarget(readMatches, target, absent, timeoutMs, hold
 }
 
 export function stepFailureStatus(code) {
-  return ['CRASH_CHECK_UNAVAILABLE','UI_OBSERVATION_UNAVAILABLE','TARGET_AMBIGUOUS','TAP_POINT_AMBIGUOUS','TAP_DISPATCH_UNCONFIRMED','EXPECT_HOLD_UNVERIFIED'].includes(code)
+  return ['CRASH_CHECK_UNAVAILABLE','UI_OBSERVATION_UNAVAILABLE','TARGET_AMBIGUOUS','TAP_POINT_AMBIGUOUS','TAP_DISPATCH_UNCONFIRMED','EXPECT_HOLD_UNVERIFIED','STALE_EXPECTATION','FRESHNESS_UNVERIFIED'].includes(code)
     ? 'inconclusive' : 'failed';
 }

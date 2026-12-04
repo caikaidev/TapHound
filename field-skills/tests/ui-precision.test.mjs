@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { coordinateMatches, coordinateTap, parseUiXml } from '../taphound-flash/scripts/ui-locator.mjs';
 import { observeUi, waitForTarget } from '../taphound-flash/scripts/ui-observation.mjs';
+import { createActionFreshness } from '../taphound-flash/scripts/action-freshness.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scripts = join(here,'..','taphound-flash','scripts');
@@ -74,7 +75,9 @@ async function appium(t, {find,source,clickFails=false}) {
       const name = data.value.includes('Saved') ? 'Saved' : 'open';
       calls.push('find '+name);
       value = find(name,clicked);
-    } else if (path.endsWith('/click') || path === '/actions') {
+    } else if (path === '/element/active') {
+      calls.push('active'); value = {[handleKey]:'input'};
+    } else if (path.endsWith('/click') || path.endsWith('/value') || path === '/back' || path === '/actions') {
       calls.push(path);
       clicked = true;
       if (clickFails) { res.statusCode=500; value={error:'unknown error',message:'driver lost acknowledgement'}; }
@@ -93,23 +96,113 @@ test('Appium checks the real pre-action selector and links the native click to i
     const {calls,env} = await appium(t,{find:(name,clicked)=>
       name==='open' || alreadyPresent || clicked ? [{[handleKey]:name}] : []});
     const {exit,body} = await run(dir,'appium',fresh,env);
-    assert.equal(exit,alreadyPresent ? 1 : 0);
-    assert.deepEqual(calls.slice(0,3),['find Saved','find open','/element/open/click']);
-    assert.deepEqual(body.steps[0].tap,{target:tapOpen.target,method:'appium-element',sessionElementId:'open',outcome:'acknowledged'});
-    if (alreadyPresent) assert.equal(body.failure.code,'STALE_EXPECTATION');
-    else assert.deepEqual(body.steps[1].freshness,{verifiedNotPresentBeforeAction:true,sourceAction:0});
+    assert.deepEqual(calls.slice(0,2),['find open','find Saved']);
+    if (alreadyPresent) {
+      assert.equal(exit,4);
+      assert.equal(body.failure.code,'STALE_EXPECTATION');
+      assert.ok(!calls.some(path=>path.endsWith('/click')));
+    } else {
+      assert.equal(exit,0);
+      assert.equal(calls[2],'/element/open/click');
+      assert.deepEqual(body.steps[0].tap,{target:tapOpen.target,method:'appium-element',sessionElementId:'open',outcome:'acknowledged'});
+      assert.deepEqual(body.steps[1].freshness,{verifiedNotPresentBeforeAction:true,sourceAction:0});
+    }
   }
 });
 
 test('Appium refuses malformed freshness responses before injecting a tap', async t=>{
   const dir = await workspace(t);
   for (const response of [null,[{}]]) {
-    const {calls,env} = await appium(t,{find:()=>response});
+    const {calls,env} = await appium(t,{find:name=>name==='open' ? [{[handleKey]:'open'}] : response});
     const {exit,body} = await run(dir,'appium',fresh,env);
     assert.equal(exit,4);
     assert.equal(body.failure.code,'UI_OBSERVATION_UNAVAILABLE');
-    assert.deepEqual(calls,['find Saved','source']);
+    assert.deepEqual(calls,['find open','find Saved','source']);
   }
+});
+
+test('Appium does not credit a result that arrived while waiting for the tap handle', async t=>{
+  const dir = await workspace(t);
+  let polls = 0;
+  const {calls,env} = await appium(t,{find:name=>{
+    if (name === 'open') return ++polls < 2 ? [] : [{[handleKey]:'open'}];
+    // Background work finishes before the button becomes actionable. The click does nothing.
+    return polls > 0 ? [{[handleKey]:'old-result'}] : [];
+  }});
+  const {exit,body} = await run(dir,'appium',fresh,env);
+  assert.equal(body.status,'inconclusive');
+  assert.equal(exit,4);
+  assert.equal(body.failure.code,'STALE_EXPECTATION');
+  assert.equal(body.failure.stepIndex,0);
+  assert.equal(polls,2);
+  assert.ok(!calls.some(path=>path.endsWith('/click')));
+});
+
+test('ADB uses the tap frame for freshness when a result and button appear together',async t=>{
+  const dir = await workspace(t), trace = join(dir,'adb.jsonl');
+  const frame = content => '<hierarchy><node package="'+pkg+'" bounds="[0,0][400,600]">'+content+'</node></hierarchy>';
+  const button = '<node resource-id="open" clickable="true" bounds="[0,0][40,40]"/>';
+  const saved = '<node text="Saved" bounds="[80,0][120,40]"/>';
+  const {exit,body} = await run(dir,'adb',fresh,{FAKE_ADB_TRACE:trace,
+    FAKE_UI_FRAMES:JSON.stringify([frame(''),frame(button+saved)])});
+  assert.equal(body.status,'inconclusive');
+  assert.equal(exit,4);
+  assert.equal(body.failure.code,'STALE_EXPECTATION');
+  const commands = (await readFile(trace,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.ok(!commands.some(args=>args[3]==='input'));
+});
+
+test('Appium guards type after acquiring focus and guards back immediately before input',async t=>{
+  const dir = await workspace(t);
+  for (const [action,input] of [[{action:'type',text:'x'},'/element/input/value'],[{action:'back'},'/back']]) {
+    const {calls,env} = await appium(t,{find:(_name,acted)=>acted ? [{[handleKey]:'saved'}] : []});
+    const {exit,body} = await run(dir,'appium',[action,{...expectSaved,newSinceAction:true}],env);
+    assert.equal(exit,0);
+    assert.deepEqual(calls,[...(action.action==='type' ? ['active'] : []),'find Saved',input,'find Saved','source']);
+    assert.equal(body.steps[1].freshness.sourceAction,0);
+  }
+});
+
+test('an absent baseline and a readable missing postcondition still fail after one native click',async t=>{
+  const dir = await workspace(t);
+  const {calls,env} = await appium(t,{find:name=>name==='open' ? [{[handleKey]:'open'}] : []});
+  const {exit,body} = await run(dir,'appium',[tapOpen,{...expectSaved,newSinceAction:true,timeoutMs:40}],env);
+  assert.equal(exit,1);
+  assert.equal(body.failure.code,'EXPECT_FAILED');
+  assert.equal(body.failure.stepIndex,1);
+  assert.equal(calls.filter(path=>path.endsWith('/click')).length,1);
+  assert.equal(body.steps[1].freshness,undefined);
+});
+
+test('an Appium regex tap checks for stale results in its coordinate frame before pointer dispatch',async t=>{
+  const dir = await workspace(t);
+  const {calls,env} = await appium(t,{source:hierarchy(189),find:()=>[]});
+  const {exit,body} = await run(dir,'appium',[
+    {action:'tap',target:{id:'^icon$',match:'regex'}},
+    {action:'expect',target:{text:'OTP'},newSinceAction:true}
+  ],env);
+  assert.equal(exit,4);
+  assert.equal(body.failure.code,'STALE_EXPECTATION');
+  assert.deepEqual(calls,['source','source']); // Target frame and final evidence, no actions or second selector read.
+});
+
+test('freshness proof is local to one acknowledged mutation and all of its checks',async()=>{
+  const check = {action:'expect',target:{text:'Saved'},newSinceAction:true};
+  let sends = 0, reads = 0;
+  const gate = createActionFreshness([{action:'back'},tapOpen,check,{action:'wait',ms:1},
+    {...check,target:{text:'Second'}},{action:'back'},check],{packageName:pkg,readNodes:async()=>{reads++;return [];}});
+  const send = () => ++sends;
+  await gate.dispatch(0,send); // No bound assertion: do not read the device.
+  assert.equal(reads,0);
+  await assert.rejects(gate.dispatch(1,send,[{text:'Second'},{text:'Second'}]),{code:'TARGET_AMBIGUOUS'});
+  assert.equal(sends,1);
+  assert.throws(()=>gate.evidenceFor(2),{code:'FRESHNESS_UNVERIFIED'});
+  await gate.dispatch(1,send,[]);
+  assert.equal(reads,0);
+  assert.deepEqual([gate.evidenceFor(2).sourceAction,gate.evidenceFor(4).sourceAction],[1,1]);
+  await assert.rejects(gate.dispatch(5,()=>{throw new Error('no ack');}),/no ack/);
+  assert.equal(reads,1);
+  assert.throws(()=>gate.evidenceFor(6),{code:'FRESHNESS_UNVERIFIED'});
 });
 
 test('a visible disabled Appium element satisfies exact and regex expect, and a regex tap is blocked', async t=>{
@@ -253,13 +346,19 @@ test('unreadable ADB hierarchies produce a journal gap and a readable mismatch c
   assert.equal(missing.exit,1);
   assert.equal(missing.body.failure.code,'EXPECT_FAILED');
   assert.equal((await cli(dir,'feedback.mjs',event('002'))).exit,0);
+  await planFile(dir,[{action:'tap',target:{id:'icon'}},{action:'expect',target:{text:'OTP'},newSinceAction:true}]);
+  const stale = await cli(dir,'feedback.mjs',args,{FAKE_UI_XML:hierarchy(189)});
+  assert.equal(stale.exit,4);
+  assert.equal(stale.body.failure.code,'STALE_EXPECTATION');
+  assert.equal((await cli(dir,'feedback.mjs',event('003'))).body.code,'INVALID_REPRO');
 });
 
-test('both plan entry points reject unsupported bounds and invalid holds before device access',async t=>{
+test('both plan entry points reject invalid observation and freshness options before device access',async t=>{
   const dir = await workspace(t);
   const trace = join(dir,'adb.jsonl');
   await writeFile(trace,'');
-  for (const invalid of [{expectedBounds:[0,0,1,1]},{boundsKind:'layout'},{holdMs:0},{holdMs:20,timeoutMs:20}]) {
+  for (const invalid of [{expectedBounds:[0,0,1,1]},{boundsKind:'layout'},{holdMs:0},{holdMs:20,timeoutMs:20},
+    {newSinceAction:true},{newSinceAction:'yes'},{newSinceAction:true,absent:true}]) {
     const path = await planFile(dir,[{...expectSaved,...invalid}]);
     for (const script of ['field-runner.mjs','flash.mjs']) {
       const {exit,body} = await cli(dir,script,['run',path,'--out',join(dir,'invalid')],{FAKE_ADB_TRACE:trace});

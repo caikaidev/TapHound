@@ -7,12 +7,19 @@ if (args[0] === 'devices') { process.stdout.write('List of devices attached\nFAK
 if (args[0] !== '-s' || args[1] !== 'FAKE123') process.exit(2);
 const cmd=args.slice(2);
 const state = process.env.FAKE_PID_STATE ?? 'running';
-if (process.env.FAKE_UI_XML || process.env.FAKE_UI_DUMP_ERROR) {
+if (process.env.FAKE_UI_XML || process.env.FAKE_UI_DUMP_ERROR || process.env.FAKE_UI_FRAMES) {
   if (cmd[0] === 'shell' && cmd[1] === 'uiautomator') {
     console.log(process.env.FAKE_UI_DUMP_ERROR ?? 'UI hierarchy dumped');
     process.exit(0);
   }
   if (cmd[0] === 'exec-out' && cmd[1] === 'cat') {
+    if (process.env.FAKE_UI_FRAMES) {
+      const frames = JSON.parse(process.env.FAKE_UI_FRAMES);
+      const reads = readFileSync(process.env.FAKE_ADB_TRACE,'utf8').trim().split('\n')
+        .map(line=>JSON.parse(line)).filter(args=>args[2]==='exec-out' && args[3]==='cat').length;
+      process.stdout.write(frames[Math.min(reads,frames.length)-1]);
+      process.exit(0);
+    }
     process.stdout.write(process.env.FAKE_UI_XML ?? '');
     process.exit(0);
   }

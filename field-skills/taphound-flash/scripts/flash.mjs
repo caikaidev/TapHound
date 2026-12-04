@@ -11,7 +11,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import process from 'node:process';
-import { validateTarget, parseUiXml, selectMatches, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
+import { validateTarget, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
+import { createActionFreshness, indexFreshnessChecks } from './action-freshness.mjs';
 import { observeUi, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
 import { appProcessState } from './adb-process.mjs';
 
@@ -52,9 +53,8 @@ function validate(p) {
     if (s.action === 'wait' && (!Number.isInteger(s.ms) || s.ms < 1 || s.ms > 30000)) throw fail('PLAN_INVALID', `Invalid wait at step ${i}`);
     if (s.timeoutMs !== undefined && (!Number.isInteger(s.timeoutMs) || s.timeoutMs < 1)) throw fail('PLAN_INVALID', `Invalid timeout at step ${i}`);
     if (s.absent !== undefined && (s.action !== 'expect' || typeof s.absent !== 'boolean')) throw fail('PLAN_INVALID', `Invalid absent flag at step ${i}`);
-    if (s.newSinceAction !== undefined && (s.action !== 'expect' || s.absent === true || typeof s.newSinceAction !== 'boolean')) throw fail('PLAN_INVALID', `Invalid freshness flag at step ${i}`);
-    if (s.newSinceAction === true && !p.steps.slice(0,i).some(x=>['tap','type','back'].includes(x.action))) throw fail('PLAN_INVALID', `newSinceAction requires a preceding mutation`);
   }
+  indexFreshnessChecks(p.steps);
   return p;
 }
 
@@ -124,20 +124,20 @@ async function waitActivity(serial,pkg,expect,timeoutMs) {
     await sleep(Math.min(POLL_MS,deadline-Date.now()));
   }
 }
-async function doStep(step,serial,plan,record) {
+async function doStep(step,serial,plan,record,dispatch) {
   const timeout=step.timeoutMs??plan.timeoutMs??10000;
   if(step.action==='tap') {
     const {match}=await waitTarget(serial,plan.packageName,step.target,false,timeout);
-    const tap=await dispatchTap(coordinateTap(match), ({point}) =>
-      adb(['-s',serial,'shell','input','tap',String(point.x),String(point.y)]));
+    const tap=await dispatch(() => dispatchTap(coordinateTap(match), ({point}) =>
+      adb(['-s',serial,'shell','input','tap',String(point.x),String(point.y)])), match.nodes);
     record.tap={target:step.target,...tap};
   } else if(step.action==='type') {
     // Constrain to printable ASCII. Shell quoting is handled by adb command argument vector;
     // spaces use Android input's documented %s escape.
     const encoded=step.text.replaceAll(' ','%s');
-    await adb(['-s',serial,'shell','input','text',encoded]);
+    await dispatch(() => adb(['-s',serial,'shell','input','text',encoded]));
   } else if(step.action==='back') {
-    await adb(['-s',serial,'shell','input','keyevent','BACK']);
+    await dispatch(() => adb(['-s',serial,'shell','input','keyevent','BACK']));
   } else if(step.action==='wait') await sleep(step.ms);
   else if(step.action==='expectActivity') await waitActivity(serial,plan.packageName,step.activity,timeout);
   else if(step.action==='expect') {
@@ -151,8 +151,11 @@ async function doStep(step,serial,plan,record) {
 }
 
 async function run(opts,plan) {
-  const startedAt=new Date().toISOString(),steps=[],evidence={},freshBefore=new Map();let failure;
+  const startedAt=new Date().toISOString(),steps=[],evidence={};let failure;
   const serial=await detectSerial(opts.device ?? plan.device);
+  const freshness=createActionFreshness(plan.steps,{
+    packageName:plan.packageName,readNodes:()=>snapshot(serial,plan.packageName)
+  });
   await mkdir(opts.out,{recursive:true});
   try {
     const path=await adb(['-s',serial,'shell','pm','path',plan.packageName]);
@@ -174,24 +177,9 @@ async function run(opts,plan) {
       const at=Date.now();
       const record={index,action:step.action,startedAtMs:at};
       try {
-        if(['tap','type','back'].includes(step.action)){
-          const follow=[];
-          for(let j=index+1;j<plan.steps.length;j++){
-            const f=plan.steps[j];if(['tap','type','back'].includes(f.action))break;
-            if(f.action==='expect'&&f.newSinceAction===true)follow.push({index:j,target:f.target});
-          }
-          if(follow.length){
-            const before=await snapshot(serial,plan.packageName);
-            for(const item of follow){const found=selectMatches(before,item.target,plan.packageName);if(found.length>1)throw fail('TARGET_AMBIGUOUS','Freshness precondition matched multiple elements');freshBefore.set(item.index,{beforeCount:found.length,sourceAction:index});}
-          }
-        }
-        if(step.action==='expect'&&step.newSinceAction===true){
-          const proof=freshBefore.get(index);
-          if(!proof)throw fail('FRESHNESS_UNVERIFIED','Missing pre-action UI observation');
-          if(proof.beforeCount>0)throw fail('STALE_EXPECTATION','Expected element was already present before the preceding action');
-        }
-        await doStep(step,serial,plan,record);
-        steps.push({...record,status:'passed',...(step.newSinceAction===true?{freshness:{verifiedNotPresentBeforeAction:true,sourceAction:freshBefore.get(index)?.sourceAction}}:{}),finishedAtMs:Date.now(),durationMs:Date.now()-at});
+        const proof=freshness.evidenceFor(index);
+        await doStep(step,serial,plan,record,(send,nodes)=>freshness.dispatch(index,send,nodes));
+        steps.push({...record,status:'passed',...(proof?{freshness:proof}:{}),finishedAtMs:Date.now(),durationMs:Date.now()-at});
       }
       catch(error) {
         let cause = error;

@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { LogcatObserver, evaluateLogChecks, logCheckDeadline } from './logcat-evidence.mjs';
 import { appProcessState } from './adb-process.mjs';
-import { validateTarget, selectMatches, targetXpath, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
+import { validateTarget, targetXpath, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
+import { createActionFreshness, indexFreshnessChecks } from './action-freshness.mjs';
 import { observeUi, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -60,9 +61,8 @@ function validatePlan(data) {
     if (s.action === 'wait' && (!Number.isInteger(s.ms) || s.ms < 1)) throw fail('PLAN_INVALID', `Invalid wait duration at step ${i}`);
     if (s.timeoutMs !== undefined && (!Number.isInteger(s.timeoutMs) || s.timeoutMs < 1)) throw fail('PLAN_INVALID', `Invalid timeout at step ${i}`);
     if (s.absent !== undefined && (s.action !== 'expect' || typeof s.absent !== 'boolean')) throw fail('PLAN_INVALID', `Invalid absent flag at step ${i}`);
-    if (s.newSinceAction !== undefined && (s.action !== 'expect' || s.absent===true || typeof s.newSinceAction !== 'boolean')) throw fail('PLAN_INVALID', `newSinceAction only applies to positive expect at step ${i}`);
-    if (s.newSinceAction === true && !data.steps.slice(0,i).some(x=>['tap','type','back'].includes(x.action))) throw fail('PLAN_INVALID', `newSinceAction requires a preceding UI mutation at step ${i}`);
   }
+  indexFreshnessChecks(data.steps);
   if (data.verificationMode !== undefined && !['smoke', 'full'].includes(data.verificationMode)) throw fail('PLAN_INVALID', 'verificationMode must be smoke or full');
   if (data.logChecks !== undefined) {
     if (!Array.isArray(data.logChecks) || !data.logChecks.length || data.logChecks.length > 30) throw fail('PLAN_INVALID', 'logChecks must contain 1..30 checks');
@@ -198,7 +198,7 @@ async function openMobile(opts, plan, adbSerial) {
       elements: async () => parseMcpElements(await readElements()),
       tap: hit => dispatchTap(coordinateTap(hit,{requireClickable:false,flat:true}),
         ({point}) => client.tool('mobile_click_on_screen_at_coordinates', { device:serial, ...point })),
-      type: async text => client.tool('mobile_type_keys', { device: serial, text, submit: false }),
+      type: (text,dispatch) => dispatch(() => client.tool('mobile_type_keys', { device: serial, text, submit: false })),
       back: async () => client.tool('mobile_press_button', { device: serial, button: 'BACK' }),
       activity: async () => adbActivity(crashSerial, plan.packageName),
       screenshot: async out => { await client.tool('mobile_save_screenshot', { device: serial, saveTo: out }); },
@@ -275,7 +275,12 @@ async function openAppium(opts, plan, adbSerial) {
           {type:'pointerMove',duration:0,origin:'viewport',...point},
           {type:'pointerDown',button:0},{type:'pause',duration:60},{type:'pointerUp',button:0}]}]}));
     },
-    type: async text => { const el = await api('GET', '/element/active'); const id = el?.['element-6066-11e4-a52e-4f735466cecf'] || el?.ELEMENT; if (!id) throw fail('NO_FOCUSED_INPUT', 'No active Appium element'); await api('POST', `/element/${encodeURIComponent(id)}/value`, { text }); },
+    type: async (text,dispatch) => {
+      const el = await api('GET', '/element/active');
+      const id = el?.['element-6066-11e4-a52e-4f735466cecf'] || el?.ELEMENT;
+      if (!id) throw fail('NO_FOCUSED_INPUT', 'No active Appium element');
+      return dispatch(() => api('POST', `/element/${encodeURIComponent(id)}/value`, { text }));
+    },
     back: async () => api('POST', '/back', {}),
     activity: async () => api('GET', '/appium/device/current_activity'),
     screenshot: async out => { const value = await api('GET', '/screenshot'); await writeFile(out, Buffer.from(value, 'base64')); },
@@ -322,42 +327,29 @@ async function runUi(runner, opts, plan, probed) {
   await mkdir(out, { recursive: true });
   const startedAt = new Date().toISOString();
   const steps = [];
-  const freshBefore = new Map(); // expectation step -> observed before most recent mutation
+  const freshness = createActionFreshness(plan.steps,{
+    packageName:plan.packageName,
+    readNodes:runner.elements && (() => observeUi(runner.elements)),
+    find:target => find(runner,target)
+  });
   let failure;
   try {
     await runner.start();
     for (const [index, step] of plan.steps.entries()) {
       const started = Date.now();
-      let stepError, tap, observation;
+      let stepError, tap, observation, proof;
       try {
         const timeoutMs = step.timeoutMs ?? plan.timeoutMs ?? 10000;
-        if (['tap','type','back'].includes(step.action)) {
-          const upcoming=[];
-          for(let j=index+1;j<plan.steps.length;j++){
-            const following=plan.steps[j];
-            if(['tap','type','back'].includes(following.action))break;
-            if(following.action==='expect'&&following.newSinceAction===true)upcoming.push({index:j,target:following.target});
-          }
-          const before = upcoming.length > 0 && runner.elements ? await observeUi(runner.elements) : undefined;
-          for(const item of upcoming){
-            const found=before !== undefined ? selectMatches(before,item.target) : await find(runner,item.target);
-            if(found.length>1)throw fail('TARGET_AMBIGUOUS',`Freshness precondition ${item.index} matched multiple elements`);
-            freshBefore.set(item.index,{beforeCount:found.length,sourceAction:index});
-          }
-        }
+        const dispatch = (send,nodes) => freshness.dispatch(index,send,nodes);
         if (step.action === 'tap') {
           const {match} = await waitForTarget(() => find(runner,step.target),step.target,false,timeoutMs);
-          tap = await runner.tap(match);
+          tap = await dispatch(() => runner.tap(match),match.nodes);
         }
-        else if (step.action === 'type') await runner.type(step.text);
-        else if (step.action === 'back') await runner.back();
+        else if (step.action === 'type') await runner.type(step.text,dispatch);
+        else if (step.action === 'back') await dispatch(runner.back);
         else if (step.action === 'wait') await sleep(step.ms);
         else if (step.action === 'expect') {
-          if(step.newSinceAction===true){
-            const proof=freshBefore.get(index);
-            if(!proof)throw fail('FRESHNESS_UNVERIFIED','No before-action observation for newSinceAction expectation');
-            if(proof.beforeCount>0)throw fail('STALE_EXPECTATION','Expected element already matched before the preceding action; presence alone cannot prove a new result');
-          }
+          proof = freshness.evidenceFor(index);
           try {
             const result = await waitForTarget(() => find(runner,step.target),step.target,step.absent === true,timeoutMs,step.holdMs);
             observation = result.observation;
@@ -387,7 +379,7 @@ async function runUi(runner, opts, plan, probed) {
         steps.push({ ...record, status:stepFailureStatus(failure.code), failure });
         break;
       }
-      steps.push({ ...record, status:'passed', ...(step.newSinceAction===true ? {freshness:{verifiedNotPresentBeforeAction:true,sourceAction:freshBefore.get(index).sourceAction}} : {}) });
+      steps.push({ ...record, status:'passed', ...(proof ? {freshness:proof} : {}) });
     }
   } catch (error) { failure = { stepIndex: null, code: error.code || 'EXECUTION_ERROR', message: message(error) }; }
   const evidence = {};

@@ -4,15 +4,21 @@ import { createInterface } from 'node:readline';
 
 const config = JSON.parse(readFileSync(new URL('./mcp-config.json', import.meta.url)));
 const coordinates = { x:100, y:100, width:100, height:60 };
-let clicked = false;
+let clicked = false, launched = false, screenReads = 0;
 
 function call(name, args) {
   if (process.env.FAKE_MCP_TRACE) appendFileSync(process.env.FAKE_MCP_TRACE, JSON.stringify({name,args}) + '\n');
   switch (name) {
     case 'mobile_list_available_devices':
       return JSON.stringify({ devices:config.devices.map(id => ({id, platform:'Android', state:'online'})) });
+    case 'mobile_launch_app':
+      launched = true;
+      return 'ok';
     case 'mobile_list_elements_on_screen': {
       if (args.format !== 'json' || config.textOnly) return '[100,100] Hello';
+      if (launched && config.frames) {
+        return 'Found these elements on screen: ' + JSON.stringify(config.frames[Math.min(screenReads++,config.frames.length-1)]);
+      }
       const elements = config.appearance && !clicked
         ? [{ identifier:'open', text:'Open', coordinates }]
         : [{ identifier:'result', text:'Hello', label:'Messages, 46 new notifications', enabled:!config.disabled, coordinates }];

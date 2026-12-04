@@ -26,7 +26,9 @@ The journal versions each Oracle review and stores its hash. Target/Regression P
 
 ## Prove the result is new when relevant
 
-For results that could already be visible (previous AI message, saved result card, cached list), put `"newSinceAction": true` on a **positive** `expect` following a `tap`, `type` or `back`. It verifies that the same target did **not match immediately before the preceding action**, then waits for it afterward. If already present, the step fails `STALE_EXPECTATION`; if the prior observation is missing, it fails `FRESHNESS_UNVERIFIED`. Example:
+For results that could already be visible (previous AI message, saved result card, cached list), put `"newSinceAction": true` on a **positive** `expect` following a `tap`, `type` or `back`. Coordinate taps check all bound expectations against the same hierarchy that supplied the point. Native Appium gets the element handle first, then reads the bound selectors before clicking that handle. If a target already exists, the **action** stops with `STALE_EXPECTATION` (exit 4, inconclusive); no input is sent. An ambiguous or unreadable baseline also stops dispatch. None of these cases is evidence of a reproduced bug.
+
+Only after an acknowledged input and a matching post-action observation does the expectation report freshness. If the baseline was absent but the result never appears in a readable UI, the assertion still fails normally. Example:
 
 ```json
 {"version":1,"packageName":"com.example.app","steps":[
@@ -35,7 +37,7 @@ For results that could already be visible (previous AI message, saved result car
 ]}
 ```
 
-This check does **not** automatically prove a network request belongs to this action if the UI element can be recycled with the same identifier. Prefer a unique request ID/text, a before/after value difference, and correlated source-derived Logcat events. Use the freshness option selectively because it adds a pre-action UI observation. Plain existence checks remain inexpensive.
+Observation and input are **not atomic**: the UI can change between them, and native Appium reads multiple selectors sequentially. This check does not prove a network request belongs to this action. Prefer a unique request ID/text or a correlated source-derived Logcat event when causality matters. Plans without the opt-in add no freshness reads.
 
 ## Async command output
 

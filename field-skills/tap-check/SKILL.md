@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools, optional mobile-mcp/Appium, ADB for source-derived Logcat and APK evidence; no TapHound CLI required.
 metadata:
   author: TapHound
-  version: "3.9-copy-ready"
+  version: "3.10-copy-ready"
 ---
 
 # tap-check — acceptance AND behavior preservation

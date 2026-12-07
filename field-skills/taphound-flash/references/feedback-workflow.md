@@ -22,12 +22,14 @@ Use `--skill tap-check` for feature acceptance. `start` refuses to overwrite a c
 Build and install current APK using the application's own commands, through `feedback.mjs exec` when practical. Log the variant and package:
 
 ```bash
-node "$JOURNAL" exec --dir "$FB" --label build -- ./gradlew :app:assembleDebug
-node "$JOURNAL" exec --dir "$FB" --label install -- adb -s SERIAL install -r path/to/app-debug.apk
+node "$JOURNAL" exec --dir "$FB" --phase build -- ./gradlew :app:assembleDebug
+node "$JOURNAL" exec --dir "$FB" --phase install -- adb -s SERIAL install -r path/to/app-debug.apk
 node "$JOURNAL" event --dir "$FB" --type install --summary "Installed debug APK" --details "variant=debug package=com.example.app device=SERIAL"
 ```
 
 For each **real device verification**, supply `--device SERIAL --package com.example.app --apk path/to/apk` when using `exec`. `run --plan` infers package from the frozen plan; pass `--apk` explicitly if available. The journal records the local APK SHA-256, installed package paths, versionCode/versionName and, when accessible, on-device APK SHA-256. An exact SHA match is recorded `matched`, a mismatch is `mismatched` (blocks FIXED), and unavailable hash is **`unverified`, not matched**. Split APK/bundle installs may not be comparable by a single digest; record build/install evidence and declare the remaining gap rather than forging provenance.
+
+For verification with a bound APK, both `exec` and `run` stop before launching the test when the APK digests mismatch or cannot be compared. Inspect `attempts/NNN/apk-identity.json` and the INCONCLUSIVE result (exit 4). For an installable single APK, add `--reinstall-if-needed` to the verification command with an explicit `--apk`, bound serial and package. A confirmed mismatch triggers one package-scoped `adb install -r` on that serial. The journal saves the original identity in `apk-before-install.json` and verifies both digests again before testing. Split installs, unreadable digests and missing packages require manual resolution. Use `exec --phase build` or `--phase install` for preparation commands that must run before the APK matches.
 
 ## Run & capture every attempt
 
@@ -61,7 +63,7 @@ node "$JOURNAL" exec --dir "$FB" --label repro \
 
 ### Logcat capture and helper-driven UI probing (v3.5)
 
-Prefer `feedback.mjs run` for device UI operations with `target.match` (exact, prefix, contains, regex), not custom shell coordinate slicing. For an external script which needs positive business-log evidence, add `--require-logcat` to `exec --device SERIAL --package PACKAGE`. If the collector is empty, fails or truncates, the Attempt becomes INCONCLUSIVE even when the external script returns 0. Use `scripts/logcat-dump.mjs` for a checked one-shot capture; never interpret failed `adb logcat` piped to `grep -c` as “no crash.” Source-based positive event assertions are still essential.
+Prefer `feedback.mjs run` for device UI operations with `target.match` (exact, prefix, contains, regex), not custom shell coordinate slicing. For an external script which needs positive business-log evidence, add `--require-logcat` to `exec --device SERIAL --package PACKAGE`. The sidecar reads the device clock and streams the default Logcat buffers from that timestamp with `logcat -T`. The 8 MiB cap applies to output from this attempt window across the device. A large pre-existing ring buffer alone does not exhaust it. If the clock cannot supply a start timestamp or the collector is empty, fails or truncates, the Attempt becomes INCONCLUSIVE even when the external script returns 0. Use `scripts/logcat-dump.mjs` for a checked one-shot capture; never interpret failed `adb logcat` piped to `grep -c` as “no crash.” Source-based positive event assertions are still essential.
 
 ### Unit/integration tests
 

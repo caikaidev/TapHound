@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile, readdir } from 'node:fs/promises';
@@ -193,7 +194,7 @@ test('run uses frozen copied plan, not a plan that may be rewritten while execut
 test('exec device sidecar preserves before/after screenshot hierarchy Logcat and APK identity',async()=>context(async dir=>{
   const {home}=await prep(dir,'tap-fix');
   const apk=join(dir,'app-debug.apk');await writeFile(apk,'FAKE APK BYTES');
-  const {createHash}=await import('node:crypto');const checksum=createHash('sha256').update('FAKE APK BYTES').digest('hex');
+  const checksum=createHash('sha256').update('FAKE APK BYTES').digest('hex');
   const fakeAdb=join(root,'fixtures','fake-feedback-adb.mjs');
   const script=join(dir,'verify.sh');await writeFile(script,'#!/usr/bin/env bash\necho "PASS: expected UI state"\n');
   const r=invoke(dir,['exec','--dir',home,'--device','FAKE123','--package','dev.example.app','--apk',apk,'--backend','adb','--','bash',script],{ADB:fakeAdb,FAKE_INSTALLED_SHA:checksum});
@@ -201,6 +202,8 @@ test('exec device sidecar preserves before/after screenshot hierarchy Logcat and
   const capture=JSON.parse(await read(home,'attempts/001/evidence/capture-manifest.json'));
   assert.equal(capture.before.status,'complete');assert.equal(capture.after.status,'complete');
   assert.equal(capture.logcat.status,'captured');
+  assert.equal(capture.logcat.truncated,false);
+  assert.doesNotMatch(await read(home,'attempts/001/evidence/logcat.txt'),/old backlog/);
   assert.match(await read(home,'attempts/001/evidence/logcat.txt'),/Wrapped\/Log/);
   const device=JSON.parse(await read(home,'attempts/001/apk-identity.json'));
   assert.equal(device.agreement,'matched');assert.equal(device.installed.versionCode,'42');
@@ -208,18 +211,62 @@ test('exec device sidecar preserves before/after screenshot hierarchy Logcat and
   assert.equal(attempt.deviceEvidence,'complete');assert.equal(attempt.apkAgreement,'matched');
 }));
 
-test('FIXED refuses a mismatching device APK even when red and green scripts agree',async()=>context(async dir=>{
-  const {home}=await prep(dir,'tap-fix');
-  const fakeAdb=join(root,'fixtures','fake-feedback-adb.mjs');
-  const apk=join(dir,'app-debug.apk');await writeFile(apk,'FAKE APK BYTES');
-  const script=join(dir,'verify.sh');await writeFile(script,'#!/usr/bin/env bash\nif [ "$FIXED" = "1" ]; then echo "PASS"; else echo "BUG observed"; exit 1; fi\n');
-  const cmd=['exec','--dir',home,'--device','FAKE123','--package','dev.example.app','--apk',apk,'--','bash',script];
-  assert.equal(invoke(dir,cmd,{ADB:fakeAdb,FIXED:'0'}).exit,1);
-  assert.equal(invoke(dir,['event','--dir',home,'--type','reproduction-confirmed','--summary','Observed old behavior','--attempt','001','--evidence','attempts/001/stdout.txt']).exit,0);
-  assert.equal(invoke(dir,cmd,{ADB:fakeAdb,FIXED:'1'}).exit,0);
-  const attempt=JSON.parse(await read(home,'attempts/002/attempt.json'));assert.equal(attempt.apkAgreement,'mismatched');
-  assert.equal(targetGate(dir,home,'002').code,'GATE_ATTEMPT_FAILED');
-  assert.equal(invoke(dir,['finish','--dir',home,'--status','FIXED','--summary','Must refuse APK mismatch']).code,'GATE_INCOMPLETE');
+test('APK preflight blocks a stale install and verifies the digest after optional reinstall',async()=>context(async dir=>{
+  const {home}=await prep(dir);
+  const apk=join(dir,'app-debug.apk');
+  await writeFile(apk,'rebuilt APK');
+  const script=join(dir,'verify.sh');
+  await writeFile(script,'echo ran >> ran.txt');
+  const args=['exec','--dir',home,'--device','FAKE123','--package','dev.example.app','--apk',apk];
+  const command=['--','bash',script];
+  const env={ADB:join(root,'fixtures','fake-feedback-adb.mjs'),FAKE_APK_STATE:join(dir,'installed.sha256')};
+  const first=invoke(dir,[...args,...command],env);
+  assert.equal(first.exit,4);
+  assert.equal(first.failure.code,'APK_IDENTITY_REQUIRED');
+  await assert.rejects(read(dir,'ran.txt'),{code:'ENOENT'});
+  await assert.rejects(readFile(env.FAKE_APK_STATE),{code:'ENOENT'});
+  assert.equal(targetGate(dir,home,first.attempt).code,'GATE_ATTEMPT_FAILED');
+
+  assert.equal(invoke(dir,[...args,'--reinstall-if-needed',...command],{...env,FAKE_BAD_INSTALL:'1'}).exit,4);
+  await assert.rejects(read(dir,'ran.txt'),{code:'ENOENT'});
+  const repaired=invoke(dir,[...args,'--reinstall-if-needed',...command],env);
+  assert.equal(repaired.exit,0);
+  assert.equal(await read(dir,'ran.txt'),'ran\n');
+  const before=JSON.parse(await read(home,'attempts/003/apk-before-install.json'));
+  const after=JSON.parse(await read(home,'attempts/003/apk-identity.json'));
+  assert.equal(before.agreement,'mismatched');
+  assert.equal(after.agreement,'matched');
+
+  // A second install would deliberately break the match.
+  assert.equal(invoke(dir,[...args,'--reinstall-if-needed',...command],{...env,FAKE_BAD_INSTALL:'1'}).exit,0);
+  await writeFile(apk,'next rebuild');
+  assert.equal(invoke(dir,[...args,'--phase','install',...command],env).exit,0);
+}));
+
+test('unverified device digest blocks the frozen plan without attempting an install',async()=>context(async dir=>{
+  const {home,plan}=await prep(dir);
+  const apk=join(dir,'app.apk');
+  const state=join(dir,'installed.sha256');
+  await writeFile(apk,'APK');
+  const args=['run','--dir',home,'--device','FAKE123','--plan',plan,'--runner',fake,'--reinstall-if-needed'];
+  const env={ADB:join(root,'fixtures','fake-feedback-adb.mjs'),FAKE_INSTALLED_SHA:'unreadable',FAKE_APK_STATE:state};
+  assert.equal(invoke(dir,args,env).code,'USAGE');
+  const result=invoke(dir,[...args,'--apk',apk],env);
+  assert.equal(result.exit,4);
+  assert.equal(result.failure.code,'APK_IDENTITY_REQUIRED');
+  await assert.rejects(readFile(state),{code:'ENOENT'});
+  await assert.rejects(read(home,'attempts/001/evidence/field-result.json'),{code:'ENOENT'});
+}));
+
+test('required Logcat rejects both an empty window and an overflowing current window',async()=>context(async dir=>{
+  const {home}=await prep(dir);
+  const args=['exec','--dir',home,'--device','FAKE123','--package','dev.example.app','--require-logcat','--',process.execPath,'-e','setTimeout(()=>{},200)'];
+  const env={ADB:join(root,'fixtures','fake-feedback-adb.mjs')};
+  assert.equal(invoke(dir,args,{...env,FAKE_LOG_EMPTY:'1'}).exit,4);
+  assert.equal(invoke(dir,args,{...env,FAKE_LOG_FLOOD:'1'}).exit,4);
+  const meta=JSON.parse(await read(home,'attempts/002/evidence/logcat-meta.json'));
+  assert.equal(meta.bytes,8*1024*1024);
+  assert.equal(meta.truncated,true);
 }));
 
 test('test-oracle mutation during one attempt is recorded and cannot be used to claim FIXED',async()=>context(async dir=>{
@@ -343,8 +390,10 @@ test('local APK binding cannot be downgraded by omitting --apk',async()=>context
   const apk=join(dir,'app-debug.apk');await writeFile(apk,'FAKE APK BYTES');
   const args=['exec','--dir',home,'--device','FAKE123','--package','dev.example.app'];
   const cmd=['--',process.execPath,'-e',''];
-  assert.equal(invoke(dir,[...args,'--apk',apk,...cmd],{ADB:fakeAdb}).exit,0);
-  assert.equal(invoke(dir,[...args,...cmd],{ADB:fakeAdb}).exit,0);
+  const checksum=createHash('sha256').update('FAKE APK BYTES').digest('hex');
+  assert.equal(invoke(dir,[...args,'--apk',apk,...cmd],{ADB:fakeAdb,FAKE_INSTALLED_SHA:checksum}).exit,0);
+  await writeFile(apk,'REBUILT APK');
+  assert.equal(invoke(dir,[...args,...cmd],{ADB:fakeAdb,FAKE_INSTALLED_SHA:checksum}).exit,4);
   const identity=JSON.parse(await read(home,'attempts/002/apk-identity.json'));
   assert.equal(identity.apk.path,apk);
   assert.equal(identity.agreement,'mismatched');

@@ -44,12 +44,13 @@ function parse(argv) {
     if (afterDash) { o.positional.push(args[i]); continue; }
     if (!args[i].startsWith('--')) throw fault('USAGE',`Unexpected argument ${args[i]}; use -- to separate exec command`);
     const key = args[i].slice(2);
-    if (['require-crash-check','require-logcat'].includes(key)) { o.flags[key] = true; continue; }
+    if (['require-crash-check','require-logcat','reinstall-if-needed'].includes(key)) { o.flags[key] = true; continue; }
     if (!['dir','skill','task','type','summary','details','file','label','plan','device','backend','status','runner','oracle-file','apk','package','attempt','evidence','gate','scenario','test','test-report','project','source','symbol','phase','expectation','strength','mode','review-file'].includes(key)) throw fault('USAGE',`Unknown flag: ${args[i]}`);
     const v = args[++i];
     if (!v || v.startsWith('--')) throw fault('USAGE',`Missing value for --${key}`);
     if(key === 'source') o.sources.push(v); else if(key === 'symbol') o.symbols.push(v); else if (key === 'oracle-file') o.oracleFiles.push(v); else if(key === 'attempt' && command==='gate') o.attempts.push(v); else if(key === 'scenario') o.scenarios.push(v); else if(key === 'test') o.tests.push(v); else if(key === 'test-report') o.reports.push(v); else if(key === 'evidence' && command==='gate') o.evidence.push(v); else o.flags[key] = v;
   }
+  if (o.flags['reinstall-if-needed'] && !['exec','run'].includes(command)) throw fault('USAGE','--reinstall-if-needed belongs to exec or run');
   if (o.flags['review-file'] && command !== 'write-check-result') throw fault('USAGE','--review-file belongs to write-check-result after finish');
   if (!o.flags.dir) throw fault('USAGE','--dir is required');
   o.dir = resolve(o.flags.dir);
@@ -192,21 +193,40 @@ async function devicePackageIdentity(serial,packageName,apkPath,attempt) {
 async function startExecLogcat(serial,out) {
   if(!serial) return null;
   const lines=[];let size=0,truncated=false,error;
-  let child;
-  try { child=spawn(process.env.ADB||'adb',['-s',serial,'logcat','-v','threadtime'],{stdio:['ignore','pipe','pipe'],env:process.env}); }
-  catch(e) { return {stop:async()=>({status:'unavailable',error:errText(e)})}; }
+  const adb = process.env.ADB || 'adb';
+  let child, since;
+  try {
+    // Use the device clock. A host timestamp can silently select the wrong interval.
+    since = (await commandBytes(adb, ['-s', serial, 'shell', 'date', '+%s.%N'])).toString().trim();
+    if (!/^\d+\.\d{9}$/.test(since)) throw new Error('Invalid device timestamp for Logcat window');
+    child = spawn(adb, ['-s', serial, 'logcat', '-v', 'threadtime', '-T', since], {stdio:['ignore','pipe','pipe']});
+  } catch (e) {
+    const result = {status:'unavailable', bytes:0, truncated:false, error:errText(e)};
+    await atomicJson(join(out,'logcat-meta.json'), result);
+    return {stop:async()=>result};
+  }
   child.stdout.on('data',chunk=>{ if(size>=MAX_LOG_BYTES){truncated=true;return;}const data=Buffer.from(chunk);if(size+data.length>MAX_LOG_BYTES){lines.push(data.subarray(0,MAX_LOG_BYTES-size));size=MAX_LOG_BYTES;truncated=true;}else{lines.push(data);size+=data.length;} });
-  child.stderr.on('data',chunk=>{error=(error??'')+String(chunk).slice(0,512);});
+  child.stderr.on('data',chunk=>{error=((error??'')+String(chunk)).slice(0,1000);});
   child.on('error',e=>{error=errText(e)});
-  child.on('close',(code,signal)=>{if(code!==0&&code!==null&&signal!=='SIGTERM')error=error??`logcat exited with code ${code}`;});
+  let stopping = false;
+  const closed = new Promise(resolveClose => child.once('close', (code, signal) => {
+    if (!stopping || (code !== 0 && signal !== 'SIGTERM')) error ??= `logcat exited (${code ?? signal})`;
+    resolveClose();
+  }));
   // Short bounded startup grace; no logcat -c, no destructive buffer changes.
   await new Promise(r=>setTimeout(r,200));
   return {stop:async()=>{
-    if(child.exitCode===null && !child.killed) child.kill('SIGTERM');
-    await Promise.race([new Promise(resolveClose=>child.once('close',resolveClose)),new Promise(r=>setTimeout(r,1500))]);
-    if(child.exitCode===null && !child.killed) child.kill('SIGKILL');
+    stopping = true;
+    child.kill('SIGTERM');
+    let timer;
+    await Promise.race([closed, new Promise(r=>{timer=setTimeout(r,1500);})]);
+    clearTimeout(timer);
+    if (child.exitCode === null && child.signalCode === null && child.pid) {
+      error ??= 'Timed out stopping Logcat';
+      child.kill('SIGKILL');
+    }
     if(size>0) await writeCaptured(join(out,'logcat.txt'),Buffer.concat(lines));
-    const result={status:error?'unavailable':size?'captured':'unavailable',bytes:size,truncated,...(error?{error:error.slice(0,1000)}:{})};
+    const result={status:error?'unavailable':size?'captured':'unavailable',bytes:size,truncated,deviceStartEpoch:since,...(error?{error:error.slice(0,1000)}:{})};
     await atomicJson(join(out,'logcat-meta.json'),result);return result;
   }};
 }
@@ -492,7 +512,9 @@ export function classifyExecution({type,status,code,spawnError,stderr='',stdout=
 async function commandRun(o) {
   const manifest=await loaded(o.dir);if(manifest.final)throw fault('ALREADY_FINISHED','This feedback run has a final status; create another run');
   const type=o.command==='run'?'device':'command';
-  const inputPlan=type==='device'?JSON.parse(await readFile(resolve(o.flags.plan),'utf8')):undefined;
+  if(type==='device'&&!o.flags.plan)throw fault('USAGE','run requires --plan PATH');
+  const input = type === 'device' ? await readFile(resolve(o.flags.plan)) : undefined;
+  const inputPlan = input ? JSON.parse(input.toString('utf8')) : undefined;
   const selected=o.flags.device??inputPlan?.device??manifest.deviceBinding?.serial;
   if(inputPlan?.device && selected!==inputPlan.device)throw fault('DEVICE_CONFLICT','Plan device differs from the fixed verification device');
   if(manifest.deviceBinding && selected && manifest.deviceBinding.serial!==selected)throw fault('DEVICE_CONFLICT','This feedback case is already bound to a different device');
@@ -509,8 +531,15 @@ async function commandRun(o) {
     await atomicJson(join(o.dir,'manifest.json'),manifest);
     await timeline(o.dir,{type:'device-binding',summary:`Locked verification to ${selected}`});
   }
-  if(type==='device'&&!o.flags.plan)throw fault('USAGE','run requires --plan PATH');
   if(type==='command'&&!o.positional.length)throw fault('USAGE','exec requires -- COMMAND [ARGS...]');
+  const setupCommand = type === 'command' && ['build','install'].includes(o.flags.phase ?? o.flags.label);
+  if (inputPlan?.packageName && o.flags.package && inputPlan.packageName !== o.flags.package) {
+    throw fault('PACKAGE_CONFLICT','Verification package differs from the frozen plan');
+  }
+  const packageName = o.flags.package ?? inputPlan?.packageName;
+  if (o.flags['reinstall-if-needed'] && (setupCommand || !selected || !packageName || !o.flags.apk)) {
+    throw fault('USAGE','--reinstall-if-needed requires a verification attempt, bound device, package and explicit --apk');
+  }
   const attemptRoot=join(o.dir,'attempts');let attempt,number;
   for(let i=1;i<=9999;i++){
     number=String(i).padStart(3,'0');attempt=join(attemptRoot,number);
@@ -520,7 +549,6 @@ async function commandRun(o) {
   const allocatedAt=now();
   await timeline(o.dir,{type:'attempt-allocated',attempt:number,summary:'Allocated attempt before preflight and evidence capture',...(o.flags.phase?{phase:o.flags.phase}:{})});
   const oracleReview=await readJson(join(o.dir,'oracle','current.json')).catch(()=>null);
-  const input=type==='device'?await readFile(resolve(o.flags.plan)):undefined;
   let planSha256;
   if(input){await writeFile(join(attempt,'plan.snapshot.json'),input,{flag:'wx'});planSha256=sha(input);}
   const command=type==='device'?[process.execPath,o.flags.runner?resolve(o.flags.runner):join(SELF,'field-runner.mjs'),'run',join(attempt,'plan.snapshot.json'),'--out',join(attempt,'evidence'),...(selected?['--device',selected]:[]),...(o.flags.backend?['--backend',o.flags.backend]:[]),...(o.flags['require-crash-check']?['--require-crash-check']:[])]:o.positional;
@@ -528,20 +556,48 @@ async function commandRun(o) {
   const oracle=type==='command'?await snapshotOracles(attempt,command,o.oracleFiles):await snapshotOracles(attempt,command,[]);
   const oracleSha256=type==='device'?sha(JSON.stringify({planSha256,runner:basename(command[1]),oracleFiles:oracle.oracleFiles.map(x=>({sha256:x.sha256,path:x.path}))})):oracle.oracleSha256;
   const evidenceDir=join(attempt,'evidence');await mkdir(evidenceDir,{recursive:true});
-  let planPackage;
-  if(input){try{planPackage=JSON.parse(input.toString('utf8')).packageName;}catch{}}
   const serial=selected || undefined;
-  const packageName=o.flags.package || planPackage;
   const prior=await priorApkBinding(o.dir,number,serial,packageName);
   const inheritedApk=packageName?prior?.apk?.path:undefined;
-  const apk=await devicePackageIdentity(serial,packageName,o.flags.apk??inheritedApk,attempt);
+  let apk=await devicePackageIdentity(serial,packageName,o.flags.apk??inheritedApk,attempt);
   if(apk.apk&&(apk.agreement!==prior?.agreement||apk.apk.sha256!==prior?.apk?.sha256||apk.installed?.sha256!==prior?.installed?.sha256))await timeline(o.dir,{type:'artifact-bound',attempt:number,summary:'Local APK identity observed: '+apk.agreement,evidence:'attempts/'+number+'/apk-identity.json'});
+  const verifiesApk = !setupCommand && (type === 'device' || packageName || o.flags.apk);
+  if (verifiesApk && (apk.apk || prior) && apk.agreement !== 'matched') {
+    let message;
+    if (o.flags['reinstall-if-needed'] && apk.agreement === 'mismatched') {
+      const expectedDigest = apk.apk.sha256;
+      await atomicJson(join(attempt,'apk-before-install.json'), apk);
+      try {
+        await commandBytes(process.env.ADB || 'adb', ['-s',serial,'install','-r','--pkg',packageName,apk.apk.path], {timeoutMs:120000});
+      } catch (error) {
+        message = 'APK reinstall failed: ' + errText(error);
+      }
+      apk = await devicePackageIdentity(serial, packageName, apk.apk.path, attempt);
+      if (apk.apk?.sha256 !== expectedDigest) message ??= 'Local APK changed during reinstall. Rerun verification.';
+      if (apk.agreement !== 'matched') message ??= 'APK digest agreement could not be verified after reinstall.';
+      await timeline(o.dir,{type:'install',attempt:number,summary:message ?? 'Reinstalled APK and verified digest',evidence:`attempts/${number}/apk-identity.json`});
+    } else {
+      message = `APK identity is ${apk.agreement}. Supply the bound device, package and matching APK, then rerun verification.`;
+    }
+    if (message) {
+      const failure = {code:'APK_IDENTITY_REQUIRED',message};
+      await atomicJson(join(attempt,'attempt.json'), {
+        schemaVersion:3,type,status:'inconclusive',exitCode:4,allocatedAt,finishedAt:now(),phase:o.flags.phase??null,
+        label:o.flags.label??null,device:serial??null,deviceVerification:true,command,commandSha256,oracleSha256,
+        classification:'INCONCLUSIVE',failureDomain:'verification',classificationBasis:'apk-preflight',
+        failureCode:failure.code,failure,apkAgreement:apk.agreement,deviceEvidence:'notRequested'
+      });
+      await timeline(o.dir,{type:'verification-gap',attempt:number,summary:message,evidence:`attempts/${number}/apk-identity.json`});
+      await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:'APK preflight inconclusive; verification did not start'});
+      await refresh(o.dir);
+      return {status:'inconclusive',attempt:number,exitCode:4,failure,evidenceDir,zip:join(o.dir,'feedback.zip')};
+    }
+  }
   const gitPatch=await snapshotPatch(attempt);
   const startedAt=now();const before=await captureGit(process.cwd(),o.dir);await atomicJson(join(attempt,'git-before.json'),before);
   const captureDevice=type==='command' && !!serial && !!packageName;
   if(o.flags['require-logcat']&&!captureDevice)throw fault('LOGCAT_SCOPE_REQUIRED','--require-logcat on exec requires a bound --device and --package');
   const preEvidence=captureDevice?await deviceEvidence(serial,packageName,evidenceDir,'before'):undefined;
-  const logcat=captureDevice?await startExecLogcat(serial,evidenceDir):undefined;
   if(number!=='001') {
     const previous=String(Number(number)-1).padStart(3,'0');
     const previousGit=await readJson(join(attemptRoot,previous,'git-after.json')).catch(()=>undefined);
@@ -569,6 +625,7 @@ async function commandRun(o) {
       isolation='path-guarded-not-sandboxed';
     }catch(e){executionEnv={...executionEnv,TAPHOUND_DEVICE_SERIAL:serial,ANDROID_SERIAL:serial,SERIAL:serial};isolation='unverified-adb-guard-unavailable';}
   }
+  const logcat=captureDevice?await startExecLogcat(serial,evidenceDir):undefined;
   try {
     const child=spawn(command[0],command.slice(1),{cwd:process.cwd(),env:executionEnv,stdio:['ignore','pipe','pipe'],shell:false});
     child.stdout.on('data',chunk=>{if(stdout.length<MAX_OUTPUT_BYTES)stdout+=chunk.toString().slice(0,MAX_OUTPUT_BYTES-stdout.length);});

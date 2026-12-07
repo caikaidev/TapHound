@@ -1,3 +1,7 @@
+## Unreleased
+
+- Field Skills `3.11-copy-ready` (feedback revision `3.11`) start journal Logcat capture at the device time of the attempt. Device verification checks bound APK digests before launch and supports an explicit `--reinstall-if-needed` for a confirmed single-APK mismatch.
+
 ## 0.2.0-dev.19 — 2026-12-04
 
 - Field Skills `3.10-copy-ready` (feedback revision `3.10`): bind `expect.newSinceAction` to input dispatch. A result that appears while waiting for its button no longer produces a false PASS. A stale precondition stops the mutation with `STALE_EXPECTATION`, `inconclusive` (exit 4), not a failed app attempt eligible for RED. Plan v1, successful freshness evidence, and the Adby check-result schema are unchanged.

@@ -10,7 +10,7 @@ export async function runtimeContext(scripts,skill){
   for(const name of (await readdir(scripts)).filter(x=>x.endsWith('.mjs')).sort()){
     files.push({name,sha256:sha(await readFile(join(scripts,name)))});
   }
-  return {schemaVersion:1,feedbackRevision:'3.10',skill,skillVersion:skillFile?.toString('utf8').match(/^\s*version:\s*["']?([^"'\r\n]+)["']?\s*$/m)?.[1]?.trim()??null,skillSha256:skillFile?sha(skillFile):null,runnerSha256:files.find(x=>x.name==='field-runner.mjs')?.sha256??null,scriptsSha256:sha(JSON.stringify(files)),scripts:files,nodeVersion:process.version,platform:process.platform,arch:process.arch};
+  return {schemaVersion:1,feedbackRevision:'3.11',skill,skillVersion:skillFile?.toString('utf8').match(/^\s*version:\s*["']?([^"'\r\n]+)["']?\s*$/m)?.[1]?.trim()??null,skillSha256:skillFile?sha(skillFile):null,runnerSha256:files.find(x=>x.name==='field-runner.mjs')?.sha256??null,scriptsSha256:sha(JSON.stringify(files)),scripts:files,nodeVersion:process.version,platform:process.platform,arch:process.arch};
 }
 const interval=(a,b)=>{const start=Date.parse(a),end=Date.parse(b);return Number.isFinite(start)&&Number.isFinite(end)&&end>=start?end-start:null;};
 export function feedbackMetrics(manifest,runs,events){

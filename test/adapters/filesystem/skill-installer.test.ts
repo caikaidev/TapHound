@@ -249,7 +249,7 @@ describe("Field Skills installer integration", () => {
         await installer.installTo(name, target, "field");
         const document = await readFile(join(target, "SKILL.md"), "utf8");
         const [frontmatter] = document.split(/\r?\n---(?:\r?\n|$)/, 1);
-        expect(frontmatter, name).toMatch(/^ {2}version: "3\.11-copy-ready"\r?$/m);
+        expect(frontmatter, name).toMatch(/^ {2}version: "3\.12-copy-ready"\r?$/m);
       }
       expect(await readFile(join(root, ".agents", "skills", "taphound-flash", "scripts", "feedback.mjs"), "utf8"))
         .toContain("feedback");

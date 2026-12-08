@@ -218,3 +218,42 @@ test('bundled ADB fallback preserves an unavailable startup process check throug
   assert.equal(run.body.failure.code,'CRASH_CHECK_UNAVAILABLE');
   assert.deepEqual(JSON.parse(await readFile(join(run.out,'field-result.json'),'utf8')),run.body);
 }));
+
+test('ADB launcher waits through empty foreground samples and launches only once', () => temp(async dir => {
+  const input = {...plan, launchMode:'launcher', launchTimeoutMs:4000,
+    steps:[{action:'expectActivity',activity:'.MainActivity'}]};
+  const env = {FAKE_ACTIVITIES:JSON.stringify(['', 'topResumedActivity: null',
+    'topResumedActivity: dev.taphound.demo/.MainActivity']), FAKE_UI_XML:'<hierarchy/>'};
+  const run = await invoke(dir, await fakeMcp(dir), 'run', {args:['--backend','adb'], input, env});
+  assert.equal(run.exit, 0, JSON.stringify(run.body.failure));
+  assert.equal(run.body.steps[0].status, 'passed');
+  assert.equal(run.adb.filter(call => call[3] === 'monkey').length, 1);
+}));
+
+test('ADB launcher times out without executing a step on another package', () => temp(async dir => {
+  const input = {...plan, launchMode:'launcher', launchTimeoutMs:400,
+    steps:[{action:'back'},{action:'expectActivity',activity:'.MainActivity'}]};
+  const env = {FAKE_ACTIVITIES:JSON.stringify(['topResumedActivity: com.android.launcher/.Home']), FAKE_UI_XML:'<hierarchy/>'};
+  const run = await invoke(dir, await fakeMcp(dir), 'run', {args:['--backend','adb'], input, env});
+  assert.equal(run.body.failure.code, 'LEFT_APP');
+  assert.deepEqual(run.body.steps, []);
+  assert.ok(!run.adb.some(call => call[3] === 'input'));
+}));
+
+test('ADB launcher reports a bounded startup error for a missing process', () => temp(async dir => {
+  const run = await invoke(dir, await fakeMcp(dir), 'run', {
+    args:['--backend','adb'], input:{...plan,launchMode:'launcher',launchTimeoutMs:200},
+    env:{FAKE_PID_STATE:'missing',FAKE_UI_XML:'<hierarchy/>'}
+  });
+  assert.equal(run.body.failure.code, 'ACTIVITY_UNAVAILABLE');
+  assert.deepEqual(run.body.steps, []);
+}));
+
+test('ADB launcher rejects a nonnumeric deadline before launching', () => temp(async dir => {
+  const run = await invoke(dir, await fakeMcp(dir), 'run', {
+    args:['--backend','adb'], input:{...plan,launchMode:'launcher',launchTimeoutMs:'invalid'}
+  });
+  assert.equal(run.exit, 2);
+  assert.equal(run.body.code, 'PLAN_INVALID');
+  assert.equal(run.adb.length, 0);
+}));

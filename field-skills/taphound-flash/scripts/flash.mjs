@@ -40,6 +40,7 @@ function validate(p) {
   if (!p || p.version !== 1 || typeof p.packageName !== 'string' || !/^[A-Za-z][\w]*(\.[A-Za-z][\w]*)+$/.test(p.packageName)) throw fail('PLAN_INVALID','Invalid Flash v1 plan');
   if (!Array.isArray(p.steps) || !p.steps.length || p.steps.length > 50) throw fail('PLAN_INVALID', 'Plan must have 1..50 steps');
   if (p.launchMode!==undefined && !['launcher','activity'].includes(p.launchMode)) throw fail('PLAN_INVALID','launchMode must be launcher or activity');
+  if (p.launchTimeoutMs !== undefined && (!Number.isSafeInteger(p.launchTimeoutMs) || p.launchTimeoutMs < 1)) throw fail('PLAN_INVALID','launchTimeoutMs must be a positive integer');
   if (!p.steps.some(s => s.action === 'expect' || s.action === 'expectActivity')) throw fail('PLAN_INVALID', 'Plan requires at least one observable assertion');
   for (const [i,s] of p.steps.entries()) {
     if (!s || !['tap','type','back','wait','expect','expectActivity'].includes(s.action)) throw fail('PLAN_INVALID', `Invalid step ${i}`);
@@ -115,13 +116,33 @@ async function waitTarget(serial,pkg,target,absent,timeoutMs,holdMs) {
   },target,absent,timeoutMs,holdMs);
 }
 async function waitActivity(serial,pkg,expect,timeoutMs) {
-  const deadline=Date.now()+timeoutMs;let last='';
-  for(;;){
-    await requireAppProcess(serial,pkg);
-    try {last=await currentActivity(serial,pkg);if(last===activityName(expect,pkg))return;}
-    catch(e){if(e.code==='LEFT_APP')throw e;last=e.message;}
-    if(Date.now()>=deadline)throw fail('ACTIVITY_MISMATCH',`Expected ${expect}; actual ${last}`);
-    await sleep(Math.min(POLL_MS,deadline-Date.now()));
+  const deadline = Date.now() + timeoutMs;
+  const expected = activityName(expect, pkg);
+  // A launcher intent (including the non-exported Activity fallback) has no fixed Activity.
+  const launcher = expected === undefined;
+  let observedProcess = false;
+  for (;;) {
+    let timeoutError;
+    try {
+      await requireAppProcess(serial, pkg);
+      observedProcess = true;
+      const actual = await currentActivity(serial, pkg);
+      if (launcher || actual === expected) return;
+      timeoutError = fail('ACTIVITY_MISMATCH', `Expected ${expected}; actual ${actual}`);
+    } catch (error) {
+      if (launcher && !observedProcess && error.code === 'APP_CRASHED') {
+        timeoutError = fail('ACTIVITY_UNAVAILABLE', `No process observed for ${pkg} after launcher start`);
+      } else if (error.code === 'ACTIVITY_UNAVAILABLE' || error.code === 'ADB_FAILED') {
+        timeoutError = launcher ? error : fail('ACTIVITY_MISMATCH', `Expected ${expected}; actual ${error.message}`);
+      } else if (launcher && error.code === 'LEFT_APP') {
+        timeoutError = error;
+      } else {
+        throw error;
+      }
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw timeoutError;
+    await sleep(Math.min(POLL_MS, remaining));
   }
 }
 async function doStep(step,serial,plan,record,dispatch) {
@@ -172,7 +193,7 @@ async function run(opts,plan) {
       }
     }
     if(!startupActivity)await adb(['-s',serial,'shell','monkey','-p',plan.packageName,'-c','android.intent.category.LAUNCHER','1'],15000);
-    await waitActivity(serial,plan.packageName,startupActivity??(await currentActivity(serial,plan.packageName)),plan.launchTimeoutMs??30000);
+    await waitActivity(serial,plan.packageName,startupActivity,plan.launchTimeoutMs??30000);
     for(const [index,step] of plan.steps.entries()){
       const at=Date.now();
       const record={index,action:step.action,startedAtMs:at};

@@ -42,9 +42,17 @@ if (cmd[0] === 'shell') {
       process.exit(0);
     case 'pm':
       console.log('package:/data/app/demo/base.apk'); process.exit(0);
+    case 'monkey':
     case 'am':
       process.exit(0);
     case 'dumpsys':
+      if (process.env.FAKE_ACTIVITIES) {
+        const frames = JSON.parse(process.env.FAKE_ACTIVITIES);
+        const reads = readFileSync(process.env.FAKE_ADB_TRACE, 'utf8').trim().split('\n')
+          .map(line => JSON.parse(line)).filter(args => args[3] === 'dumpsys').length;
+        console.log(frames[Math.min(reads, frames.length) - 1]);
+        process.exit(0);
+      }
       console.log('topResumedActivity: dev.taphound.demo/.MainActivity'); process.exit(0);
   }
 }

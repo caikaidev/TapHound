@@ -49,6 +49,7 @@ function validatePlan(data) {
   if (typeof data.packageName !== 'string' || !/^[A-Za-z][\w]*(\.[A-Za-z][\w]*)+$/.test(data.packageName)) throw fail('PLAN_INVALID', 'Invalid packageName');
   if (data.activity !== undefined && (typeof data.activity !== 'string' || !data.activity)) throw fail('PLAN_INVALID', 'Invalid activity');
   if (data.launchMode !== undefined && !['launcher','activity'].includes(data.launchMode)) throw fail('PLAN_INVALID','launchMode must be launcher or activity');
+  if (data.launchTimeoutMs !== undefined && (!Number.isSafeInteger(data.launchTimeoutMs) || data.launchTimeoutMs < 1)) throw fail('PLAN_INVALID','launchTimeoutMs must be a positive integer');
   for (const [i, s] of data.steps.entries()) {
     if (!s || !ACTIONS.includes(s.action)) throw fail('PLAN_INVALID', `Invalid action at step ${i}`);
     validateObservationOptions(s,data.timeoutMs);
@@ -427,7 +428,7 @@ async function main() {
     if (plan.logChecks?.length) {
       await mkdir(opts.out, { recursive:true });
       if (!runner.crashSerial) throw fail('LOGCAT_UNAVAILABLE','Logcat verification requires ADB access to the selected Android device');
-      try { observer = await new LogcatObserver(runner.crashSerial).start(); }
+      try { observer = await new LogcatObserver(runner.crashSerial, process.env.ADB, plan.logChecks).start(); }
       catch (error) {
         // A broken logger must never be reported as a successful full-chain verification.
         const result = { schemaVersion:2, backend:runner.kind, status:'inconclusive',

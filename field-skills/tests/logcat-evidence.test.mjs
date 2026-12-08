@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -6,7 +7,7 @@ import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluateLogChecks } from '../taphound-flash/scripts/logcat-evidence.mjs';
+import { evaluateLogChecks, LogcatObserver } from '../taphound-flash/scripts/logcat-evidence.mjs';
 const exec=promisify(execFile);
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 const runner=join(root,'taphound-flash','scripts','field-runner.mjs');
@@ -77,4 +78,37 @@ test('runner finishes a step-bounded Logcat check without waiting its 20 second 
   const {code,result}=await run(t,'pass',{...basePlan,verificationMode:'smoke',logChecks:[check]});
   assert.equal(code,0);
   assert.equal(result.logcat.checks[0].status,'passed');
+});
+
+for (const variant of ['busy', 'busy-fatal']) {
+  test(`Field Runner observes late events after 26000 unrelated lines (${variant})`, async t => {
+    const check = {id:'no-crash', fromStep:0, tagRegex:'^AndroidRuntime$', messageRegex:'FATAL', maxCount:0};
+    const {code,result,out} = await run(t,variant,{...basePlan, logChecks:[...basePlan.logChecks,check]});
+    assert.equal(code, variant === 'busy' ? 0 : 1, JSON.stringify(result.failure));
+    assert.equal(result.logcat.complete, true);
+    assert.ok(result.logcat.scannedLines >= 26002);
+    assert.deepEqual(result.logcat.checks.map(check => check.observedCount), [1,1,variant === 'busy' ? 0 : 1]);
+    const lines = (await readFile(join(out,'logcat.txt'),'utf8')).trimEnd().split('\n');
+    assert.equal(lines.length, result.logcat.lines);
+    assert.ok(lines.length < 100);
+    for (const check of result.logcat.checks) {
+      for (const evidence of check.matchingLines) {
+        assert.equal(createHash('sha256').update(lines[evidence.line - 1]).digest('hex'), evidence.sha256);
+      }
+    }
+  });
+}
+
+test('losing matching lines leaves an upper-bound check inconclusive', () => {
+  const checks = [
+    {id:'received', fromStep:0, messageContains:'event'},
+    {id:'no-fatal', fromStep:0, messageContains:'FATAL', maxCount:0}
+  ];
+  const observer = new LogcatObserver('FAKE123', fakeAdb, checks);
+  observer.onLine(`TapHoundFieldProbe: ${observer.marker}`);
+  for (let i = 0; i <= 25000; i++) observer.onLine('event');
+  const result = evaluateLogChecks(checks, [{startedAtMs:0}], observer, Date.now());
+  assert.equal(result.complete, false);
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.checks[1].status, 'inconclusive');
 });

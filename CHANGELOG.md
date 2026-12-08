@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Field Skills `3.12-copy-ready` (feedback revision `3.12`) wait for the target package after an ADB launcher start. Field Runner scans the fenced Logcat stream against the plan and retains matching lines plus a small diagnostic sample. Unrelated traffic no longer consumes the match budget.
+
 - Field Skills `3.11-copy-ready` (feedback revision `3.11`) start journal Logcat capture at the device time of the attempt. Device verification checks bound APK digests before launch and supports an explicit `--reinstall-if-needed` for a confirmed single-APK mismatch.
 
 ## 0.2.0-dev.19 — 2026-12-04

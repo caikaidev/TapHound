@@ -12,6 +12,12 @@ function emit(tag,content) {appendFileSync(process.env.FAKE_LOG_FILE,`10-30 14:0
 for (let i=0;i<plan.steps.length;i++) {
   const now=Date.now();
   if(i===0) {
+    if (variant === 'busy' || variant === 'busy-fatal') {
+      appendFileSync(process.env.FAKE_LOG_FILE, '10-30 14:00:01.000  1010  1010 I System: noise\n'.repeat(26000));
+      emit('Wrapped/LogProxy','start key=Q9');
+      emit('StorageFacade','persisted key=Q9');
+      if (variant === 'busy-fatal') emit('AndroidRuntime','FATAL EXCEPTION');
+    }
     if(variant==='pass'||variant==='reverse'||variant==='forbidden') {
       if(variant==='reverse') { emit('AppLogger','persisted key=Q9'); emit('AppLogger','start key=Q9'); }
       else { emit('Wrapped/LogProxy','start key=Q9'); emit('StorageFacade','persisted key=Q9'); }

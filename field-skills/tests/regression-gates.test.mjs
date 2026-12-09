@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -169,4 +170,75 @@ test('cannot register a new PASS using an attempt from an older source state',()
   assert.equal(run(base,fb,planPath).exit,0);
   await writeFile(join(base,'app.kt'),'class App { fun newThing() = 1 }\n');
   assert.equal(gate(base,fb,'target',['--attempt','001']).code,'STALE_ATTEMPT');
+}));
+
+async function boundCase(base) {
+  const {fb}=await fixture(base,{scenarios:[{id:'B',description:'App process is running',intent:'preserve',risk:'high',required:true}]});
+  const apk=join(base,'app.apk');
+  await writeFile(apk,'local build');
+  const env={ADB:join(root,'fixtures','fake-feedback-adb.mjs'),FAKE_INSTALLED_SHA:createHash('sha256').update('local build').digest('hex')};
+  const exec=(args,extra={})=>call(base,['exec','--dir',fb,...args],{...env,...extra});
+  assert.equal(exec(['--device','FAKE123','--package','dev.example.app','--apk',apk,'--',process.execPath,'-v']).exit,0);
+  return {fb,apk,env,exec};
+}
+
+test('device regression wrappers require matching APK digests at exec and when replaying older gates',()=>sandbox(async base=>{
+  const {fb,exec,env}=await boundCase(base);
+  const script=join(base,'regression.sh');
+  await writeFile(script,'set -e\nadb shell pidof dev.example.app > "$TAPHOUND_EVIDENCE_DIR/pid"\necho ran >> runs\n');
+  const args=['--','env','SERIAL=FAKE123','bash',script];
+  const mismatch=exec(args,{FAKE_INSTALLED_SHA:'0'.repeat(64)});
+  assert.equal(mismatch.exit,4);
+  assert.equal(mismatch.failure?.code,'APK_IDENTITY_REQUIRED');
+  await assert.rejects(readFile(join(base,'runs')),{code:'ENOENT'});
+
+  const match=exec(args);
+  assert.equal(match.exit,0);
+  const attemptPath=join(fb,'attempts',match.attempt,'attempt.json');
+  const identityPath=join(dirname(attemptPath),'apk-identity.json');
+  const attempt=JSON.parse(await readFile(attemptPath,'utf8'));
+  const identity=JSON.parse(await readFile(identityPath,'utf8'));
+  assert.equal(attempt.deviceVerification,true);
+  assert.equal(identity.packageName,'dev.example.app');
+  assert.equal(identity.installed.sha256,env.FAKE_INSTALLED_SHA);
+  const evidence='attempts/'+match.attempt+'/evidence/';
+  const pid=Number(await readFile(join(fb,evidence,'pid'),'utf8'));
+  const observed=evidence+'observed.json', result=evidence+'scenario-results.json';
+  await writeFile(join(fb,observed),JSON.stringify({measurements:{pid}}));
+  await writeFile(join(fb,result),JSON.stringify({version:2,scenarios:[{id:'B',status:'passed',
+    assertions:[{id:'pid',operator:'equals',expected:4001,actual:pid,evidence:observed}]}]}));
+  const regression=()=>gate(base,fb,'regression',['--attempt',match.attempt,'--scenario','B','--evidence',observed,'--evidence',result]);
+  assert.equal(regression().exit,0);
+
+  // Older open journals misclassified the exact same command as a host-only attempt.
+  await writeFile(attemptPath,JSON.stringify({...attempt,deviceVerification:false,deviceEvidence:'notRequested',apkAgreement:'unverified'}));
+  await writeFile(identityPath,JSON.stringify({serial:'FAKE123',packageName:null,apk:null,agreement:'unverified'}));
+  assert.equal(regression().code,'APK_IDENTITY_REQUIRED');
+}));
+
+test('host unit tests share a bound case; implicit device access requires an explicit scope',()=>sandbox(async base=>{
+  const {fb,apk,exec}=await boundCase(base);
+  const hostScript=join(base,'gradlew');
+  await writeFile(hostScript,'#!/bin/sh\necho "unit test ran"\n',{mode:0o700});
+  const host=exec(['--',hostScript,':app:testDebugUnitTest'],{ADB:'absent-adb'});
+  assert.equal(host.exit,0);
+  const attempt=JSON.parse(await readFile(join(fb,'attempts',host.attempt,'attempt.json'),'utf8'));
+  assert.equal(attempt.deviceVerification,false);
+  const xml=await report(base);
+  assert.equal(gate(base,fb,'existing-tests',['--attempt',host.attempt,'--test','unit1','--test-report',xml]).exit,0);
+
+  const script=join(base,'wrapper.sh');
+  await writeFile(script,'adb shell pidof dev.example.app > device-pids || true\nexit 0\n');
+  const hidden=exec(['--','bash',script],{FAKE_INSTALLED_SHA:'0'.repeat(64)});
+  assert.equal(hidden.exit,4);
+  assert.equal(hidden.failure?.code,'APK_IDENTITY_REQUIRED');
+  assert.equal(await readFile(join(base,'device-pids'),'utf8'),'');
+  assert.equal(exec(['--package','dev.example.app','--','bash',script]).exit,0);
+  assert.equal((await readFile(join(base,'device-pids'),'utf8')).trim(),'4001');
+
+  assert.equal(exec(['--package','dev.second.app','--apk',apk,'--',process.execPath,'-v']).exit,0);
+  const multiple=exec(['--','env','ANDROID_SERIAL=FAKE123','bash',script]);
+  assert.equal(multiple.failure?.code,'APK_IDENTITY_REQUIRED');
+  assert.match(multiple.failure.message,/--package/);
+  assert.equal(exec(['--package','dev.example.app','--','bash',script]).exit,0);
 }));

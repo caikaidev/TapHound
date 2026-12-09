@@ -1,23 +1,48 @@
 /** Local artifact identity is sticky for a device/package; black-box runs remain possible. */
 import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const fault=(code,message)=>Object.assign(new Error(message),{code});
 const readIdentity=async (dir,id)=>JSON.parse(await readFile(join(dir,'attempts',id,'apk-identity.json'),'utf8'));
-export async function priorApkBinding(dir,id,serial,packageName){
-  if(!serial)return null;
+
+export function isDeviceWrapper(command = [], backend) {
+  if (['adb','appium','mobile-mcp'].includes(backend)) return true;
+  if (basename(command[0] ?? '') !== 'env') return false;
+  for (const arg of command.slice(1)) {
+    if (['-i', '--ignore-environment', '--'].includes(arg)) continue;
+    if (!/^[A-Za-z_][\w]*=/.test(arg)) break;
+    if (/^(?:SERIAL|ANDROID_SERIAL|TAPHOUND_DEVICE_SERIAL)=.+/.test(arg)) return true;
+  }
+  return false;
+}
+
+export async function priorApkBindings(dir,id,serial,packageName){
+  const bindings = new Map();
+  if(!serial)return bindings;
   const ids=(await readdir(join(dir,'attempts'))).filter(x=>/^\d{3,}$/.test(x)&&Number(x)<Number(id)).sort((a,b)=>Number(b)-Number(a));
   for(const previous of ids){
     const identity=await readIdentity(dir,previous).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
-    if(identity?.serial===serial&&(!packageName||identity.packageName===packageName)&&identity.apk?.path)return identity;
+    if(identity?.serial!==serial || !identity.apk?.path || (packageName && packageName!==identity.packageName))continue;
+    if(!bindings.has(identity.packageName))bindings.set(identity.packageName,identity);
+    // A named lookup needs one result. Inference only distinguishes zero, one or multiple packages.
+    if(packageName || bindings.size>1)break;
   }
-  return null;
+  return bindings;
 }
+
+export async function priorApkBinding(dir,id,serial,packageName){
+  const bindings=await priorApkBindings(dir,id,serial,packageName);
+  return bindings.values().next().value ?? null;
+}
+
 export async function validateArtifactAttempt(dir,id,attempt){
   const identity=await readIdentity(dir,id).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
-  const deviceVerification=attempt.type==='device'||attempt.deviceVerification===true||['complete','partial','runner-managed'].includes(attempt.deviceEvidence);
+  const deviceVerification=attempt.type==='device'||attempt.deviceVerification===true||isDeviceWrapper(attempt.command,attempt.requestedBackend)||['complete','partial','runner-managed'].includes(attempt.deviceEvidence);
   if(!deviceVerification&&!identity?.apk)return;
-  const prior=await priorApkBinding(dir,id,identity?.serial??attempt.device,identity?.packageName);
-  if((identity?.apk||prior)&&(identity?.agreement!=='matched'||!identity?.serial||!identity?.packageName||!identity?.apk?.sha256||identity.apk.sha256!==identity.installed?.sha256))
-    throw fault('APK_IDENTITY_REQUIRED', 'Attempt '+id+' has a local APK binding but lacks verified installed digest agreement; supply the package and correct APK, then rerun verification');
+  const prior=await priorApkBinding(dir,id,attempt.device??identity?.serial,identity?.packageName);
+  if(!identity?.apk && !prior)return;
+  const matches=identity?.agreement==='matched' && identity.serial && identity.packageName &&
+    (!attempt.device || identity.serial===attempt.device) &&
+    identity.apk?.sha256 && identity.apk.sha256===identity.installed?.sha256;
+  if(!matches)throw fault('APK_IDENTITY_REQUIRED', 'Attempt '+id+' has a local APK binding but lacks verified installed digest agreement; supply the package and correct APK, then rerun verification');
 }

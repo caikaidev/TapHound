@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.12-copy-ready"
+  version: "3.13-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior

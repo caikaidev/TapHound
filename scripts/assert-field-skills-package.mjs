@@ -18,6 +18,8 @@ for (const required of [
   "field-skills/taphound-flash/scripts/feedback-projections.mjs",
   "field-skills/taphound-flash/scripts/artifact-binding.mjs",
   "field-skills/taphound-flash/scripts/field-runner.mjs",
+  "field-skills/taphound-flash/scripts/screenshot-compression.mjs",
+  "field-skills/taphound-flash/scripts/screenshot-pixels.mjs",
   "field-skills/taphound-flash/scripts/adb-process.mjs",
   "field-skills/taphound-flash/scripts/ui-observation.mjs",
   "field-skills/taphound-flash/scripts/action-freshness.mjs",

@@ -24,7 +24,7 @@ if (process.env.FAKE_UI_XML || process.env.FAKE_UI_DUMP_ERROR || process.env.FAK
     process.exit(0);
   }
   if (cmd[0] === 'exec-out' && cmd[1] === 'screencap') {
-    process.stdout.write(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WTn23wAAAAASUVORK5CYII=','base64'));
+    process.stdout.write(process.env.FAKE_SCREENSHOT_FILE ? readFileSync(process.env.FAKE_SCREENSHOT_FILE) : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WTn23wAAAAASUVORK5CYII=','base64'));
     process.exit(0);
   }
   if (cmd[0] === 'shell' && ['input','rm'].includes(cmd[1])) process.exit(0);

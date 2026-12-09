@@ -5,6 +5,7 @@
  */
 import { spawn } from 'node:child_process';
 import process from 'node:process';
+import { writeFileSync } from 'node:fs';
 const serial=process.env.TAPHOUND_DEVICE_SERIAL;
 const binary=process.env.TAPHOUND_REAL_ADB;
 const args=process.argv.slice(2);
@@ -39,6 +40,11 @@ if(globalSafe.has(command)&&observed===undefined){
   // Only listing and pure information commands may be unscoped.
   if(command==='devices'&&args.slice(index+1).some(flag=>flag!=='-l'))reject('Unexpected devices option');
 } else if(observed===undefined){args.unshift('-s',serial);}
+if(process.env.TAPHOUND_APK_SCOPE_MARKER && !globalSafe.has(command)){
+  // The wrapper may swallow our exit status; leave evidence for the parent journal.
+  writeFileSync(process.env.TAPHOUND_APK_SCOPE_MARKER, 'APK_IDENTITY_REQUIRED\n', {mode:0o600});
+  reject('Device command requires APK preflight; rerun feedback exec with --package');
+}
 const child=spawn(binary,args,{stdio:'inherit',env:process.env,shell:false});
 child.on('error',error=>reject(`Cannot start actual adb: ${error.message}`));
 for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>child.kill(sig));

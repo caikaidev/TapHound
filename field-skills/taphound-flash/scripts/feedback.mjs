@@ -13,7 +13,7 @@ import process from 'node:process';
 import {saveImpact, gate as recordGate, validateCompletion, readGates, codeFingerprint} from './regression-gates.mjs';
 import {discoverTests} from './test-discovery.mjs';
 import {selectForArchive} from './feedback-pack-policy.mjs';
-import {priorApkBinding,validateArtifactAttempt} from './artifact-binding.mjs';
+import {isDeviceWrapper,priorApkBindings,validateArtifactAttempt} from './artifact-binding.mjs';
 import {saveOracleReview,readOracleReview} from './oracle-review.mjs';
 import {runtimeContext,feedbackMetrics,coverageProjection} from './feedback-projections.mjs';
 import {writeCheckResult} from './check-result.mjs';
@@ -522,6 +522,7 @@ async function commandRun(o) {
   const raw=o.command==='exec'?o.positional:[];
   // Direct ADB calls and arbitrary shell/Gradle commands are not trustworthy without a serial.
   const deviceLike=type==='device'||o.flags.device||o.flags.package||raw.some(x=>/^(adb|.*\/adb)$/.test(x)||/connected.*AndroidTest/i.test(x));
+  const deviceVerification=!!(deviceLike || (selected && isDeviceWrapper(raw,o.flags.backend)));
   if(deviceLike&&!selected&&type!=='device')throw fault('DEVICE_REQUIRED','Choose a device explicitly with --device SERIAL or start --device SERIAL. Never select another device implicitly');
   if(raw.some(x=>/connected(?:\w*)AndroidTest/i.test(x)))throw fault('UNSCOPED_INSTRUMENTATION','Gradle connectedAndroidTest may run on multiple devices. Use an explicitly scoped adb -s SERIAL shell am instrument invocation or isolated Gradle device configuration');
   const declaredSerials=raw.flatMap((word,i)=> word==='-s'&&raw[i+1]?[raw[i+1]]:/^(?:SERIAL|ANDROID_SERIAL|TAPHOUND_DEVICE_SERIAL)=(.*)$/.test(word)?[word.split('=').slice(1).join('=')]:[]);
@@ -557,14 +558,18 @@ async function commandRun(o) {
   const oracleSha256=type==='device'?sha(JSON.stringify({planSha256,runner:basename(command[1]),oracleFiles:oracle.oracleFiles.map(x=>({sha256:x.sha256,path:x.path}))})):oracle.oracleSha256;
   const evidenceDir=join(attempt,'evidence');await mkdir(evidenceDir,{recursive:true});
   const serial=selected || undefined;
-  const prior=await priorApkBinding(o.dir,number,serial,packageName);
-  const inheritedApk=packageName?prior?.apk?.path:undefined;
-  let apk=await devicePackageIdentity(serial,packageName,o.flags.apk??inheritedApk,attempt);
+  const bindings=await priorApkBindings(o.dir,number,serial,packageName);
+  const verifiesApk = !setupCommand && (deviceVerification || o.flags.apk);
+  const prior=bindings.size===1 ? bindings.values().next().value : undefined;
+  const apkPackage=packageName ?? (verifiesApk ? prior?.packageName : undefined);
+  const inheritedApk=apkPackage ? prior?.apk?.path : undefined;
+  let apk=await devicePackageIdentity(serial,apkPackage,o.flags.apk??inheritedApk,attempt);
   if(apk.apk&&(apk.agreement!==prior?.agreement||apk.apk.sha256!==prior?.apk?.sha256||apk.installed?.sha256!==prior?.installed?.sha256))await timeline(o.dir,{type:'artifact-bound',attempt:number,summary:'Local APK identity observed: '+apk.agreement,evidence:'attempts/'+number+'/apk-identity.json'});
-  const verifiesApk = !setupCommand && (type === 'device' || packageName || o.flags.apk);
-  if (verifiesApk && (apk.apk || prior) && apk.agreement !== 'matched') {
+  if (verifiesApk && (apk.apk || bindings.size) && apk.agreement !== 'matched') {
     let message;
-    if (o.flags['reinstall-if-needed'] && apk.agreement === 'mismatched') {
+    if (!apkPackage && bindings.size>1) {
+      message = 'Multiple packages have local APK bindings on this device. Supply --package and rerun verification.';
+    } else if (o.flags['reinstall-if-needed'] && apk.agreement === 'mismatched') {
       const expectedDigest = apk.apk.sha256;
       await atomicJson(join(attempt,'apk-before-install.json'), apk);
       try {
@@ -610,6 +615,8 @@ async function commandRun(o) {
   let stdout='',stderr='',code=1,spawnError;
   let executionEnv={...process.env,TAPHOUND_EVIDENCE_DIR:evidenceDir};
   let isolation='notRequested';
+  // An opaque host wrapper can first reveal device use when it invokes the scoped adb.
+  const scopeMarker=bindings.size>0 && !verifiesApk && !setupCommand ? join(attempt,'adb-scope-required') : undefined;
   if(type==='command'&&serial){
     // PATH guard covers adb invoked by custom shell scripts, including unqualified adb.
     // It cannot intercept absolute ADB paths or independently managed Gradle devices.
@@ -622,6 +629,8 @@ async function commandRun(o) {
       await writeFile(wrapper,`#!/bin/sh\nexec "${process.execPath.replaceAll('\"','\\\"')}" "${helper.replaceAll('\"','\\\"')}" "$@"\n`,{mode:0o700});
       await chmod(wrapper,0o700);
       executionEnv={...executionEnv,TAPHOUND_REAL_ADB:pathOut.trim(),TAPHOUND_DEVICE_SERIAL:serial,ANDROID_SERIAL:serial,SERIAL:serial,ADB:wrapper,PATH:`${guardDir}:${process.env.PATH??''}`};
+      if(scopeMarker)executionEnv.TAPHOUND_APK_SCOPE_MARKER=scopeMarker;
+      else delete executionEnv.TAPHOUND_APK_SCOPE_MARKER;
       isolation='path-guarded-not-sandboxed';
     }catch(e){executionEnv={...executionEnv,TAPHOUND_DEVICE_SERIAL:serial,ANDROID_SERIAL:serial,SERIAL:serial};isolation='unverified-adb-guard-unavailable';}
   }
@@ -659,11 +668,20 @@ async function commandRun(o) {
     await atomicJson(join(o.dir,'manifest.json'),manifest);
     await timeline(o.dir,{type:'device-binding',summary:`Auto-selected only available device: ${runnerResult.device}`});
   }
-  const {classification,failureDomain,classificationBasis,failureCode}=classifyExecution({type,status,code,spawnError,stderr,stdout,runnerFailure:runnerResult?.failure,commandLifecycle,requireLogcat:!!o.flags['require-logcat']});
+  const undeclaredDevice=scopeMarker && await stat(scopeMarker).catch(e=>{if(e.code!=='ENOENT')throw e;});
+  let scopeFailure;
+  if(undeclaredDevice){
+    scopeFailure={code:'APK_IDENTITY_REQUIRED',message:'The wrapper used adb without APK preflight. Rerun exec with --package for the bound app.'};
+    status='inconclusive';code=4;
+  }
+  const {classification,failureDomain,classificationBasis,failureCode}=scopeFailure
+    ? {classification:'INCONCLUSIVE',failureDomain:'verification',classificationBasis:'apk-preflight',failureCode:scopeFailure.code}
+    : classifyExecution({type,status,code,spawnError,stderr,stdout,runnerFailure:runnerResult?.failure,commandLifecycle,requireLogcat:!!o.flags['require-logcat']});
   const oracleFilesAfter=type==='command'?await Promise.all(oracle.oracleFiles.filter(x=>x.available).map(async x=>{try{return {path:x.path,sha256:sha(await readFile(x.path))};}catch{return {path:x.path,sha256:null};}})):[];
   const oracleChangedDuringRun=oracleFilesAfter.some(x=>oracle.oracleFiles.find(y=>y.path===x.path)?.sha256!==x.sha256);
   const deviceEvidenceStatus=captureDevice?(preEvidence?.status==='complete'&&postEvidence?.status==='complete'&&logcatResult?.status==='captured'?'complete':'partial'):(type==='device'?'runner-managed':'notRequested');
-  const detail={schemaVersion:3,type,status,allocatedAt,phase:o.flags.phase??null,label:o.flags.label??null,oracleReview:oracleReview?{sha256:oracleReview.sha256,versionPath:oracleReview.versionPath}:null,deviceVerification:!!(type==='device'||deviceLike),device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(runnerResult?.failure?{failure:runnerResult.failure}:{}),...(spawnError?{spawnError}:{})};
+  const failure=scopeFailure??runnerResult?.failure;
+  const detail={schemaVersion:3,type,status,allocatedAt,phase:o.flags.phase??null,label:o.flags.label??null,oracleReview:oracleReview?{sha256:oracleReview.sha256,versionPath:oracleReview.versionPath}:null,deviceVerification:deviceVerification||!!undeclaredDevice,device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(failure?{failure}:{}),...(spawnError?{spawnError}:{})};
   await writeFile(join(attempt,'attempt.json'),JSON.stringify(detail,null,2)+'\n',{flag:'wx'});
   await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:`${status} (exit ${code})`,...(detail.failure?{details:detail.failure.code??errText(detail.failure)}:{})});
   if(classification==='UNDETERMINED_FAILURE'||classification==='INCONCLUSIVE'||classification==='LOGCAT_EVIDENCE_UNAVAILABLE')

@@ -2,6 +2,7 @@
 /** TapHound append-only local feedback journal and evidence packager.
  * No npm dependencies. Does not transmit any data; ZIP is local and may contain secrets.
  */
+import { optimizeScreenshot } from './screenshot-compression.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
@@ -151,10 +152,16 @@ async function commandBytes(executable,args,{timeoutMs=EVIDENCE_TIMEOUT_MS,maxBu
 }
 async function writeCaptured(path, bytes) { await writeFile(path,bytes,{flag:'wx',mode:0o600});return basename(path); }
 /** Device evidence is best-effort and never changes the tested command's exit code. */
-async function deviceEvidence(serial,packageName,out,phase) {
+async function deviceEvidence(serial,packageName,out,phase,caseDir) {
   if (!serial || !packageName) return {status:'notRequested'};
   const evidence={phase,serial,packageName};
-  try { evidence.screenshot=await writeCaptured(join(out,`${phase}-screenshot.png`),await commandBytes(process.env.ADB||'adb',['-s',serial,'exec-out','screencap','-p'])); }
+  try {
+    const png=join(out,`${phase}-screenshot.png`);
+    await writeCaptured(png,await commandBytes(process.env.ADB||'adb',['-s',serial,'exec-out','screencap','-p']));
+    const saved=await optimizeScreenshot(png,caseDir);
+    evidence.screenshot=basename(saved.path);
+    if (saved.compression) evidence.screenshotCompression=saved.compression;
+  }
   catch(e) { evidence.screenshotError=errText(e); }
   const remote=`/sdcard/taphound-feedback-${randomUUID()}.xml`;
   try {
@@ -318,6 +325,7 @@ function dosDate(t) { const d=new Date(t);const year=Math.max(1980,Math.min(2107
 async function listFiles(dir, relativeDir='') {
   const entries=await readdir(join(dir,relativeDir),{withFileTypes:true});let files=[];
   for(const entry of entries){
+    if (!relativeDir && entry.name==='.screenshot-cache') continue;
     const rel=join(relativeDir,entry.name);
     if(entry.isSymbolicLink()) continue;
     if(entry.isDirectory()) files.push(...await listFiles(dir,rel));
@@ -597,7 +605,7 @@ async function commandRun(o) {
   const startedAt=now();const before=await captureGit(process.cwd(),o.dir);await atomicJson(join(attempt,'git-before.json'),before);
   const captureDevice=type==='command' && !!serial && !!packageName;
   if(o.flags['require-logcat']&&!captureDevice)throw fault('LOGCAT_SCOPE_REQUIRED','--require-logcat on exec requires a bound --device and --package');
-  const preEvidence=captureDevice?await deviceEvidence(serial,packageName,evidenceDir,'before'):undefined;
+  const preEvidence=captureDevice?await deviceEvidence(serial,packageName,evidenceDir,'before',o.dir):undefined;
   if(number!=='001') {
     const previous=String(Number(number)-1).padStart(3,'0');
     const previousGit=await readJson(join(attemptRoot,previous,'git-after.json')).catch(()=>undefined);
@@ -609,6 +617,7 @@ async function commandRun(o) {
   await timeline(o.dir,{type:'attempt-started',attempt:number,summary:type==='device'?`Device run; planSHA=${planSha256}`:`Command run; label=${o.flags.label??''}`,command:command.map((arg,i)=>i===0?basename(arg):arg).slice(0,50)});
   let stdout='',stderr='',code=1,spawnError;
   let executionEnv={...process.env,TAPHOUND_EVIDENCE_DIR:evidenceDir};
+  if (type==='device') executionEnv.TAPHOUND_SCREENSHOT_CASE=o.dir;
   let isolation='notRequested';
   if(type==='command'&&serial){
     // PATH guard covers adb invoked by custom shell scripts, including unqualified adb.
@@ -633,7 +642,7 @@ async function commandRun(o) {
     code=await new Promise(resolveClose=>{child.on('error',e=>{spawnError=errText(e);resolveClose(127);});child.on('close',x=>resolveClose(x??1));});
   } catch(e){spawnError=errText(e);}
   const logcatResult=await logcat?.stop();
-  const postEvidence=captureDevice?await deviceEvidence(serial,packageName,evidenceDir,'after'):undefined;
+  const postEvidence=captureDevice?await deviceEvidence(serial,packageName,evidenceDir,'after',o.dir):undefined;
   let crashArtifact;
   if(captureDevice){try {crashArtifact=await writeCaptured(join(evidenceDir,'crash.log'),await commandBytes(process.env.ADB||'adb',['-s',serial,'logcat','-d','-b','crash','-t','250'],{timeoutMs:5000}));}catch{}}
   await atomicJson(join(evidenceDir,'capture-manifest.json'),{before:preEvidence??null,after:postEvidence??null,logcat:logcatResult??null,crashArtifact:crashArtifact??null});

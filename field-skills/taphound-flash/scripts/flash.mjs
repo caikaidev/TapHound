@@ -5,6 +5,7 @@
  * Node.js 22+, Android platform-tools. It does NOT build/install the APK.
  * Portable field edition: limited to the Flash v1 plan vocabulary.
  */
+import { optimizeScreenshot } from './screenshot-compression.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -218,7 +219,13 @@ async function run(opts,plan) {
   } catch(error) {failure={stepIndex:null,code:error.code??'EXECUTION_ERROR',message:errorText(error)};}
   try {const xml=await hierarchy(serial);await writeFile(join(opts.out,'hierarchy.xml'),xml);evidence.hierarchy=join(opts.out,'hierarchy.xml');}
   catch(error){evidence.hierarchyError=errorText(error);}
-  try {const png=await adb(['-s',serial,'exec-out','screencap','-p'],10000,true);await writeFile(join(opts.out,'screenshot.png'),png);evidence.screenshot=join(opts.out,'screenshot.png');}
+  try {
+    const png=join(opts.out,'screenshot.png');
+    await writeFile(png,await adb(['-s',serial,'exec-out','screencap','-p'],10000,true));
+    const saved=await optimizeScreenshot(png);
+    evidence.screenshot=saved.path;
+    if (saved.compression) evidence.screenshotCompression=saved.compression;
+  }
   catch(error){evidence.screenshotError=errorText(error);}
   try {const log=await adb(['-s',serial,'logcat','-d','-b','crash','-t','1000'],6000);await writeFile(join(opts.out,'crash.log'),log);evidence.crashLog=join(opts.out,'crash.log');}
   catch(error){evidence.crashError=errorText(error);}

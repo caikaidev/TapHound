@@ -21,7 +21,7 @@ test('auto prioritizes an available Mobile MCP for UI, even with Appium/ADB fall
   const result=spawnSync(process.execPath,[runner,'run',p,'--device','FAKE123','--out',out,'--backend','auto'],{env:{...process.env,TAPHOUND_MCP_COMMAND:mcp,TAPHOUND_APPIUM_URL:'http://127.0.0.1:1',ADB:'___NO_ADB___'},encoding:'utf8',timeout:17000});
   assert.equal(result.status,0,`${result.stderr} ${result.stdout}`);
   const value=JSON.parse(result.stdout);assert.equal(value.backend,'mobile-mcp');assert.equal(value.device,'FAKE123');assert.equal(value.status,'passed');
-  assert.equal(value.steps[0].action,'expect');assert.equal((await readFile(join(out,'screenshot.png'))).length>0,true);
+  assert.equal(value.steps[0].action,'expect');assert.equal((await readFile(join(out,value.evidence.screenshot))).length>0,true);
 }));
 
 test('Mobile MCP cannot silently pick another device when the explicitly selected serial is absent',()=>temp(async dir=>{

@@ -28,7 +28,7 @@ function call(name, args) {
       clicked = true;
       return 'ok';
     case 'mobile_save_screenshot':
-      writeFileSync(args.saveTo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WTn23wAAAAASUVORK5CYII=', 'base64'));
+      writeFileSync(args.saveTo, process.env.FAKE_SCREENSHOT_FILE ? readFileSync(process.env.FAKE_SCREENSHOT_FILE) : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WTn23wAAAAASUVORK5CYII=', 'base64'));
       return 'ok';
     default:
       return 'ok';

@@ -7,7 +7,7 @@ const state = process.env.FAKE_APK_STATE;
 const args=process.argv.slice(2);
 if(args[0]!=='-s'||args[1]!=='FAKE123') process.exit(2);
 const a=args.slice(2);
-if(a[0]==='exec-out'&&a[1]==='screencap') process.stdout.write(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WTn23wAAAAASUVORK5CYII=','base64'));
+if(a[0]==='exec-out'&&a[1]==='screencap') process.stdout.write(process.env.FAKE_SCREENSHOT_FILE ? readFileSync(process.env.FAKE_SCREENSHOT_FILE) : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WTn23wAAAAASUVORK5CYII=','base64'));
 else if(a[0]==='exec-out'&&a[1]==='cat') process.stdout.write('<hierarchy><node resource-id="app:id/chat" /></hierarchy>');
 else if(a[0]==='shell'&&a[1]==='pm')process.stdout.write('package:/data/app/base.apk\n');
 else if(a[0]==='shell'&&a[1]==='dumpsys'&&a[2]==='package')process.stdout.write('versionCode=42 versionName=1.0.1\n');

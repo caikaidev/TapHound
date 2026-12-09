@@ -1,4 +1,4 @@
-# TapHound Skills v3.12 · Copy Ready
+# TapHound Skills v3.13 · Copy Ready
 
 This is the **default** TapHound workflow. Run `taphound init --agent codex`
 (or another supported Agent) to install the three Field Skills. They also
@@ -43,6 +43,12 @@ is idempotent; to upgrade, back up and move the old directory outside the Skills
 - `expect.newSinceAction` uses the baseline at input dispatch, after waiting for the control. A cached result already on screen stops the input: `STALE_EXPECTATION` is **inconclusive**, not a reproduced bug. A genuinely missing result after an acknowledged input can still fail. See [fresh-result checks](taphound-flash/references/v36-oracle-evidence.md#prove-the-result-is-new-when-relevant).
 
 An Adby review can receive a machine-readable verdict, gate states and local evidence beside its `review.md` attachment. See the [check-result.json contract](taphound-flash/references/check-result.md).
+
+## Screenshot storage in feedback ZIPs
+
+Each new capture tries local `cwebp` with `dwebp` first, then ImageMagick 7 (`magick`) if the first pair is unavailable, fails verification, or produces no size saving. A smaller WebP must preserve every RGBA sample and the embedded ICC profile. Other screenshots keep their original PNG bytes. The normal ZIP export supports both formats. Installing either tool is optional. On macOS, `brew install webp` supplies the first pair and `brew install imagemagick` supplies the fallback.
+
+Read `evidence.screenshot` in runner results, or `before.screenshot` and `after.screenshot` in `capture-manifest.json`, for the actual filename. A sibling `screenshotCompression` record on converted images lists the encoder, original and stored byte counts, and whether a verified identical capture was reused in that case. Finished cases are exported with the filenames they already contain.
 
 ## Invocation
 

@@ -3,10 +3,11 @@
  *  Auto priority: mobile-mcp -> Appium -> bundled flash/ADB. Never switch after a test has begun.
  *  Node 22+; no required npm dependency (MCP protocol uses stdio JSON-RPC).
  */
+import { optimizeScreenshot } from './screenshot-compression.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { LogcatObserver, evaluateLogChecks, logCheckDeadline } from './logcat-evidence.mjs';
@@ -384,7 +385,13 @@ async function runUi(runner, opts, plan, probed) {
     }
   } catch (error) { failure = { stepIndex: null, code: error.code || 'EXECUTION_ERROR', message: message(error) }; }
   const evidence = {};
-  try { await runner.screenshot(join(out,'screenshot.png')); evidence.screenshot = 'screenshot.png'; } catch (error) { evidence.screenshotError = message(error); }
+  try {
+    const png=join(out,'screenshot.png');
+    await runner.screenshot(png);
+    const saved=await optimizeScreenshot(png);
+    evidence.screenshot=basename(saved.path);
+    if (saved.compression) evidence.screenshotCompression=saved.compression;
+  } catch (error) { evidence.screenshotError = message(error); }
   try { await runner.evidence(join(out,'hierarchy.txt')); evidence.hierarchy = 'hierarchy.txt'; } catch (error) { evidence.hierarchyError = message(error); }
   if (runner.crashSerial) {
     try {

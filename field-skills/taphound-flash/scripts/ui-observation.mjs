@@ -85,23 +85,26 @@ export async function waitForTarget(readMatches, target, absent, timeoutMs, hold
       since = undefined;
       consecutive = 0;
     }
-    const remaining = deadline - now;
     const untilHold = since === undefined ? pollMs : Math.max(1, Math.ceil(since + holdMs - now));
-    const delay=Math.min(pollMs,untilHold);
-    // Do not start a last poll after its deadline. Leave time for the read itself.
-    if (remaining<=delay || (!conditionMet && remaining<=delay+(now-readStart))) {
-      if(remaining>0)await sleep(Math.ceil(remaining));
-      let failure = readError;
-      if (!failure && holdMs && sawMatch) {
-        failure = Object.assign(new Error('The expected condition did not hold across the requested samples'), {code:'EXPECT_HOLD_UNVERIFIED'});
-      }
-      failure ??= Object.assign(new Error(`Target ${JSON.stringify(target)} ${absent ? 'still exists' : 'not found'}`),
-        {code:absent ? 'EXPECT_FAILED' : 'TARGET_NOT_FOUND'});
-      failure.observations = observations;
-      if (holdMs) Object.assign(observations,{requiredHoldMs:holdMs,longestObservedMs:longestMs});
-      throw failure;
+    const delay = Math.min(pollMs,untilHold);
+    const readBudget = conditionMet ? 0 : Math.max(1,now - readStart);
+    // A late timer wake-up is not a failed observation. Keep the last real
+    // sample if there is no time left to begin another read.
+    if (deadline - now > delay + readBudget) {
+      await sleep(delay);
+      if (deadline - performance.now() > 1) continue;
     }
-    await sleep(delay);
+    const remaining = deadline - performance.now();
+    if (remaining > 0) await sleep(Math.ceil(remaining));
+    let failure = readError;
+    if (!failure && holdMs && sawMatch) {
+      failure = Object.assign(new Error('The expected condition did not hold across the requested samples'), {code:'EXPECT_HOLD_UNVERIFIED'});
+    }
+    failure ??= Object.assign(new Error(`Target ${JSON.stringify(target)} ${absent ? 'still exists' : 'not found'}`),
+      {code:absent ? 'EXPECT_FAILED' : 'TARGET_NOT_FOUND'});
+    failure.observations = observations;
+    if (holdMs) Object.assign(observations,{requiredHoldMs:holdMs,longestObservedMs:longestMs});
+    throw failure;
   }
 }
 

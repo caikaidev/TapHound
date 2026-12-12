@@ -24,13 +24,40 @@ export async function observeUi(read) {
   }
 }
 
+// Only race reads against the timer. Never repeat a mutation on timeout.
+export async function readBeforeDeadline(read, deadline) {
+  const remainingMs = Math.ceil(deadline - performance.now());
+  const expired = () => Object.assign(new Error('UI read exceeded the observation deadline'),
+    {code:'UI_OBSERVATION_UNAVAILABLE'});
+  if (remainingMs <= 0) throw expired();
+  const controller = new AbortController();
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(expired());
+        controller.abort();
+      }, remainingMs);
+    });
+    const result = await Promise.race([read(remainingMs, controller.signal), timeout]);
+    if (performance.now() > deadline) throw expired();
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function waitForTarget(readMatches, target, absent, timeoutMs, holdMs = 0) {
   const deadline = performance.now() + timeoutMs;
   const observations = { valid: 0, unavailable: 0 };
+  const pollMs = Math.min(250,Math.max(1,Math.floor(timeoutMs/4)));
   let since, consecutive = 0, longestMs = 0, sawMatch = false;
   for (;;) {
     let matches, readError;
-    try { matches = await readMatches(); }
+    const readStart=performance.now();
+    try {
+      matches=await readBeforeDeadline(readMatches,deadline);
+    }
     catch (error) {
       if (error.code !== 'UI_OBSERVATION_UNAVAILABLE') throw error;
       observations.unavailable++;
@@ -59,7 +86,11 @@ export async function waitForTarget(readMatches, target, absent, timeoutMs, hold
       consecutive = 0;
     }
     const remaining = deadline - now;
-    if (remaining <= 0) {
+    const untilHold = since === undefined ? pollMs : Math.max(1, Math.ceil(since + holdMs - now));
+    const delay=Math.min(pollMs,untilHold);
+    // Do not start a last poll after its deadline. Leave time for the read itself.
+    if (remaining<=delay || (!conditionMet && remaining<=delay+(now-readStart))) {
+      if(remaining>0)await sleep(Math.ceil(remaining));
       let failure = readError;
       if (!failure && holdMs && sawMatch) {
         failure = Object.assign(new Error('The expected condition did not hold across the requested samples'), {code:'EXPECT_HOLD_UNVERIFIED'});
@@ -70,8 +101,7 @@ export async function waitForTarget(readMatches, target, absent, timeoutMs, hold
       if (holdMs) Object.assign(observations,{requiredHoldMs:holdMs,longestObservedMs:longestMs});
       throw failure;
     }
-    const untilHold = since === undefined ? 250 : Math.max(1, Math.ceil(since + holdMs - now));
-    await sleep(Math.min(250, Math.ceil(remaining), untilHold));
+    await sleep(delay);
   }
 }
 

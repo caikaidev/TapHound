@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools, optional mobile-mcp/Appium, ADB for source-derived Logcat and APK evidence; no TapHound CLI required.
 metadata:
   author: TapHound
-  version: "3.13-copy-ready"
+  version: "3.14-copy-ready"
 ---
 
 # tap-check — acceptance AND behavior preservation
@@ -15,6 +15,8 @@ Use when the user asks to **verify a completed Android change**. The goal is not
 This directory is copy-ready only alongside `../taphound-flash/`. Resolve shared scripts relative to the Skill's own directory, not the Android repo. Read `../taphound-flash/references/v36-oracle-evidence.md`, `../taphound-flash/references/v35-reliability.md` and `../taphound-flash/references/impact-regression.md`, `../taphound-flash/references/feedback-workflow.md`, and `../taphound-flash/references/log-evidence.md` before execution. All tests MUST use `../taphound-flash/scripts/feedback.mjs` so every failure, retry and source/test mutation is retained. A successful Agent message without this feedback journal is not a completed tap-check.
 
 ## Workflow
+
+Register the Oracle before running acceptance or regression checks. Use distinct attempts for these two gates, with the same final build on each device and package. Rerun affected checks if the source, Oracle or APK changes.
 
 For `feedback.mjs exec --require-logcat`, supply the device and package. Capture starts at a device timestamp immediately before the command. Only the first 8 MiB of this device-wide window are retained. If the device clock or capture fails, the window is empty, or new output exceeds 8 MiB, an otherwise passing Attempt becomes INCONCLUSIVE. Record any missing log assertion as a verification gap.
 

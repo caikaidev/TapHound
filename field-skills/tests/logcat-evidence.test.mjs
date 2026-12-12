@@ -112,3 +112,19 @@ test('losing matching lines leaves an upper-bound check inconclusive', () => {
   assert.equal(result.status, 'inconclusive');
   assert.equal(result.checks[1].status, 'inconclusive');
 });
+
+test('input windows exclude loading logs, including when no dispatch was possible',()=>{
+  const checks=[{id:'commit',fromStep:0,messageContains:'saved'}];
+  const entry=receivedAtMs=>({receivedAtMs,sequence:0,raw:'saved',message:'saved'});
+  for(const action of ['tap','type','back']){
+    const step={action,startedAtMs:20,finishedAtMs:200};
+    const evaluate=entries=>evaluateLogChecks(checks,[step],{ready:true,entries},200);
+    assert.equal(evaluate([entry(50)]).status,'inconclusive');
+    step.dispatchedAtMs=100;
+    assert.equal(evaluate([entry(50)]).status,'inconclusive');
+    const result=evaluate([entry(50),entry(100)]);
+    assert.equal(result.status,'passed');
+    assert.equal(result.checks[0].observedCount,1);
+    assert.equal(result.checks[0].windowStartMs,100);
+  }
+});

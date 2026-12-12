@@ -1,6 +1,6 @@
 {
   "name": "taphound",
-  "version": "0.2.0-dev.19",
+  "version": "0.2.0-dev.20",
   "description": "Deterministic app journey recording and verification",
   "license": "Apache-2.0",
   "repository": {
@@ -48,6 +48,7 @@
     "brand:render": "node scripts/render-brand-assets.mjs",
     "build": "node scripts/build.mjs",
     "skills:schemas": "node scripts/render-skill-schemas.mjs",
+    "check:field": "node --test field-skills/tests/*.test.mjs && npm pack --dry-run --json | node scripts/assert-field-skills-package.mjs && node scripts/smoke-packed-init.mjs",
     "coverage": "vitest run --coverage",
     "dev:setup": "node scripts/dev-setup.mjs",
     "lint": "eslint .",

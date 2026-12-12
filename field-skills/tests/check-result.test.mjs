@@ -125,7 +125,9 @@ test('a post-change failure or conflicting NOT_REPRODUCED claim cannot establish
     await f.start('taphound-verify-change');
     if (changed) await f.run('event','--type','code-change','--summary','Changed product');
     await f.attempt(1);
-    assert.equal((await f.claim('reproduction-confirmed','001')).status, 'recorded');
+    const claim=await f.claim('reproduction-confirmed','001');
+    if(changed)assert.equal(claim.code,'INVALID_REPRO');
+    else assert.equal(claim.status,'recorded');
     assert.equal((await f.finish(status)).status, status);
     const result = await f.publish();
     assert.equal(result.verdict, changed ? 'failed' : 'not_reproduced');
@@ -153,8 +155,12 @@ test('a stale or damaged ZIP, or a closed case missing essential reproduction ev
   await lost.claim('reproduction-not-observed','001');
   await writeFile(join(lost.home,'attempts/001/stdout.txt'), 'changed after observation');
   assert.equal((await lost.finish('NOT_REPRODUCED')).code, 'FEEDBACK_CORE_OMITTED');
-  assert.equal((await lost.publish()).code, 'CHECK_RESULT_INCOMPLETE');
-  assert.deepEqual(await readdir(lost.out), ['review.md']);
+  assert.equal((await lost.publish()).code, 'CASE_OPEN');
+  assert.equal((await json(join(lost.home,'manifest.json'))).final,undefined);
+  await writeFile(join(lost.home,'attempts/001/stdout.txt'), 'submit observed\n');
+  assert.equal((await lost.finish('NOT_REPRODUCED')).status,'NOT_REPRODUCED');
+  assert.equal((await lost.publish()).redReproduction,false);
+  assert.ok((await readdir(lost.out)).includes('check-result.json'));
 });
 
 test('older receipts without a whole-archive hash use the final metadata embedded in the ZIP', async t => {

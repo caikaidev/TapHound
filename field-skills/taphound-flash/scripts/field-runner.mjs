@@ -14,7 +14,7 @@ import { LogcatObserver, evaluateLogChecks, logCheckDeadline } from './logcat-ev
 import { appProcessState } from './adb-process.mjs';
 import { validateTarget, targetXpath, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
 import { createActionFreshness, indexFreshnessChecks } from './action-freshness.mjs';
-import { observeUi, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
+import { observeUi, readBeforeDeadline, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APPIUM = 'http://127.0.0.1:4723';
@@ -110,8 +110,8 @@ async function adbDeviceList() {
   try {const {stdout}=await adbCommand(['devices'],2000);return stdout.split(/\r?\n/).filter(l=>/\sdevice\s*$/.test(l)).map(l=>l.trim().split(/\s+/)[0]);}
   catch {return [];}
 }
-async function adbActivity(serial, packageName) {
-  const { stdout } = await adbCommand(['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], 5000);
+async function adbActivity(serial, packageName, ms=5000) {
+  const { stdout } = await adbCommand(['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], Math.min(ms,5000));
   const line = stdout.split(/\r?\n/).find(x => /topResumedActivity|mResumedActivity/.test(x)) ?? '';
   const match = line.match(/([A-Za-z][\w.]*)\/([\w.$]+)/);
   if (!match) throw fail('ACTIVITY_UNAVAILABLE', `Cannot determine foreground activity: ${line}`);
@@ -153,8 +153,8 @@ class McpClient {
     this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     return work;
   }
-  async tool(name, args = {}) {
-    const r = await this.request('tools/call', { name, arguments: args }, 20000);
+  async tool(name, args = {}, timeoutMs=20000) {
+    const r = await this.request('tools/call', { name, arguments: args }, Math.min(timeoutMs,20000));
     const text = (r.content ?? []).filter(x => x.type === 'text').map(x => x.text).join('\n');
     if (r.isError) throw fail('MCP_TOOL_FAILED', `${name}: ${text}`);
     return text;
@@ -192,17 +192,17 @@ async function openMobile(opts, plan, adbSerial) {
     const crashSerial = adbSerial === serial ? serial : undefined;
     if ((opts.requireCrashCheck || plan.logChecks?.length) && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Crash/Logcat evidence');
     if (plan.steps.some(x => x.action === 'expectActivity') && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Activity assertions');
-    const readElements = () => client.tool('mobile_list_elements_on_screen', { device: serial, format: 'json' });
+    const readElements = ms => client.tool('mobile_list_elements_on_screen', { device: serial, format: 'json' },ms);
     parseMcpElements(await readElements());
     return {
       kind: 'mobile-mcp', device: serial, crashSerial, close: () => client.close(),
       start: async () => { await client.tool('mobile_terminate_app', { device: serial, packageName: plan.packageName }).catch(() => undefined); await client.tool('mobile_launch_app', { device: serial, packageName: plan.packageName }); },
-      elements: async () => parseMcpElements(await readElements()),
+      elements: async ms => parseMcpElements(await readElements(ms)),
       tap: hit => dispatchTap(coordinateTap(hit,{requireClickable:false,flat:true}),
         ({point}) => client.tool('mobile_click_on_screen_at_coordinates', { device:serial, ...point })),
       type: (text,dispatch) => dispatch(() => client.tool('mobile_type_keys', { device: serial, text, submit: false })),
       back: async () => client.tool('mobile_press_button', { device: serial, button: 'BACK' }),
-      activity: async () => adbActivity(crashSerial, plan.packageName),
+      activity: ms => adbActivity(crashSerial, plan.packageName,ms),
       screenshot: async out => { await client.tool('mobile_save_screenshot', { device: serial, saveTo: out }); },
       evidence: async out => writeFile(out, await readElements())
     };
@@ -245,15 +245,15 @@ async function openAppium(opts, plan, adbSerial) {
     await appiumRequest(url,'DELETE',`/session/${encodeURIComponent(sessionId)}`,undefined,3500).catch(()=>undefined);
     throw fail('DEVICE_IDENTITY_UNVERIFIED',reported===undefined?'Appium session did not attest its device UDID':`Appium returned device ${reported}; expected ${udid}`);
   }
-  const api = (method, path, body) => appiumRequest(url, method, `/session/${encodeURIComponent(sessionId)}${path}`, body, 20000);
+  const api = (method, path, body, ms=20000) => appiumRequest(url, method, `/session/${encodeURIComponent(sessionId)}${path}`, body, Math.min(ms,20000));
   return {
     kind: 'appium', device: udid, crashSerial: adbSerial,
     close: () => api('DELETE', '').catch(() => undefined),
     start: async () => { await api('POST', '/appium/app/terminate', { appId: plan.packageName }).catch(() => undefined); await api('POST', '/appium/app/activate', { appId: plan.packageName }); },
-    find: async target => {
+    find: async (target,ms) => {
       const xpath=targetXpath(target,plan.packageName);
       if (xpath !== null) {
-        const all = await api('POST','/elements',{using:'xpath',value:xpath});
+        const all = await api('POST','/elements',{using:'xpath',value:xpath},ms);
         if (!Array.isArray(all)) throw new Error('Appium returned an invalid element list');
         return all.map(e => {
           const elementId = e?.['element-6066-11e4-a52e-4f735466cecf'] || e?.ELEMENT;
@@ -263,7 +263,7 @@ async function openAppium(opts, plan, adbSerial) {
       }
       // Regex cannot be expressed in XPath 1.0. Read the live hierarchy and
       // select deterministically; tap by W3C pointer action at the clipped center.
-      const source=await api('GET','/source');
+      const source=await api('GET','/source',undefined,ms);
       const nodes=parseUiXml(source,plan.packageName,{appium:true,includeOtherPackages:true});
       return coordinateMatches(nodes,target,plan.packageName);
     },
@@ -284,7 +284,7 @@ async function openAppium(opts, plan, adbSerial) {
       return dispatch(() => api('POST', `/element/${encodeURIComponent(id)}/value`, { text }));
     },
     back: async () => api('POST', '/back', {}),
-    activity: async () => api('GET', '/appium/device/current_activity'),
+    activity: ms => api('GET', '/appium/device/current_activity',undefined,ms),
     screenshot: async out => { const value = await api('GET', '/screenshot'); await writeFile(out, Buffer.from(value, 'base64')); },
     evidence: async out => { const value = await api('GET', '/source'); await writeFile(out, typeof value === 'string' ? value : JSON.stringify(value, null, 2)); }
   };
@@ -320,9 +320,9 @@ async function choose(opts, plan) {
   }
   throw fail('NO_BACKEND', 'No backend with required capabilities. ' + probed.map(x => `${x.backend}: ${x.unavailable}`).join('; '));
 }
-async function find(runner, target) {
-  if (runner.find) return observeUi(() => runner.find(target));
-  return coordinateMatches(await observeUi(runner.elements),target);
+async function find(runner, target,ms) {
+  if (runner.find) return observeUi(() => runner.find(target,ms));
+  return coordinateMatches(await observeUi(()=>runner.elements(ms)),target);
 }
 async function runUi(runner, opts, plan, probed) {
   const out = opts.out;
@@ -339,12 +339,12 @@ async function runUi(runner, opts, plan, probed) {
     await runner.start();
     for (const [index, step] of plan.steps.entries()) {
       const started = Date.now();
-      let stepError, tap, observation, proof;
+      let stepError, tap, observation, proof, dispatchedAtMs;
       try {
         const timeoutMs = step.timeoutMs ?? plan.timeoutMs ?? 10000;
-        const dispatch = (send,nodes) => freshness.dispatch(index,send,nodes);
+        const dispatch = (send,nodes) => freshness.dispatch(index,send,nodes,time=>{dispatchedAtMs=time;});
         if (step.action === 'tap') {
-          const {match} = await waitForTarget(() => find(runner,step.target),step.target,false,timeoutMs);
+          const {match} = await waitForTarget(ms => find(runner,step.target,ms),step.target,false,timeoutMs);
           tap = await dispatch(() => runner.tap(match),match.nodes);
         }
         else if (step.action === 'type') await runner.type(step.text,dispatch);
@@ -353,15 +353,23 @@ async function runUi(runner, opts, plan, probed) {
         else if (step.action === 'expect') {
           proof = freshness.evidenceFor(index);
           try {
-            const result = await waitForTarget(() => find(runner,step.target),step.target,step.absent === true,timeoutMs,step.holdMs);
+            const result = await waitForTarget(ms => find(runner,step.target,ms),step.target,step.absent === true,timeoutMs,step.holdMs);
             observation = result.observation;
           }
           catch (e) { if (e.code === 'TARGET_NOT_FOUND') e.code = 'EXPECT_FAILED'; throw e; }
         }
         else if (step.action === 'expectActivity') {
-          const deadline = Date.now() + timeoutMs;
-          let actual;
-          for (;;) { actual = await runner.activity(); if (expectedActivity(actual, plan.packageName) === expectedActivity(step.activity, plan.packageName)) break; if (Date.now() >= deadline) throw fail('ACTIVITY_MISMATCH', `Expected ${step.activity}, observed ${actual}`); await sleep(Math.min(WINDOW_MS, deadline - Date.now())); }
+          const deadline = performance.now() + timeoutMs;
+          for (;;) {
+            const actual = await readBeforeDeadline(ms=>observeUi(()=>runner.activity(ms)),deadline);
+            if (expectedActivity(actual,plan.packageName) === expectedActivity(step.activity,plan.packageName)) break;
+            const remaining = deadline - performance.now();
+            if (remaining <= WINDOW_MS) {
+              if (remaining > 0) await sleep(Math.ceil(remaining));
+              throw fail('ACTIVITY_MISMATCH', `Expected ${step.activity}, observed ${actual}`);
+            }
+            await sleep(WINDOW_MS);
+          }
         }
       } catch (error) { stepError = error; tap = error.tap; }
       if (runner.crashSerial) {
@@ -373,6 +381,7 @@ async function runUi(runner, opts, plan, probed) {
       }
       const finished = Date.now();
       const record = { index, action: step.action, startedAtMs:started, finishedAtMs:finished, durationMs:finished-started };
+      if(dispatchedAtMs!==undefined)record.dispatchedAtMs=dispatchedAtMs;
       if (tap) record.tap = {target:step.target,...tap};
       if (observation) record.observation = observation;
       if (stepError) {
@@ -385,14 +394,22 @@ async function runUi(runner, opts, plan, probed) {
     }
   } catch (error) { failure = { stepIndex: null, code: error.code || 'EXECUTION_ERROR', message: message(error) }; }
   const evidence = {};
+  const png=join(out,'screenshot.png');
   try {
-    const png=join(out,'screenshot.png');
     await runner.screenshot(png);
+    evidence.screenshot=basename(png);
+    evidence.screenshotAtMs=Date.now();
+  } catch (error) { evidence.screenshotError = message(error); }
+  try {
+    await runner.evidence(join(out,'hierarchy.txt'));
+    evidence.hierarchy = 'hierarchy.txt';
+    evidence.hierarchyAtMs=Date.now();
+  } catch (error) { evidence.hierarchyError = message(error); }
+  if(evidence.screenshot){
     const saved=await optimizeScreenshot(png);
     evidence.screenshot=basename(saved.path);
-    if (saved.compression) evidence.screenshotCompression=saved.compression;
-  } catch (error) { evidence.screenshotError = message(error); }
-  try { await runner.evidence(join(out,'hierarchy.txt')); evidence.hierarchy = 'hierarchy.txt'; } catch (error) { evidence.hierarchyError = message(error); }
+    if(saved.compression)evidence.screenshotCompression=saved.compression;
+  }
   if (runner.crashSerial) {
     try {
       const { stdout } = await adbCommand(['-s', runner.crashSerial, 'logcat', '-d', '-b', 'crash', '-t', '1000']);

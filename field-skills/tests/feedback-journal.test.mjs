@@ -74,6 +74,7 @@ test('Skill B: FIXED verdict refuses unconfirmed RED or different plan; accepts 
   r=invoke(dir,['finish','--dir',home,'--status','FIXED','--summary','Same frozen scenario now passes']);assert.equal(r.exit,0);
   assert.match(await read(home,'summary.md'),/Final verdict: \*\*FIXED\*\*/);
   const result=await publish(dir,home);
+  assert.deepEqual(JSON.parse(await read(home,'manifest.json')).final.evidenceSnapshot.reproduction,{red:'001',green:'002'});
   assert.equal(result.verdict,'fixed');
   assert.equal(result.redReproduction,true);
 }));
@@ -307,6 +308,9 @@ test('oracle changes after successful target gate invalidate old PASS even if de
   await writeFile(next,JSON.stringify({version:1,expectations:[{id:'new-behavior',scope:'target',when:'Submit form',then:'Different result',confidence:'supported',sources:[{kind:'requirement',ref:'updated task note'}]}],uncertainties:[]}));
   assert.equal(invoke(dir,['oracle','--dir',home,'--file',next]).exit,0);
   assert.equal(invoke(dir,['finish','--dir',home,'--status','PASS','--summary','Old gate']).code,'STALE_ORACLE');
+  assert.equal(targetGate(dir,home,'001').code,'STALE_ORACLE');
+  assert.equal(invoke(dir,['run','--dir',home,'--plan',plan,'--runner',fake]).status,'passed');
+  assert.equal(targetGate(dir,home,'002').status,'PASS');
 }));
 
 
@@ -398,4 +402,44 @@ test('local APK binding cannot be downgraded by omitting --apk',async()=>context
   assert.equal(identity.apk.path,apk);
   assert.equal(identity.agreement,'mismatched');
   assert.equal(targetGate(dir,home,'002').code,'GATE_ATTEMPT_FAILED');
+}));
+
+test('preparation and build-tool failures cannot establish an acceptance or RED',()=>context(async dir=>{
+  const {home}=await prep(dir,'tap-fix');
+  const exec=(...args)=>invoke(dir,['exec','--dir',home,...args]);
+  const claim=id=>invoke(dir,['event','--dir',home,'--type','reproduction-confirmed','--attempt',id,
+    '--summary','build only','--evidence','attempts/'+id+'/stderr.txt']);
+  for(const phase of ['build','install']){
+    const failed=exec('--phase',phase,'--',process.execPath,'-e','console.error("preparation failed");process.exit(1)');
+    assert.equal(claim(failed.attempt).code,'INVALID_REPRO');
+    const green=exec('--phase',phase,'--',process.execPath,'-v');
+    assert.equal(targetGate(dir,home,green.attempt).code,'SETUP_NOT_VERIFICATION');
+  }
+  const build=exec('--',process.execPath,'-e','console.error("FAILURE: Build failed with an exception");process.exit(1)');
+  assert.equal(claim(build.attempt).code,'INVALID_REPRO');
+  const testFailure=exec('--',process.execPath,'-e','console.error("FAILURE: Build failed with an exception\\nThere were failing tests");process.exit(1)');
+  assert.equal(claim(testFailure.attempt).status,'recorded');
+}));
+
+test('exec preserves inner separators, empty arguments and host tool flags',()=>context(async dir=>{
+  const {home}=await prep(dir);
+  const args=['test','--','--filter','inbox','','-s','stacktrace'];
+  const run=invoke(dir,['exec','--dir',home,'--',process.execPath,'-e','console.log(JSON.stringify(process.argv.slice(1)))',...args]);
+  assert.equal(run.status,'passed');
+  assert.deepEqual(JSON.parse(await read(home,'attempts/001/stdout.txt')),args);
+  const metrics=JSON.parse(await read(home,'metrics.json'));
+  assert.ok(metrics.timingsMs.command>0);
+  assert.ok(metrics.timingsMs.git>=0);
+}));
+
+test('required exec crash evidence needs both process state and a readable crash buffer',()=>context(async dir=>{
+  const {home}=await prep(dir);
+  const args=['exec','--dir',home,'--device','FAKE123','--package','dev.taphound.demo','--require-crash-check','--',process.execPath,'-v'];
+  const env={ADB:join(root,'fixtures','fake-adb.mjs')};
+  for(const extra of [{FAKE_CRASH_DENIED:'1'},{FAKE_PID_STATE:'offline'}]){
+    const result=invoke(dir,args,{...env,...extra});
+    assert.equal(result.exit,4);
+    assert.equal(result.failure.code,'CRASH_CHECK_UNAVAILABLE');
+  }
+  assert.equal(invoke(dir,args,env).status,'passed');
 }));

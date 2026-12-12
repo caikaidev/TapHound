@@ -13,6 +13,11 @@ for (const name of ["tap-check", "tap-fix", "taphound-flash"]) {
 }
 for (const required of [
   "field-skills/taphound-flash/scripts/feedback.mjs",
+  "field-skills/taphound-flash/scripts/archive-writer.mjs",
+  "field-skills/taphound-flash/scripts/journal-transaction.mjs",
+  "field-skills/taphound-flash/scripts/attempt-policy.mjs",
+  "field-skills/taphound-flash/scripts/junit-counts.mjs",
+  "field-skills/taphound-flash/scripts/source-snapshot.mjs",
   "field-skills/taphound-flash/scripts/check-result.mjs",
   "field-skills/taphound-flash/references/check-result.md",
   "field-skills/taphound-flash/scripts/feedback-projections.mjs",

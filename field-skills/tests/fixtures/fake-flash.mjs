@@ -24,7 +24,7 @@ for (let i=0;i<plan.steps.length;i++) {
     } else if(variant==='partial') emit('Wrapped/LogProxy','start key=Q9');
     if(variant==='forbidden') emit('Wrapped/LogProxy','error invalid state key=Q9');
   }
-  rows.push({ index:i, action:plan.steps[i].action, status:'passed',startedAtMs:now,finishedAtMs:Date.now()+10 });
+  rows.push({ index:i, action:plan.steps[i].action, status:'passed',startedAtMs:now,dispatchedAtMs:now,finishedAtMs:Date.now()+10 });
 }
 const result={status:'passed',steps:rows,evidence:{screenshot:'screenshot.png'}, backend:'adb'};
 writeFileSync(join(out,'result.json'),JSON.stringify(result));

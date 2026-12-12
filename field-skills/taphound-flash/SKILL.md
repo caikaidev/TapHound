@@ -5,10 +5,10 @@ description: >-
 compatibility: Node.js 22+, Android device/emulator; Mobile MCP/Appium/ADB for UI and ADB for optional Logcat checks. No TapHound CLI/install script.
 metadata:
   author: TapHound
-  version: "3.13-copy-ready"
+  version: "3.14-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.13
+# TapHound Flash — copy-ready UI + Logcat runner v3.14
 
 This is a standard Skill folder with `SKILL.md`, `scripts/` and optional `references/`, `templates/`. Copy **all three** TapHound Skill folders side by side to your Agent's skills directory. No installer; invoking a test runs the bundled Node script.
 
@@ -19,6 +19,8 @@ The runner is `scripts/field-runner.mjs`, invoked via the **required** feedback 
 Flash v1 UI steps: `tap`, `type`, `back`, `wait`, `expect`, `expectActivity`, with `target:{"id":"..."}` or `{"text":"..."}` or `{"desc":"..."}` and optional `"match":"exact|prefix|contains|regex"`. Ambiguous elements fail; no guessing pixel coordinates. `type` using ADB supports printable ASCII only.
 
 For a condition that must persist, add `"holdMs":500,"timeoutMs":3000` to its `expect` step before freezing the oracle. A plain `expect` can pass on one sample. Coordinate taps check the live accessibility bounds for competing targets and record the selected element, point and dispatch outcome in `steps[].tap`. An unreadable hierarchy, ambiguous hit or unconfirmed dispatch is a verification gap. See the shared reliability reference for the evidence fields.
+
+For `tap`, `type` and `back`, log checks begin at input dispatch. A late UI observation cannot establish a match. Use `exec --require-crash-check` with a serial and package when the process and crash buffer must be readable.
 
 For a real behavior check, set `"verificationMode":"full"` and add `"logChecks"`. Each check specifies an `id`, `fromStep` (zero-based index of the action triggering the work) and one or more **source-derived** match fields. Optional fields: `messageContains`, `messageRegex`, `tag`, `tagRegex`, `rawContains`, `rawRegex`, `toStep`, `minCount`, `maxCount`, `orderGroup`, `timeoutMs`, `sourceRef`. Tags/prefixes/format are **never** hardcoded by the Skill; see `references/log-evidence.md` before authoring checks. The bundled `templates/full-chain-example.json` is illustrative, not a ready-to-run test of your app.
 

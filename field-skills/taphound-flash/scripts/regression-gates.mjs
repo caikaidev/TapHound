@@ -3,9 +3,14 @@
  * it references actual passing attempts, a stable source snapshot and saved evidence.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, readdir, stat, copyFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, readdir, stat, rename } from 'node:fs/promises';
 import { join, relative, resolve, sep, basename } from 'node:path';
 import {readOracleReview} from './oracle-review.mjs';
+import {MAX_FILE_BYTES} from './feedback-pack-policy.mjs';
+import {fileDigest} from './archive-writer.mjs';
+import {requireSource} from './source-snapshot.mjs';
+import {junitCounts} from './junit-counts.mjs';
+import {requirePassingAttempt,requireSeparateAttempts,confirmedReproductions,bindReleaseArtifact} from './attempt-policy.mjs';
 import {validateArtifactAttempt} from './artifact-binding.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -29,7 +34,8 @@ async function evidencePaths(dir, paths) {
     const path=resolve(dir,entry); const rel=requireInside(dir,path);
     const s=await stat(path).catch(()=>undefined);
     if(!s?.isFile())throw error('GATE_EVIDENCE_MISSING',`Evidence file is missing: ${rel}`);
-    found.push({path:rel,sha256:sha(await readFile(path))});
+    if(s.size>MAX_FILE_BYTES)throw error('FEEDBACK_CORE_OMITTED','Gate evidence exceeds 32 MiB: '+rel);
+    found.push({path:rel,sha256:await fileDigest(path)});
   }
   return found;
 }
@@ -101,20 +107,9 @@ export function codeFingerprint(git){
     // Content changes are covered by diff hashes; status is retained for untracked files.
     untrackedContentSha256:git.untrackedContentSha256,untracked:(git.status??'').split('\n').filter(line=>line.startsWith('?? ')).sort()}));
 }
-function parseAttr(tag, attr) {const m=tag.match(new RegExp(`\\b${attr}=["'](\\d+)["']`));return m?Number(m[1]):undefined;}
 export function parseTestReport(text, path){
-  // Reports are never inferred from a naked exit code or "BUILD SUCCESSFUL".
-  const suites=[...text.matchAll(/<testsuite\b([^>]*)>/g)];
-  if(suites.length){
-    const all=text.match(/<testsuites\b([^>]*)>/)?.[1];
-    let count,fail,skip;
-    if(all && parseAttr(all,'tests')!==undefined){count=parseAttr(all,'tests'); fail=(parseAttr(all,'failures')??0)+(parseAttr(all,'errors')??0);skip=parseAttr(all,'skipped')??0;}
-    else {
-      // Each file normally contains a root testsuite; select that to avoid nested double-counting.
-      const top=suites[0][1];count=parseAttr(top,'tests');fail=(parseAttr(top,'failures')??0)+(parseAttr(top,'errors')??0);skip=parseAttr(top,'skipped')??0;
-    }
-    if(Number.isInteger(count)&&count>=0&&Number.isInteger(fail)&&Number.isInteger(skip))return {format:'junit',tests:count,failures:fail,skipped:skip,passed:Math.max(0,count-fail-skip),source:path};
-  }
+  const counts=junitCounts(text);
+  if(counts)return {format:'junit',...counts,source:path};
   // node --test TAP summary. Ignore subtest summaries; final aggregate is last match.
   const matches={tests:[...text.matchAll(/^# tests (\d+)\s*$/gm)],pass:[...text.matchAll(/^# pass (\d+)\s*$/gm)],fail:[...text.matchAll(/^# fail (\d+)\s*$/gm)],skip:[...text.matchAll(/^# skipped (\d+)\s*$/gm)]};
   if(matches.tests.length && matches.pass.length && matches.fail.length){
@@ -142,7 +137,7 @@ async function captureTestReports(dir, list, firstAttemptAt){
       }
     }
     const file=join(dir,'tests','reports',`${Date.now()}-${randomUUID().slice(0,8)}-${basename(path).replace(/[^\w.-]/g,'_')}`);
-    await copyFile(source,file);
+    await writeFile(file,bytes,{flag:'wx',mode:0o600});
     results.push({...parsed,sha256:digest,saved:requireInside(dir,file)});
   }
   return results;
@@ -158,7 +153,7 @@ async function saveGateSnapshot(dir,gate,record){
   await writeFile(join(root,'history',`${Date.now()}-${gate}-${randomUUID().slice(0,8)}.json`),JSON.stringify(record,null,2)+'\n',{flag:'wx',mode:0o600});
   await writeJsonAtomic(join(root,`${gate}.json`),record);
 }
-export async function gate(dir,input,git,deviceBinding){
+export async function gate(dir,input,git,deviceBinding,scope){
   if(!gates.has(input.gate)||!statuses.has(input.status))throw error('GATE_INVALID','gate needs --gate target|existing-tests|regression and --status PASS|FAIL|INCONCLUSIVE|BLOCKED|NOT_APPLICABLE');
   const {index,plan}=await currentImpact(dir);
   const selected=uniq(input.attempts??[]);
@@ -168,6 +163,7 @@ export async function gate(dir,input,git,deviceBinding){
   const attempts=await Promise.all(selected.map(id=>readAttempt(dir,id)));
   const fingerprint=codeFingerprint(git);
   const isPass=input.status==='PASS';
+  if(isPass||input.status==='NOT_APPLICABLE')requireSource(git,scope);
   let oracleHash=null;
   if(isPass && (input.gate==='target'||input.gate==='regression')) {
     const saved=await readOracleReview(dir).catch(e=>{if(e?.code==='ENOENT')throw error('ORACLE_REQUIRED','Record oracle review with source-backed expectations before target/regression PASS');throw e;});
@@ -178,18 +174,12 @@ export async function gate(dir,input,git,deviceBinding){
   }
   if(isPass&&selected.length===0)throw error('GATE_ATTEMPT_MISSING','PASS gate requires --attempt NNN');
   if(isPass&&!attached.some(e=>selected.some(id=>e.path.startsWith(`attempts/${id}/`))))throw error('GATE_EVIDENCE_MISSING','PASS gate needs evidence from the referenced passing attempt, not just a plan or agent note');
-  if(isPass&&attempts.some(a=>a.status!=='passed'||a.oracleChangedDuringRun||a.apkAgreement==='mismatched'))throw error('GATE_ATTEMPT_FAILED','PASS gate requires successful attempts, unchanged test oracles and no APK mismatch');
+  if(isPass)for(const a of attempts)requirePassingAttempt(a,oracleHash);
   if(isPass&&deviceBinding && attempts.some(a=>a.device && a.device!==deviceBinding))throw error('DEVICE_CONFLICT','Gate attempt used a different device');
   if(isPass){
     for(let i=0;i<selected.length;i++){
       await validateArtifactAttempt(dir,selected[i],attempts[i]);
-      if(fingerprint!==null){
-        for(const file of ['git-before.json','git-after.json']){
-          const snapshot=await readJson(join(dir,'attempts',selected[i],file)).catch(()=>null);
-          if(snapshot?.sourceSnapshotComplete===false||codeFingerprint(snapshot)!==fingerprint)
-            throw error('STALE_ATTEMPT','Attempt '+selected[i]+' did not execute against the current source snapshot');
-        }
-      }
+      await verifySourceAtAttempt(dir,selected[i],fingerprint,scope);
     }
   }
   if(input.status==='NOT_APPLICABLE'&&input.gate==='target')throw error('GATE_INVALID','Target verification cannot be not-applicable');
@@ -235,8 +225,6 @@ export async function gate(dir,input,git,deviceBinding){
     if(isPass&&required.some(id=>!(input.scenarios??[]).includes(id)))throw error('GATE_COVERAGE_MISSING',`Required regression scenarios not covered: ${required.filter(id=>!(input.scenarios??[]).includes(id)).join(', ')}`);
     if((input.scenarios??[]).some(id=>!plan.scenarios.some(s=>s.id===id)))throw error('GATE_INVALID','Unknown regression scenario');
     if(isPass){
-      const target=await readJson(join(dir,'gates','target.json')).catch(()=>undefined);
-      if(target?.attempts?.some(id=>selected.includes(id)))throw error('GATE_ATTEMPT_REUSED','Regression must be separately executed from target acceptance');
       const declared=new Set();
       for(const id of selected){
         const runPlan=await readJson(join(dir,'attempts',id,'plan.snapshot.json')).catch(()=>undefined);
@@ -271,40 +259,57 @@ export async function gate(dir,input,git,deviceBinding){
   }
   if(input.gate==='target'&&isPass && (input.scenarios?.length||input.tests?.length))throw error('GATE_INVALID','Target gate does not accept regression scenarios or test ids');
   const result={version:1,gate:input.gate,status:input.status,summary:input.summary,recordedAt:new Date().toISOString(),impactSha256:index.sha256,codeFingerprint:fingerprint,attempts:selected,evidence:attached,reports,scenarios:uniq(input.scenarios??[]),tests:uniq(input.tests??[]),verificationSources,device:deviceBinding??null,...(oracleHash?{oracleSha256:oracleHash}:{})};
+  if(isPass && input.gate!=='existing-tests'){
+    const next={...await readGates(dir),[input.gate]:result};
+    requireSeparateAttempts(next.target,next.regression);
+  }
   await saveGateSnapshot(dir,input.gate,result);
   return {gate:input.gate,status:input.status,attempts:selected,reports:reports.map(x=>({tests:x.tests,passed:x.passed,failures:x.failures})),impactSha256:index.sha256};
 }
 export async function readGates(dir){
   const result={};for(const key of gates)result[key]=await readJson(join(dir,'gates',`${key}.json`)).catch(()=>null);return result;
 }
-export async function validateCompletion(dir,mode,git,attempts,events,deviceBinding){
+async function verifySourceAtAttempt(dir,id,fingerprint,scope){
+  for(const name of ['git-before.json','git-after.json']){
+    const snapshot=await readJson(join(dir,'attempts',id,name)).catch(()=>null);
+    requireSource(snapshot,scope);
+    if(codeFingerprint(snapshot)!==fingerprint)
+      throw error('STALE_ATTEMPT','Attempt '+id+' did not execute against the current source snapshot');
+  }
+}
+
+export async function validateCompletion(dir,mode,git,attempts,events,deviceBinding,scope){
   const {index,plan}=await currentImpact(dir);
   const list=await readGates(dir);
   const fingerprint=codeFingerprint(git);
   const oracle=await readOracleReview(dir).catch(e=>{if(e?.code==='ENOENT')throw error('ORACLE_REQUIRED','Record source-backed oracle review before successful completion');throw e;});
-  if(git?.available!==false&&git?.sourceSnapshotComplete===false)throw error('SOURCE_SNAPSHOT_INCOMPLETE','Source inventory is incomplete (too many, large or unreadable untracked files); do not claim PASS/FIXED from unverified source state');
+  requireSource(git,scope);
+  requireSeparateAttempts(list.target,list.regression);
+  const artifacts=new Map();
   for(const key of gates){
     const g=list[key];
     if(!g||!['PASS','NOT_APPLICABLE'].includes(g.status))throw error('GATE_INCOMPLETE',`Cannot ${mode}; ${key} gate has not passed`);
     if(g.impactSha256!==index.sha256)throw error('STALE_GATE',`${key} gate belongs to an older impact plan`);
     if((key==='target'||key==='regression')&&g.status==='PASS'&&g.oracleSha256!==oracle.current.sha256)throw error('STALE_ORACLE','Oracle source or expectation changed after the gate; rerun affected tests');
-    if(fingerprint!==null&&g.codeFingerprint!==fingerprint)throw error('STALE_GATE',`${key} gate was recorded before source changes; rerun tests`);
+    if(g.codeFingerprint!==fingerprint)throw error('STALE_GATE',`${key} gate was recorded before source changes; rerun tests`);
     if(deviceBinding && g.device!==deviceBinding && !(g.status==='NOT_APPLICABLE' && g.device===null))throw error('DEVICE_CONFLICT',`${key} gate device binding changed`);
     for(const e of g.evidence){
       const file=resolve(dir,e.path);requireInside(dir,file);
-      const content=await readFile(file).catch(()=>undefined);
-      if(!content||sha(content)!==e.sha256)throw error('GATE_EVIDENCE_CHANGED',`${key} gate evidence was deleted or modified`);
+      const digest=await fileDigest(file).catch(()=>undefined);
+      if(!digest||digest!==e.sha256)throw error('GATE_EVIDENCE_CHANGED',`${key} gate evidence was deleted or modified`);
     }
     for(const r of g.reports??[]){
       const file=resolve(dir,r.saved);requireInside(dir,file);
-      const content=await readFile(file).catch(()=>undefined);
-      if(!content||sha(content)!==r.sha256)throw error('GATE_EVIDENCE_CHANGED',key+' gate test report was deleted or modified');
+      const digest=await fileDigest(file).catch(()=>undefined);
+      if(!digest||digest!==r.sha256)throw error('GATE_EVIDENCE_CHANGED',key+' gate test report was deleted or modified');
     }
     if(g.status==='PASS'){
       for(const a of g.attempts){
         const actual=await readAttempt(dir,a);
-        if(actual.status!=='passed'||actual.oracleChangedDuringRun||actual.apkAgreement==='mismatched')throw error('GATE_ATTEMPT_FAILED',`Gate ${key} attempt ${a} was not passed`);
-        await validateArtifactAttempt(dir,a,actual);
+        requirePassingAttempt(actual,key==='existing-tests'?null:oracle.current.sha256);
+        await verifySourceAtAttempt(dir,a,fingerprint,scope);
+        const identity=await validateArtifactAttempt(dir,a,actual);
+        if(key!=='existing-tests' || actual.deviceVerification)bindReleaseArtifact(artifacts,identity,a);
       }
     }
   }
@@ -314,22 +319,24 @@ export async function validateCompletion(dir,mode,git,attempts,events,deviceBind
   if(requiredTests.some(t=>!list['existing-tests'].tests.includes(t)))throw error('GATE_COVERAGE_MISSING','Not all required existing tests are covered');
   if(requiredRegressions.some(s=>!list.regression.scenarios.includes(s)))throw error('GATE_COVERAGE_MISSING','Not all required regression scenarios are covered');
   if(mode==='FIXED'){
-    const claims=events.filter(e=>e.type==='reproduction-confirmed'&&e.attempt&&e.evidence);
+    const claims=confirmedReproductions(events,attempts);
     const greenId=list.target.attempts.at(-1),green=await readAttempt(dir,greenId);
     if(!claims.length)throw error('VERDICT_UNSUPPORTED','FIXED requires a confirmed RED reproduction');
-    const red=attempts.find(a=>claims.some(e=>e.attempt===a.name)&&a.status==='failed'&&a.exitCode!==127&&a.type===green.type&&a.oracleSha256===green.oracleSha256);
+    const red=attempts.findLast(a=>Number(a.name)<Number(greenId) && claims.some(e=>e.attempt===a.name) &&
+      a.type===green.type && a.oracleSha256===green.oracleSha256 && a.oracleReview?.sha256===green.oracleReview.sha256);
     if(!red||Number(red.name)>=Number(greenId))throw error('VERDICT_UNSUPPORTED','FIXED requires preceding confirmed RED and target GREEN using the exact same frozen oracle');
     const redClaims=claims.filter(e=>e.attempt===red.name);
     let redEvidenceValid=false;
     for(const claim of redClaims){
       const path=resolve(dir,claim.evidence);requireInside(join(dir,'attempts',red.name),path);
-      const bytes=await readFile(path).catch(()=>null);
-      if(bytes&&(!claim.evidenceSha256||sha(bytes)===claim.evidenceSha256))redEvidenceValid=true;
+      const digest=await fileDigest(path).catch(()=>null);
+      if(digest===claim.evidenceSha256)redEvidenceValid=true;
     }
     if(!redEvidenceValid)throw error('GATE_EVIDENCE_CHANGED','Confirmed RED evidence was deleted or modified');
     if(red.oracleChangedDuringRun||green.oracleChangedDuringRun)throw error('VERDICT_UNSUPPORTED','RED/GREEN test oracle changed during execution');
     if(green.type==='command'&&!green.oracleFiles?.some(f=>f.available))throw error('VERDICT_UNSUPPORTED','FIXED via exec requires a saved script or explicit test source');
     if(green.type==='command'&&/gradlew|mvnw|npm|pnpm|yarn/i.test(green.command.join(' '))&&green.explicitOracleCount<1)throw error('VERDICT_UNSUPPORTED','Test wrapper requires explicit --oracle-file');
+    return {impactSha256:index.sha256,gates:list,red:red.name,green:greenId};
   }
   return {impactSha256:index.sha256,gates:list};
 }

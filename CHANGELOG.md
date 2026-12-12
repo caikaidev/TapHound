@@ -1,5 +1,12 @@
 ## Unreleased
 
+## 0.2.0-dev.20 — 2026-12-12
+
+- Field Skills `3.14-copy-ready` (feedback revision `3.14`) recheck source and Oracle snapshots, require distinct target and regression attempts, and exclude setup work from verification. Adby uses the RED/GREEN pair selected at finish.
+- Compare final APK digests per device and package, discover Android variant tests and count sibling and nested JUnit suites.
+- Serialize case writes and stage the final evidence before closing the case. Stream APK hashing and ZIP generation, avoid recompressing screenshots and report phase timings.
+- Start action log windows at dispatch, enforce observation deadlines, preserve nested command separators and honor required crash checks in `exec`. CI and release run the same Field tests and packed install checks.
+
 - Field Skills `3.13-copy-ready` store smaller, verified lossless WebP screenshots when local cwebp/dwebp or ImageMagick supports them. The feedback ZIP also accepts original PNGs and mixed-format attempts.
 
 - Field Skills `3.12-copy-ready` (feedback revision `3.12`) wait for the target package after an ADB launcher start. Field Runner scans the fenced Logcat stream against the plan and retains matching lines plus a small diagnostic sample. Unrelated traffic no longer consumes the match budget.

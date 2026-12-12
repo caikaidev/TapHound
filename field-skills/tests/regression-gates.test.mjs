@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -241,4 +241,117 @@ test('host unit tests share a bound case; implicit device access requires an exp
   assert.equal(multiple.failure?.code,'APK_IDENTITY_REQUIRED');
   assert.match(multiple.failure.message,/--package/);
   assert.equal(exec(['--package','dev.example.app','--','bash',script]).exit,0);
+}));
+
+test('a large tracked diff or a lost repository cannot reuse a green source snapshot',()=>sandbox(async base=>{
+  const git=(...args)=>assert.equal(spawnSync('git',args,{cwd:base}).status,0);
+  git('init','-q');
+  const path=join(base,'app.kt');
+  await writeFile(path,'class App\n');
+  git('add','app.kt');
+  git('-c','user.email=test@example.com','-c','user.name=Test','commit','-qm','baseline');
+  const {fb,planPath}=await fixture(base,{existingTests:[],scenarios:[]});
+  await writeFile(join(base,'未跟踪 source.kt'),'class Feature\n');
+  assert.equal(run(base,fb,planPath).exit,0);
+  assert.equal(gate(base,fb,'target',['--attempt','001']).exit,0);
+  await writeFile(path,'// changed\n'.repeat(660000));
+  assert.equal(gate(base,fb,'target',['--attempt','001']).code,'STALE_ATTEMPT');
+  assert.equal(call(base,['finish','--dir',fb,'--status','PASS','--summary','Old']).code,'STALE_GATE');
+  const other=await mkdtemp(join(tmpdir(),'outside-'));
+  try{
+    const result=call(other,['finish','--dir',fb,'--status','PASS','--summary','Wrong root']);
+    assert.equal(result.code,'SOURCE_SNAPSHOT_INCOMPLETE');
+  }finally{await rm(other,{recursive:true,force:true});}
+}));
+
+test('target and regression must be distinct in either order, including replacements',()=>sandbox(async base=>{
+  const scenarios=[{id:'B',required:true,description:'history',intent:'preserve',risk:'high'}];
+  const {fb,planPath}=await fixture(base,{scenarios});
+  const plan=JSON.parse(await readFile(planPath,'utf8'));
+  await writeFile(planPath,JSON.stringify({...plan,scenarioIds:['B'],scenarioChecks:[{id:'B',assertionSteps:[0]}]}));
+  assert.equal(run(base,fb,planPath).exit,0);
+  assert.equal(run(base,fb,planPath).exit,0);
+  const target=id=>gate(base,fb,'target',['--attempt',id]);
+  const regression=id=>gate(base,fb,'regression',['--attempt',id,'--scenario','B']);
+  assert.equal(regression('001').exit,0);
+  assert.equal(target('001').code,'GATE_ATTEMPT_REUSED');
+  assert.equal(target('002').exit,0);
+  assert.equal(regression('002').code,'GATE_ATTEMPT_REUSED');
+  assert.equal(target('001').code,'GATE_ATTEMPT_REUSED');
+}));
+
+test('JUnit aggregate with an unsuccessful later sibling cannot establish PASS',()=>sandbox(async base=>{
+  const {fb}=await fixture(base);
+  const file=join(base,'suite.xml');
+  const ok='<testsuite tests="1"><testcase name="ok"/></testsuite>';
+  const failed='<testsuite tests="1" failures="1"><testcase name="bad"><failure/></testcase></testsuite>';
+  assert.equal(call(base,['exec','--dir',fb,'--',process.execPath,'-v']).exit,0);
+  const verify=()=>gate(base,fb,'existing-tests',['--attempt','001','--test','unit1','--test-report',file]);
+  await writeFile(file,'<testsuites>'+ok+failed+'</testsuites>');
+  assert.equal(verify().code,'TEST_REPORT_EMPTY');
+  await writeFile(file,'<testsuites tests="2" failures="0">'+ok+failed+'</testsuites>');
+  assert.equal(verify().code,'TEST_REPORT_EMPTY');
+  await writeFile(file,'<testsuites><testsuite tests="2">'+ok+ok+'</testsuite></testsuites>');
+  assert.deepEqual(verify().reports,[{tests:2,passed:2,failures:0}]);
+  for(const xml of ['<testsuites tests="1">'+ok+ok+'</testsuites>','<testsuites>'+ok+'<testsuite/></testsuites>']){
+    await writeFile(file,xml);
+    assert.equal(verify().code,'TEST_REPORT_UNRECOGNIZED');
+  }
+  await writeFile(file,'<testsuites><testsuite tests="1" skipped="1"/></testsuites>');
+  assert.equal(verify().code,'TEST_REPORT_EMPTY');
+}));
+
+test('Android test variants are inventoried and block old-test N/A',()=>sandbox(async base=>{
+  const {fb}=await fixture(base,{existingTests:[]});
+  for(const variant of ['testDebug','androidTestPaidRelease']){
+    const path=join(base,'src',variant,'java');
+    await mkdir(path,{recursive:true});
+    await writeFile(join(path,'FeatureTest.kt'),'class FeatureTest {}');
+  }
+  const result=call(base,['discover','--dir',fb,'--project',base,'--source','src/main/NoOldTest.kt']);
+  assert.equal(result.testFiles,2);
+  assert.equal(result.candidateTests.length,2);
+  const custom=join(base,'src','integrationTest');
+  await mkdir(custom);
+  await writeFile(join(custom,'Flow.kt'),'class Flow {}');
+  const discover=(...extra)=>call(base,['discover','--dir',fb,'--project',base,'--source','src/main/NoOldTest.kt',...extra]);
+  assert.equal(discover().scanComplete,false);
+  assert.equal(discover('--test-source-set','integrationTest','--test-source-set','typo').scanComplete,false);
+  const expanded=discover('--test-source-set','integrationTest');
+  assert.equal(expanded.scanComplete,true);
+  assert.equal(expanded.candidateTests.length,3);
+  const skip=call(base,['gate','--dir',fb,'--gate','existing-tests','--status','NOT_APPLICABLE','--summary','none','--evidence','tests/discovery.json']);
+  assert.equal(skip.code,'TEST_CANDIDATES_UNREVIEWED');
+}));
+
+test('same-package final checks must agree on the build while host tests remain independent',()=>sandbox(async base=>{
+  const {fb,exec,apk}=await boundCase(base);
+  const original=await readFile(apk);
+  assert.equal(gate(base,fb,'target',['--attempt','001']).exit,0);
+  const host=call(base,['exec','--dir',fb,'--',process.execPath,'-v']);
+  assert.equal(gate(base,fb,'existing-tests',['--attempt',host.attempt,'--test','unit1','--test-report',await report(base)]).exit,0);
+  const verify=async bytes=>{
+    await writeFile(apk,bytes);
+    const result=exec(['--package','dev.example.app','--',process.execPath,'-v'],{FAKE_INSTALLED_SHA:createHash('sha256').update(bytes).digest('hex')});
+    assert.equal(result.exit,0);
+    const prefix='attempts/'+result.attempt+'/evidence/';
+    const evidence=prefix+'observed.json', scenarios=prefix+'scenario-results.json';
+    await writeFile(join(fb,evidence),JSON.stringify({measurements:{alive:true}}));
+    await writeFile(join(fb,scenarios),JSON.stringify({version:2,scenarios:[{id:'B',status:'passed',
+      assertions:[{id:'alive',operator:'equals',actual:true,expected:true,evidence}]}]}));
+    assert.equal(gate(base,fb,'regression',['--attempt',result.attempt,'--scenario','B','--evidence',scenarios,'--evidence',evidence]).exit,0);
+    return call(base,['finish','--dir',fb,'--status','PASS','--summary','one build']);
+  };
+  assert.equal((await verify('other build')).code,'APK_BUILD_CHANGED');
+  assert.equal((await verify(original)).status,'PASS');
+}));
+
+test('gate rejects oversized required evidence before hashing and can be retried',()=>sandbox(async base=>{
+  const {fb,planPath}=await fixture(base);
+  assert.equal(run(base,fb,planPath).exit,0);
+  const path='attempts/001/evidence/trace.bin';
+  await writeFile(join(fb,path),'');
+  await truncate(join(fb,path),33*1024*1024);
+  assert.equal(gate(base,fb,'target',['--attempt','001','--evidence',path]).code,'FEEDBACK_CORE_OMITTED');
+  assert.equal(gate(base,fb,'target',['--attempt','001']).exit,0);
 }));

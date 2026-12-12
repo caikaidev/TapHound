@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.13-copy-ready"
+  version: "3.14-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior
@@ -17,7 +17,9 @@ Read shared `../taphound-flash/references/v36-oracle-evidence.md`, `../taphound-
 
 ## v3.6 automatic expectation check (no new user approval Gate)
 
-Before RED, reconstruct the **reported** failure and its exact preconditions from the report, existing tests and the smallest relevant handler/ViewModel/callback chain. Before GREEN, confirm what user action actually commits a preview (never silently assume AI Summary auto-sends). Register `feedback.mjs oracle --dir FB --file <oracle-review.json>` using the shared template; a target expectation must reference the **bug-report** and may not be inferred from buggy source alone. For associated B...N preservation scenarios, include source-backed `scope: regression` expectations. Reuse one focused code investigation when a failure suggests an incorrect oracle; record `oracle-error`/`assertion-changed` with evidence, rerun target/regression and preserve all RED/GREEN oracle snapshots. Only ask the user if a genuine unresolved product decision or sensitive action requires it. A changed frozen RED/GREEN oracle never establishes `FIXED`, even when the revised check passes.
+Before RED, register the Oracle review and reconstruct the **reported** failure and its exact preconditions from the report, existing tests and the smallest relevant handler/ViewModel/callback chain. Before GREEN, confirm what user action actually commits a preview (never silently assume AI Summary auto-sends). Register `feedback.mjs oracle --dir FB --file <oracle-review.json>` using the shared template; a target expectation must reference the **bug-report** and may not be inferred from buggy source alone. For associated B...N preservation scenarios, include source-backed `scope: regression` expectations. Reuse one focused code investigation when a failure suggests an incorrect oracle; record `oracle-error`/`assertion-changed` with evidence, rerun target/regression and preserve all RED/GREEN oracle snapshots. Only ask the user if a genuine unresolved product decision or sensitive action requires it. A changed frozen RED/GREEN oracle never establishes `FIXED`, even when the revised check passes.
+
+Confirm RED with evidence from a failed product check completed before the first `code-change` event. Keep target GREEN separate from regression attempts and use the same final APK for each device and package.
 
 For an expected newly created result (not a pre-existing cached card), set `newSinceAction: true` on a positive UI `expect` and correlate the generated content/request to source-derived Logcat when available. `STALE_EXPECTATION` means the runner withheld the input; do not cite it as RED. Save terminal completion of asynchronous build/test jobs; `state:running` with exit_code:null is `INCONCLUSIVE`, not successful. Feedback ZIP prioritizes gates/timeline/attempts over huge Logcat files.
 
@@ -67,7 +69,8 @@ node "$JOURNAL" oracle --dir "$FB" --file .taphound/build/field-tests/<case>/ora
 # RED: run before app edits, e.g. custom device script:
 node "$JOURNAL" exec --dir "$FB" --device SERIAL --package com.example.app --apk path/to/pre-fix.apk --oracle-file ./verify_repro.sh -- env SERIAL=SERIAL bash ./verify_repro.sh
 node "$JOURNAL" event --dir "$FB" --type reproduction-confirmed --attempt 001 --evidence attempts/001/stdout.txt --summary "Actual reported failure observed (not just test exit 1)"
-# After app fix, analyze shared effects and register impact-plan.json:
+# Record the product edit, then analyze shared effects and register impact-plan.json.
+node "$JOURNAL" event --dir "$FB" --type code-change --summary "<describe the fix>"
 node "$JOURNAL" impact --dir "$FB" --file .taphound/build/field-tests/<case>/impact-plan.json
 # GREEN: identical frozen test script after building/installing fixed APK:
 node "$JOURNAL" exec --dir "$FB" --device SERIAL --package com.example.app --apk path/to/post-fix.apk --oracle-file ./verify_repro.sh -- env SERIAL=SERIAL bash ./verify_repro.sh

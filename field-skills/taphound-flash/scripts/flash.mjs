@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import process from 'node:process';
 import { validateTarget, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
 import { createActionFreshness, indexFreshnessChecks } from './action-freshness.mjs';
-import { observeUi, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
+import { observeUi, readBeforeDeadline, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
 import { appProcessState } from './adb-process.mjs';
 
 const execAsync = promisify(execFile);
@@ -60,10 +60,10 @@ function validate(p) {
   return p;
 }
 
-async function adb(args, timeoutMs=10000, binary=false) {
+async function adb(args, timeoutMs=10000, binary=false, signal) {
   try {
     const { stdout } = await execAsync(process.env.ADB || 'adb', args, {
-      timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024,
+      timeout: timeoutMs, signal, maxBuffer: 32 * 1024 * 1024,
       encoding: binary ? 'buffer' : 'utf8', windowsHide: true
     });
     return stdout;
@@ -82,55 +82,60 @@ async function detectSerial(requested) {
 }
 
 function activityName(name,pkg) { return name?.startsWith('.') ? pkg+name : name; }
-async function currentActivity(serial,pkg) {
-  const output=await adb(['-s',serial,'shell','dumpsys','activity','activities'],6000);
+async function currentActivity(serial,pkg,signal) {
+  const output=await adb(['-s',serial,'shell','dumpsys','activity','activities'],6000,false,signal);
   const line=output.split(/\r?\n/).find(l => /topResumedActivity|mResumedActivity/.test(l)) ?? '';
   const match=/([\w.$]+)\/([\w.$]+)/.exec(line);
   if(!match) throw fail('ACTIVITY_UNAVAILABLE','Could not determine current foreground Activity');
   if(match[1] !== pkg) throw fail('LEFT_APP',`App ${pkg} is no longer in foreground (${match[1]})`);
   return activityName(match[2],pkg);
 }
-async function requireAppProcess(serial,pkg) {
-  const state = await appProcessState(serial,pkg);
+async function requireAppProcess(serial,pkg,signal) {
+  const state = await appProcessState(serial,pkg,signal);
   if (state === 'missing') throw fail('APP_CRASHED', `App ${pkg} process terminated`);
   if (state === 'unknown') throw fail('CRASH_CHECK_UNAVAILABLE', `ADB could not verify process ${pkg}`);
 }
-async function hierarchy(serial) {
+async function hierarchy(serial,signal) {
   const remote=`/sdcard/taphound-field-${randomUUID().slice(0,10)}.xml`;
   try {
-    const dumped=await adb(['-s',serial,'shell','uiautomator','dump',remote],13000);
+    const dumped=await adb(['-s',serial,'shell','uiautomator','dump',remote],13000,false,signal);
     if (/ERROR:|null root node|FAILED/i.test(dumped)) throw fail('UI_DUMP_FAILED',dumped.trim());
-    const xml=await adb(['-s',serial,'exec-out','cat',remote],6000);
+    const xml=await adb(['-s',serial,'exec-out','cat',remote],6000,false,signal);
     if (!xml.includes('<hierarchy') && !xml.includes('<node')) throw fail('UI_DUMP_FAILED','ADB returned an empty UI hierarchy');
     return xml;
   } finally {
     await adb(['-s',serial,'shell','rm','-f',remote],3000).catch(()=>undefined);
   }
 }
-function snapshot(serial,pkg) {
-  return observeUi(async () => parseUiXml(await hierarchy(serial),pkg,{includeOtherPackages:true}));
+function snapshot(serial,pkg,signal) {
+  return observeUi(async () => parseUiXml(await hierarchy(serial,signal),pkg,{includeOtherPackages:true}));
 }
 async function waitTarget(serial,pkg,target,absent,timeoutMs,holdMs) {
-  return waitForTarget(async () => {
-    await requireAppProcess(serial,pkg);
-    return coordinateMatches(await snapshot(serial,pkg),target,pkg);
+  return waitForTarget(async (_remaining,signal) => {
+    await requireAppProcess(serial,pkg,signal);
+    return coordinateMatches(await snapshot(serial,pkg,signal),target,pkg);
   },target,absent,timeoutMs,holdMs);
 }
 async function waitActivity(serial,pkg,expect,timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   const expected = activityName(expect, pkg);
   // A launcher intent (including the non-exported Activity fallback) has no fixed Activity.
   const launcher = expected === undefined;
   let observedProcess = false;
+  let timeoutError;
   for (;;) {
-    let timeoutError;
     try {
-      await requireAppProcess(serial, pkg);
-      observedProcess = true;
-      const actual = await currentActivity(serial, pkg);
+      const actual = await readBeforeDeadline(async (_ms,signal)=>{
+        await requireAppProcess(serial,pkg,signal);
+        observedProcess = true;
+        return currentActivity(serial,pkg,signal);
+      }, deadline);
       if (launcher || actual === expected) return;
       timeoutError = fail('ACTIVITY_MISMATCH', `Expected ${expected}; actual ${actual}`);
     } catch (error) {
+      // A timed-out final poll supplies no new foreground sample. Preserve the
+      // last launcher diagnostic without ever accepting a late match.
+      if (launcher && timeoutError && error.code === 'UI_OBSERVATION_UNAVAILABLE') throw timeoutError;
       if (launcher && !observedProcess && error.code === 'APP_CRASHED') {
         timeoutError = fail('ACTIVITY_UNAVAILABLE', `No process observed for ${pkg} after launcher start`);
       } else if (error.code === 'ACTIVITY_UNAVAILABLE' || error.code === 'ADB_FAILED') {
@@ -141,9 +146,12 @@ async function waitActivity(serial,pkg,expect,timeoutMs) {
         throw error;
       }
     }
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw timeoutError;
-    await sleep(Math.min(POLL_MS, remaining));
+    const remaining = deadline - performance.now();
+    if (remaining <= POLL_MS) {
+      if (remaining > 0) await sleep(Math.ceil(remaining));
+      throw timeoutError;
+    }
+    await sleep(POLL_MS);
   }
 }
 async function doStep(step,serial,plan,record,dispatch) {
@@ -200,7 +208,7 @@ async function run(opts,plan) {
       const record={index,action:step.action,startedAtMs:at};
       try {
         const proof=freshness.evidenceFor(index);
-        await doStep(step,serial,plan,record,(send,nodes)=>freshness.dispatch(index,send,nodes));
+        await doStep(step,serial,plan,record,(send,nodes)=>freshness.dispatch(index,send,nodes,time=>{record.dispatchedAtMs=time;}));
         steps.push({...record,status:'passed',...(proof?{freshness:proof}:{}),finishedAtMs:Date.now(),durationMs:Date.now()-at});
       }
       catch(error) {
@@ -217,11 +225,12 @@ async function run(opts,plan) {
       }
     }
   } catch(error) {failure={stepIndex:null,code:error.code??'EXECUTION_ERROR',message:errorText(error)};}
-  try {const xml=await hierarchy(serial);await writeFile(join(opts.out,'hierarchy.xml'),xml);evidence.hierarchy=join(opts.out,'hierarchy.xml');}
+  try {const xml=await hierarchy(serial);await writeFile(join(opts.out,'hierarchy.xml'),xml);evidence.hierarchy=join(opts.out,'hierarchy.xml');evidence.hierarchyAtMs=Date.now();}
   catch(error){evidence.hierarchyError=errorText(error);}
   try {
     const png=join(opts.out,'screenshot.png');
     await writeFile(png,await adb(['-s',serial,'exec-out','screencap','-p'],10000,true));
+    evidence.screenshotAtMs=Date.now();
     const saved=await optimizeScreenshot(png);
     evidence.screenshot=saved.path;
     if (saved.compression) evidence.screenshotCompression=saved.compression;

@@ -25,9 +25,13 @@ export function createActionFreshness(steps, {packageName, readNodes, find}) {
   return {
     // Called after any target polling/handle acquisition and before sending input.
     // Coordinate hits already carry the exact layout used to choose the point.
-    async dispatch(index, send, hitNodes) {
+    async dispatch(index, send, hitNodes, recordDispatch) {
+      const inject=()=>{
+        recordDispatch?.(Date.now());
+        return send();
+      };
       const checks = byAction.get(index);
-      if (!checks) return send();
+      if (!checks) return inject();
       const nodes = hitNodes ?? await readNodes?.();
       for (const check of checks) {
         const target = steps[check].target;
@@ -36,7 +40,7 @@ export function createActionFreshness(steps, {packageName, readNodes, find}) {
         if (matches.length === 1) throw failure('STALE_EXPECTATION', `Target for expect[${check}] already exists before action[${index}]; input not sent`);
       }
       // A failed or unconfirmed dispatch cannot mint freshness evidence.
-      const result = await send();
+      const result = await inject();
       for (const check of checks) proofs.set(check,index);
       return result;
     },

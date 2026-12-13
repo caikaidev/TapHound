@@ -40,9 +40,13 @@ export async function validateArtifactAttempt(dir,id,attempt){
   const deviceVerification=attempt.type==='device'||attempt.deviceVerification===true||isDeviceWrapper(attempt.command,attempt.requestedBackend)||['complete','partial','runner-managed'].includes(attempt.deviceEvidence);
   if(!deviceVerification&&!identity?.apk)return;
   const prior=await priorApkBinding(dir,id,attempt.device??identity?.serial,identity?.packageName);
-  if(!identity?.apk && !prior)return;
+  if(!identity?.apk && !prior){
+    if(attempt.apkAgreement==='matched')throw fault('APK_IDENTITY_REQUIRED','Missing previously matched APK evidence');
+    return identity && {...identity,serial:identity.serial??attempt.device};
+  }
   const matches=identity?.agreement==='matched' && identity.serial && identity.packageName &&
     (!attempt.device || identity.serial===attempt.device) &&
     identity.apk?.sha256 && identity.apk.sha256===identity.installed?.sha256;
   if(!matches)throw fault('APK_IDENTITY_REQUIRED', 'Attempt '+id+' has a local APK binding but lacks verified installed digest agreement; supply the package and correct APK, then rerun verification');
+  return identity;
 }

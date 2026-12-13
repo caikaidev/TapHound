@@ -132,7 +132,7 @@ test('required process checks distinguish missing, unobservable and running proc
   }
   const env = {FAKE_PID_STATE:'offline'};
   assert.equal((await invoke(dir,mcp,'run',{env})).exit,0);
-  const bad = await invoke(dir,mcp,'run',{args,env,input:{...plan,steps:[{action:'expect',target:{text:'Missing'},timeoutMs:1}]}});
+  const bad = await invoke(dir,mcp,'run',{args,env,input:{...plan,steps:[{action:'expect',target:{text:'Missing'},timeoutMs:300}]}});
   assert.equal(bad.exit,1);
   assert.equal(bad.body.failure.code,'EXPECT_FAILED');
 }));

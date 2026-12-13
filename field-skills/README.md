@@ -1,4 +1,4 @@
-# TapHound Skills v3.13 · Copy Ready
+# TapHound Skills v3.14 · Copy Ready
 
 This is the **default** TapHound workflow. Run `taphound init --agent codex`
 (or another supported Agent) to install the three Field Skills. They also

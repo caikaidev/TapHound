@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises';
 import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
+import {preChangeAttempts} from './attempt-policy.mjs';
 import {inflateRawSync} from 'node:zlib';
 
 const evidenceDir = 'taphound-evidence';
@@ -73,13 +74,10 @@ function project({skill, final}, events) {
     feedbackZip: evidenceDir + '/feedback.zip', evidence: evidenceDir + '/summary.md',
     summary: unverified.length ? summary + ' (Unverified gates: ' + unverified.join(', ') + ')' : summary,
     timestamp: final.finishedAt};
-  const beforeFix = new Set();
-  for (const e of events) {
-    if (e.type === 'code-change') break;
-    if (e.type === 'attempt-finished') beforeFix.add(e.attempt);
-  }
+  const beforeFix = preChangeAttempts(events);
   const claims = events.filter(e => beforeFix.has(e.attempt) && e.evidence && e.evidenceSha256);
-  const confirmed = claims.some(e => e.type === 'reproduction-confirmed');
+  const binding=final.evidenceSnapshot?.reproduction;
+  const confirmed = claims.some(e => e.type === 'reproduction-confirmed' && (!binding || binding.red===e.attempt));
   const notObserved = claims.some(e => e.type === 'reproduction-not-observed');
   if (confirmed && final.status !== 'NOT_REPRODUCED') result.redReproduction = true;
   if (!confirmed && notObserved && final.status === 'NOT_REPRODUCED') result.redReproduction = false;

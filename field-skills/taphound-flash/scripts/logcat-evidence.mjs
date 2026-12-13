@@ -144,7 +144,9 @@ export function evaluateLogChecks(checks, steps, observer, uiFinishedAtMs) {
   const results = [];
   let failing = false, inconclusive = !!observer.fault || observer.overflow;
   for (const check of checks) {
-    const begin = steps[check.fromStep]?.startedAtMs;
+    const step=steps[check.fromStep];
+    const action=['tap','type','back'].includes(step?.action);
+    const begin=action?step.dispatchedAtMs:step?.startedAtMs;
     const end = logCheckDeadline(check, steps, uiFinishedAtMs);
     if (begin === undefined || end === undefined) {
       results.push({ id:check.id, status:'notRun', message:'Reference UI step was not executed' });
@@ -166,7 +168,7 @@ export function evaluateLogChecks(checks, steps, observer, uiFinishedAtMs) {
       reason = 'Incomplete Logcat evidence cannot prove an upper count bound';
     }
     results.push({
-      id:check.id, status, observedCount:matching.length, minCount:min,
+      id:check.id, status, observedCount:matching.length, minCount:min, windowStartMs:begin, windowEndMs:end,
       ...(max === undefined ? {} : { maxCount:max }), fromStep:check.fromStep,
       ...(check.toStep === undefined ? {} : { toStep:check.toStep }),
       ...(check.sourceRef === undefined ? {} : { sourceRef:check.sourceRef }),

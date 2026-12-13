@@ -3,9 +3,9 @@ import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 
-export async function appProcessState(serial, packageName) {
+export async function appProcessState(serial, packageName, signal) {
   const shell = (...args) => exec(process.env.ADB || 'adb', ['-s', serial, 'shell', ...args], {
-    timeout: 4000, maxBuffer: 4 * 1024 * 1024
+    timeout: 4000, signal, maxBuffer: 4 * 1024 * 1024
   });
   try {
     const { stdout } = await shell('pidof', packageName);

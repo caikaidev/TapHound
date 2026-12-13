@@ -10,14 +10,17 @@ export async function runtimeContext(scripts,skill){
   for(const name of (await readdir(scripts)).filter(x=>x.endsWith('.mjs')).sort()){
     files.push({name,sha256:sha(await readFile(join(scripts,name)))});
   }
-  return {schemaVersion:1,feedbackRevision:'3.13',skill,skillVersion:skillFile?.toString('utf8').match(/^\s*version:\s*["']?([^"'\r\n]+)["']?\s*$/m)?.[1]?.trim()??null,skillSha256:skillFile?sha(skillFile):null,runnerSha256:files.find(x=>x.name==='field-runner.mjs')?.sha256??null,scriptsSha256:sha(JSON.stringify(files)),scripts:files,nodeVersion:process.version,platform:process.platform,arch:process.arch};
+  return {schemaVersion:1,feedbackRevision:'3.14',skill,skillVersion:skillFile?.toString('utf8').match(/^\s*version:\s*["']?([^"'\r\n]+)["']?\s*$/m)?.[1]?.trim()??null,skillSha256:skillFile?sha(skillFile):null,runnerSha256:files.find(x=>x.name==='field-runner.mjs')?.sha256??null,scriptsSha256:sha(JSON.stringify(files)),scripts:files,nodeVersion:process.version,platform:process.platform,arch:process.arch};
 }
 const interval=(a,b)=>{const start=Date.parse(a),end=Date.parse(b);return Number.isFinite(start)&&Number.isFinite(end)&&end>=start?end-start:null;};
 export function feedbackMetrics(manifest,runs,events){
   const terminal=runs.filter(r=>r.status!=='interrupted');
   const measured=terminal.map(r=>interval(r.startedAt,r.finishedAt)).filter(x=>x!==null);
-  const counts={};const attemptPhaseMs={};
+  const counts={};const attemptPhaseMs={},timingsMs={};
   for(const r of runs){
+    for(const [key,value] of Object.entries(r.timingsMs??{})){
+      if(Number.isFinite(value))timingsMs[key]=(timingsMs[key]??0)+value;
+    }
     counts[r.status]=(counts[r.status]??0)+1;
     const d=interval(r.startedAt,r.finishedAt);
     if(r.phase&&d!==null)attemptPhaseMs[r.phase]=(attemptPhaseMs[r.phase]??0)+d;
@@ -38,7 +41,7 @@ export function feedbackMetrics(manifest,runs,events){
   }
   const confirmedRedIds=new Set(events.filter(e=>e.type==='reproduction-confirmed').map(e=>e.attempt));
   const elapsed=interval(manifest.createdAt,manifest.final?.finishedAt??events.at(-1)?.at??manifest.createdAt);
-  return {schemaVersion:1,totalDurationMs:elapsed,attemptCount:runs.length,terminalAttemptCount:terminal.length,incompleteAttemptCount:runs.length-terminal.length,statusCounts:counts,attemptDurationSumMs:measured.reduce((a,b)=>a+b,0),timedAttemptCount:measured.length,attemptPhaseMs,declaredPhaseDurationMs:phases,unmatchedPhaseStarts:[...starts.values()].reduce((n,x)=>n+x.length,0),unmatchedPhaseEnds,failureDomains,confirmedRedCount:runs.filter(r=>r.status==='failed'&&confirmedRedIds.has(r.name)).length,recordedRetryDecisions:events.filter(e=>e.type==='retry'||e.type==='retry-decision').length,oracleRegistrationCount:events.filter(e=>e.type==='oracle-review').length,verificationGapCount:events.filter(e=>e.type==='verification-gap').length,notes:['Attempt and phase durations are cumulative and may overlap; undeclared time is not attributed.','RED and retry counts describe recorded claims, not independent business proof.']};
+  return {schemaVersion:1,totalDurationMs:elapsed,attemptCount:runs.length,terminalAttemptCount:terminal.length,incompleteAttemptCount:runs.length-terminal.length,statusCounts:counts,attemptDurationSumMs:measured.reduce((a,b)=>a+b,0),timedAttemptCount:measured.length,attemptPhaseMs,timingsMs,declaredPhaseDurationMs:phases,unmatchedPhaseStarts:[...starts.values()].reduce((n,x)=>n+x.length,0),unmatchedPhaseEnds,failureDomains,confirmedRedCount:runs.filter(r=>r.status==='failed'&&confirmedRedIds.has(r.name)).length,recordedRetryDecisions:events.filter(e=>e.type==='retry'||e.type==='retry-decision').length,oracleRegistrationCount:events.filter(e=>e.type==='oracle-review').length,verificationGapCount:events.filter(e=>e.type==='verification-gap').length,notes:['Attempt and phase durations are cumulative and may overlap; undeclared time is not attributed.','RED and retry counts describe recorded claims, not independent business proof.']};
 }
 export function coverageProjection(review,currentHash,events){
   const records=events.filter(e=>e.type==='assertion-evaluated'&&e.oracleSha256===currentHash);

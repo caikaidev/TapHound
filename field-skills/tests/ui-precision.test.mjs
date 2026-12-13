@@ -327,7 +327,8 @@ test('duplicate semantic candidates give an inconclusive verdict without injecti
 test('unreadable ADB hierarchies produce a journal gap and a readable mismatch can substantiate RED',async t=>{
   const dir = await workspace(t);
   const journal = join(dir,'journal');
-  const path = await planFile(dir,[{...expectSaved,timeoutMs:50}]);
+  // One real read invokes pidof, dump, cat and cleanup as separate Node processes.
+  const path = await planFile(dir,[{...expectSaved,timeoutMs:1500}]);
   const event = id => ['event','--dir',journal,'--type','reproduction-confirmed','--summary','Saved is missing',
     '--attempt',id,'--evidence','attempts/'+id+'/evidence/field-result.json'];
   const start = await cli(dir,'feedback.mjs',['start','--dir',journal,'--skill','tap-fix','--task','Check Saved','--device',serial]);
@@ -367,4 +368,35 @@ test('both plan entry points reject invalid observation and freshness options be
     }
   }
   assert.equal(await readFile(trace,'utf8'),'');
+});
+
+test('a late observation can prove neither presence nor absence',async()=>{
+  for(const absent of [false,true]){
+    let signal;
+    const read=async (remaining,abort)=>{
+      assert.ok(remaining>0 && remaining<=25);
+      signal=abort;
+      await new Promise(resolve=>setTimeout(resolve,100));
+      return absent?[]:[{id:'button'}];
+    };
+    await assert.rejects(waitForTarget(read,{id:'button'},absent,25),e=>
+      e.code==='UI_OBSERVATION_UNAVAILABLE' && e.observations.valid===0);
+    assert.equal(signal.aborted,true);
+  }
+});
+
+test('dispatch time follows baseline reads and is absent when the input is blocked',async()=>{
+  const events=[];
+  let stale=false;
+  const freshness=createActionFreshness([tapOpen,{...expectSaved,newSinceAction:true}],{
+    find:async()=>{events.push('read');return stale?[{}]:[];}
+  });
+  const dispatch=()=>freshness.dispatch(0,()=>events.push('click'),undefined,time=>{
+    assert.ok(Number.isFinite(time));
+    events.push('mark');
+  });
+  await dispatch();
+  stale=true;
+  await assert.rejects(dispatch(),{code:'STALE_EXPECTATION'});
+  assert.deepEqual(events,['read','mark','click','read']);
 });

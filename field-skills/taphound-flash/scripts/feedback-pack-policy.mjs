@@ -1,4 +1,5 @@
 /** v3.6 deterministic, critical-first archive selection. No OS / ZIP dependencies. */
+export const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const normalized = path => path.replaceAll('\\', '/');
 export function archivePriority(path) {
   const p = normalized(path);
@@ -14,7 +15,7 @@ export function archivePriority(path) {
   if (/^attempts\/\d+\/evidence\//.test(p) || /^attempts\/\d+\/(?:stdout|stderr)\.txt$/.test(p)) return 3;
   return 4;
 }
-export function selectForArchive(entries, limits={maxTotal:70*1024*1024,maxFile:32*1024*1024}) {
+export function selectForArchive(entries, limits={maxTotal:70*1024*1024,maxFile:MAX_FILE_BYTES}) {
   const required=new Set((limits.requiredPaths??[]).map(normalized));
   const priority=path=>required.has(normalized(path))?-1:archivePriority(path);
   const ranked=[...entries].sort((a,b)=>priority(a.path)-priority(b.path)||a.path.localeCompare(b.path,'en'));

@@ -1,5 +1,9 @@
 ## Unreleased
 
+## 0.2.0-dev.21 — 2026-12-19
+
+- Field Skills `3.15-copy-ready` (feedback revision `3.15`) reject JUnit reports whose declared leaf totals disagree with their testcase entries. Missing entries no longer count as passes in the existing-tests gate. Summary-only reports remain supported.
+
 ## 0.2.0-dev.20 — 2026-12-12
 
 - Field Skills `3.14-copy-ready` (feedback revision `3.14`) recheck source and Oracle snapshots, require distinct target and regression attempts, and exclude setup work from verification. Adby uses the RED/GREEN pair selected at finish.

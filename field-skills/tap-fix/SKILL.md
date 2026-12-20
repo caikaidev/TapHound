@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.14-copy-ready"
+  version: "3.15-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior
@@ -55,7 +55,7 @@ If the pre-fix trigger completed and the original defect was absent, record `rep
 - Map every essential Oracle expectation to actual assertions and their evidence before marking PASS/FIXED. Prefer direct business observations (e.g. request count for once-only reporting, rendered chat text for font scaling). A saved flag, log message, or UI setting alone is not proof of the downstream behavior. If evidence is insufficient, report INCONCLUSIVE and the specific uncovered expectation; never relax the requirement to match the available script.
 - Attach actual machine reports for test-backed regressions as well as existing tests (`--test-report`). Reuse the same valid test Attempt where it genuinely covers both gates; unknown cached results are not fresh proof. Check the original JUnit timestamp and retain the copied report.
 - For composite builds, record every participating repository and its source state; the automatic fingerprint currently covers the current Git root only. Do not assert complete workspace/build provenance when other source roots are untracked.
-- Feedback: label expensive attempts with `--phase` and record material retry decisions and evidence-linked `assertion-evaluated` events (shared feedback-workflow reference). Inspect `metrics.json`, `coverage.json` and `runtime-context.json`. Coverage is Agent-attested, not machine-certified. `feedback.zip` is a checkpoint until `finish` or explicit `export`; export an open case if execution/finish is interrupted or refused. Default review export omits unreferenced raw Logcat while retaining local originals; attach any essential logs explicitly.
+- Feedback: label expensive attempts with `--phase` and record material retry decisions and evidence-linked `assertion-evaluated` events (shared feedback-workflow reference). Inspect `metrics.json`, `coverage.json` and `runtime-context.json`. Before PASS or FIXED, check that every current expectation has a passed direct or composite assertion from the corresponding gate attempt. Review oracle-diff events for lost coverage. Use the returned testTotals for counts. Evidence links are mandatory and the business interpretation remains Agent-attested. `feedback.zip` is a checkpoint until `finish` or explicit `export`; export an open case if execution/finish is interrupted or refused. Default review export omits unreferenced raw Logcat while retaining local originals; attach any essential logs explicitly.
 - Test infrastructure adjustments must be recorded separately from product changes; no weakened assertions. Final gate-referenced evidence takes priority in the feedback archive. Inspect `zip-manifest.json` for `archiveStatus` and `verdictEvidenceStatus`.
 
 

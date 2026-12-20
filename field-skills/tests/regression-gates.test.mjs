@@ -23,9 +23,14 @@ async function fixture(base,override={}){
   if(impact.existingTests.length===0){await mkdir(join(base,'src/main'),{recursive:true});await writeFile(join(base,'src/main/NoOldTest.kt'),'class NoOldTest {}');assert.equal(call(base,['discover','--dir',fb,'--project',base,'--source','src/main/NoOldTest.kt']).exit,0);}
   return {fb,planPath,impactFile};
 }
+function link(base,fb,expectation,id,file='evidence/field-result.json'){
+  const result=call(base,['event','--dir',fb,'--type','assertion-evaluated','--expectation',expectation,'--attempt',id,
+    '--evidence',`attempts/${id}/${file}`,'--status','passed','--strength','direct','--summary','Observed outcome']);
+  assert.equal(result.exit,0,JSON.stringify(result));
+}
 function run(base,fb,planPath,status='passed'){return call(base,['run','--dir',fb,'--plan',planPath,'--runner',fake],{TAPHOUND_TEST_STATUS:status});}
 function gate(base,fb,name,other=[]){const at=other.indexOf('--attempt');const id=at>=0?other[at+1]:'001';return call(base,['gate','--dir',fb,'--gate',name,'--status','PASS','--summary',`${name} verified`,'--evidence',`attempts/${id}/attempt.json`,...other]);}
-async function report(base,{tests=3,failures=0,skipped=0}={}){const f=join(base,`TEST-${tests}-${failures}-${skipped}.xml`);await writeFile(f,`<?xml version="1.0"?><testsuite tests="${tests}" failures="${failures}" errors="0" skipped="${skipped}"><testcase name="x"/></testsuite>`);return f;}
+async function report(base,{tests=3,failures=0,skipped=0}={}){const f=join(base,`TEST-${tests}-${failures}-${skipped}.xml`);await writeFile(f,`<?xml version="1.0"?><testsuite tests="${tests}" failures="${failures}" errors="0" skipped="${skipped}">${'<testcase name="x"/>'.repeat(tests)}</testsuite>`);return f;}
 
 test('PASS requires three independent gates; a green last command alone is insufficient',()=>sandbox(async base=>{
   const {fb,planPath}=await fixture(base);
@@ -44,7 +49,21 @@ test('PASS after target + old unit tests + scenarios B/C; latest attempt may be 
   const newPlan=JSON.parse(await readFile(planPath,'utf8'));newPlan.scenarioIds=['B','C'];newPlan.steps=[{action:'expect',target:{text:'B expected'}},{action:'expect',target:{text:'C expected'}}];newPlan.scenarioChecks=[{id:'B',assertionSteps:[0]},{id:'C',assertionSteps:[1]}];await writeFile(planPath,JSON.stringify(newPlan));
   assert.equal(run(base,fb,planPath).exit,0);
   assert.equal(gate(base,fb,'regression',['--attempt','003','--scenario','B','--scenario','C']).exit,0);
+  const finish=()=>call(base,['finish','--dir',fb,'--status','PASS','--summary','Attempt']);
+  assert.equal(finish().code,'ASSERTION_COVERAGE_MISSING');
+  link(base,fb,'A','001');
+  link(base,fb,'B','001');
+  assert.equal(finish().code,'ASSERTION_COVERAGE_MISSING');
+  link(base,fb,'B','003');
+  const gateFile=join(fb,'gates/existing-tests.json');
+  const saved=await readFile(gateFile,'utf8');
+  const altered=JSON.parse(saved);
+  altered.reports[0].tests=400;
+  await writeFile(gateFile,JSON.stringify(altered));
+  assert.equal(finish().code,'TEST_REPORT_CHANGED');
+  await writeFile(gateFile,saved);
   const fin=call(base,['finish','--dir',fb,'--status','PASS','--summary','Target and required regressions verified']);assert.equal(fin.exit,0,JSON.stringify(fin));
+  assert.deepEqual(fin.testTotals,{reports:1,tests:3,passed:3,failures:0,skipped:0});
   const summary=await readFile(join(fb,'summary.md'),'utf8');assert.match(summary,/existing-tests: \*\*PASS\*\*/);assert.match(summary,/regression: \*\*PASS\*\*/);
   const zip=await readFile(join(fb,'feedback.zip'));assert.ok(zip.includes(Buffer.from('tests/reports/')));assert.ok(zip.includes(Buffer.from('impact/versions/')));
 }));
@@ -293,7 +312,9 @@ test('JUnit aggregate with an unsuccessful later sibling cannot establish PASS',
   assert.equal(verify().code,'TEST_REPORT_EMPTY');
   await writeFile(file,'<testsuites><testsuite tests="2">'+ok+ok+'</testsuite></testsuites>');
   assert.deepEqual(verify().reports,[{tests:2,passed:2,failures:0}]);
-  for(const xml of ['<testsuites tests="1">'+ok+ok+'</testsuites>','<testsuites>'+ok+'<testsuite/></testsuites>']){
+  await writeFile(file,ok);
+  assert.equal(gate(base,fb,'existing-tests',['--attempt','001','--test','unit1','--test-report',file,'--test-report',file]).code,'TEST_REPORT_DUPLICATE');
+  for(const xml of [ok.replace('tests="1"','tests="7"'),'<testsuites tests="1">'+ok+ok+'</testsuites>','<testsuites>'+ok+'<testsuite/></testsuites>']){
     await writeFile(file,xml);
     assert.equal(verify().code,'TEST_REPORT_UNRECOGNIZED');
   }
@@ -340,6 +361,8 @@ test('same-package final checks must agree on the build while host tests remain 
     await writeFile(join(fb,scenarios),JSON.stringify({version:2,scenarios:[{id:'B',status:'passed',
       assertions:[{id:'alive',operator:'equals',actual:true,expected:true,evidence}]}]}));
     assert.equal(gate(base,fb,'regression',['--attempt',result.attempt,'--scenario','B','--evidence',scenarios,'--evidence',evidence]).exit,0);
+    link(base,fb,'A','001','stdout.txt');
+    link(base,fb,'B',result.attempt,'evidence/observed.json');
     return call(base,['finish','--dir',fb,'--status','PASS','--summary','one build']);
   };
   assert.equal((await verify('other build')).code,'APK_BUILD_CHANGED');

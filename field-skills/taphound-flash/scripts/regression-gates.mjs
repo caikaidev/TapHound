@@ -188,7 +188,8 @@ export async function gate(dir,input,git,deviceBinding,scope){
   // One validator for machine test evidence regardless of the logical gate.
   if(isPass&&(input.gate==='existing-tests'||(input.reports??[]).length)){
     reports=await captureTestReports(dir,input.reports??[],Math.min(...attempts.map(x=>Date.parse(x.startedAt))));
-    if(!reports.length||reports.reduce((n,r)=>n+r.tests,0)===0||reports.some(r=>r.failures>0||r.passed===0))
+    const totals=testTotals(reports);
+    if(!totals.tests||reports.some(r=>r.failures>0||r.passed===0))
       throw error('TEST_REPORT_EMPTY','PASS needs a nonempty machine report with no failures and at least one passed test');
   }
   if(isPass&&input.gate==='regression'&&!reports.length){
@@ -300,8 +301,17 @@ export async function validateCompletion(dir,mode,git,attempts,events,deviceBind
     }
     for(const r of g.reports??[]){
       const file=resolve(dir,r.saved);requireInside(dir,file);
-      const digest=await fileDigest(file).catch(()=>undefined);
-      if(!digest||digest!==r.sha256)throw error('GATE_EVIDENCE_CHANGED',key+' gate test report was deleted or modified');
+      const info=await stat(file).catch(()=>null);
+      if(!info?.isFile()||info.size>4*1024*1024)throw error('GATE_EVIDENCE_CHANGED','Missing or oversized saved report');
+      const bytes=await readFile(file).catch(()=>null);
+      if(!bytes||sha(bytes)!==r.sha256)throw error('GATE_EVIDENCE_CHANGED',key+' gate test report was deleted or modified');
+      const parsed=parseTestReport(bytes.toString('utf8'),r.source);
+      if(Object.keys(parsed).some(k=>parsed[k]!==r[k]))
+        throw error('TEST_REPORT_CHANGED','Saved counts disagree with the original report');
+    }
+    if(key==='existing-tests' && g.status==='PASS'){
+      const totals=testTotals(g.reports);
+      if(!totals.passed||totals.failures)throw error('TEST_REPORT_CHANGED','Missing or failing test reports');
     }
     if(g.status==='PASS'){
       for(const a of g.attempts){
@@ -339,4 +349,17 @@ export async function validateCompletion(dir,mode,git,attempts,events,deviceBind
     return {impactSha256:index.sha256,gates:list,red:red.name,green:greenId};
   }
   return {impactSha256:index.sha256,gates:list};
+}
+
+// Count only the current existing-tests gate, never stale copies from gate history.
+export function testTotals(reports=[]){
+  const result={reports:0,tests:0,passed:0,failures:0,skipped:0};
+  const sources=new Set();
+  for(const report of reports){
+    if(sources.has(report.source))throw error('TEST_REPORT_DUPLICATE','Repeated test report: '+report.source);
+    sources.add(report.source);
+    result.reports++;
+    for(const key of ['tests','passed','failures','skipped'])result[key]+=report[key];
+  }
+  return result;
 }

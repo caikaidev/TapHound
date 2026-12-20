@@ -1,5 +1,10 @@
 ## Unreleased
 
+## 0.2.0-dev.21 — 2026-12-20
+
+- Field Skills `3.15-copy-ready` (feedback revision `3.15`) require evidence for each current expectation before PASS or FIXED. Record changes to expectations and flag potential coverage losses.
+- Recompute existing test totals from saved reports, distinguish runtime crashes from tooling failures and reject mixed feedback runtimes.
+
 ## 0.2.0-dev.20 — 2026-12-12
 
 - Field Skills `3.14-copy-ready` (feedback revision `3.14`) recheck source and Oracle snapshots, require distinct target and regression attempts, and exclude setup work from verification. Adby uses the RED/GREEN pair selected at finish.

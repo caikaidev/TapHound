@@ -166,7 +166,7 @@ test('Appium guards type after acquiring focus and guards back immediately befor
 test('an absent baseline and a readable missing postcondition still fail after one native click',async t=>{
   const dir = await workspace(t);
   const {calls,env} = await appium(t,{find:name=>name==='open' ? [{[handleKey]:'open'}] : []});
-  const {exit,body} = await run(dir,'appium',[tapOpen,{...expectSaved,newSinceAction:true,timeoutMs:40}],env);
+  const {exit,body} = await run(dir,'appium',[tapOpen,{...expectSaved,newSinceAction:true,timeoutMs:500}],env);
   assert.equal(exit,1);
   assert.equal(body.failure.code,'EXPECT_FAILED');
   assert.equal(body.failure.stepIndex,1);

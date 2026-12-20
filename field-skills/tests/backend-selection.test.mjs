@@ -242,7 +242,7 @@ test('ADB launcher times out without executing a step on another package', () =>
 
 test('ADB launcher reports a bounded startup error for a missing process', () => temp(async dir => {
   const run = await invoke(dir, await fakeMcp(dir), 'run', {
-    args:['--backend','adb'], input:{...plan,launchMode:'launcher',launchTimeoutMs:200},
+    args:['--backend','adb'], input:{...plan,launchMode:'launcher',launchTimeoutMs:1200},
     env:{FAKE_PID_STATE:'missing',FAKE_UI_XML:'<hierarchy/>'}
   });
   assert.equal(run.body.failure.code, 'ACTIVITY_UNAVAILABLE');

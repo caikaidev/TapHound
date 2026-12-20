@@ -36,6 +36,10 @@ async function prep(dir,skill='tap-check'){
   for(const gate of ['existing-tests','regression'])assert.equal(invoke(dir,['gate','--dir',home,'--gate',gate,'--status','NOT_APPLICABLE','--summary','No affected related tests/scenarios discovered in this synthetic fixture','--evidence',gate==='existing-tests'?'tests/discovery.json':'impact/plan.json']).exit,0);
   return {home,plan,impact};
 }
+function linkTarget(dir,home,id,file='evidence/field-result.json',strength='direct') {
+  return invoke(dir,['event','--dir',home,'--type','assertion-evaluated','--expectation','new-behavior','--attempt',id,
+    '--evidence',`attempts/${id}/${file}`,'--status','passed','--strength',strength,'--summary','Observed target']);
+}
 function targetGate(dir,home,id, evidence='') {
   const file=evidence||`attempts/${id}/attempt.json`;
   return invoke(dir,['gate','--dir',home,'--gate','target','--status','PASS','--attempt',id,'--evidence',file,'--summary','Target behavior verified']);
@@ -49,10 +53,11 @@ test('Skill A: failed attempt survives automatic self-repair and final PASS, ZIP
   r=invoke(dir,['run','--dir',home,'--plan',plan,'--runner',fake],{TAPHOUND_TEST_STATUS:'passed'});
   assert.equal(r.exit,0);assert.equal(r.attempt,'002');
   assert.equal(targetGate(dir,home,'002').exit,0);
+  assert.equal(linkTarget(dir,home,'002').exit,0);
   r=invoke(dir,['finish','--dir',home,'--status','PASS','--summary','UI and logs verified']);assert.equal(r.exit,0);
   assert.match(await read(home,'summary.md'),/Intermediate failures: \*\*1\*\*/);
   assert.match(await read(home,'summary.md'),/Fixed app state transition/);
-  assert.match(await read(home,'attempts/001/attempt.json'),/APP_CRASHED/);
+  assert.equal(JSON.parse(await read(home,'attempts/001/attempt.json')).failureDomain,'product');
   assert.match(await read(home,'attempts/002/attempt.json'),/"status": "passed"/);
   const zip=await readFile(join(home,'feedback.zip'));assert.equal(zip.readUInt32LE(0),0x04034b50);
   assert.ok(zip.includes(Buffer.from('attempts/001/attempt.json')));
@@ -71,6 +76,7 @@ test('Skill B: FIXED verdict refuses unconfirmed RED or different plan; accepts 
   assert.equal(invoke(dir,['finish','--dir',home,'--status','FIXED','--summary','Crash resolved']).code,'GATE_INCOMPLETE');
   assert.equal(invoke(dir,['event','--dir',home,'--type','reproduction-confirmed','--summary','Crash signature matches original report','--attempt','001','--evidence','attempts/001/evidence/field-result.json']).exit,0);
   assert.equal(targetGate(dir,home,'002').exit,0);
+  assert.equal(linkTarget(dir,home,'002').exit,0);
   r=invoke(dir,['finish','--dir',home,'--status','FIXED','--summary','Same frozen scenario now passes']);assert.equal(r.exit,0);
   assert.match(await read(home,'summary.md'),/Final verdict: \*\*FIXED\*\*/);
   const result=await publish(dir,home);
@@ -162,6 +168,7 @@ test('matching frozen shell script and trace-backed reproduction can finish FIXE
   assert.equal(invoke(dir,['event','--dir',home,'--type','reproduction-confirmed','--attempt','001','--evidence','attempts/001/stdout.txt','--summary','Confirmed overlap in RED']).exit,0);
   assert.equal(invoke(dir,args,{FIXED:'1'}).exit,0);
   assert.equal(targetGate(dir,home,'002').exit,0);
+  assert.equal(linkTarget(dir,home,'002','stdout.txt').exit,0);
   assert.equal(invoke(dir,['finish','--dir',home,'--status','FIXED','--summary','Same test now green']).exit,0);
   const identity=JSON.parse(await read(home,'attempts/002/apk-identity.json'));
   assert.equal(identity.agreement,'unverified');
@@ -328,6 +335,7 @@ test('finished case is byte-for-byte read-only across every mutation and status 
   const {home,plan,impact}=await prep(dir);
   assert.equal(invoke(dir,['run','--dir',home,'--plan',plan,'--runner',fake],{TAPHOUND_TEST_STATUS:'passed'}).exit,0);
   assert.equal(targetGate(dir,home,'001').exit,0);
+  assert.equal(linkTarget(dir,home,'001').exit,0);
   assert.equal(invoke(dir,['finish','--dir',home,'--status','PASS','--summary','All recorded gates passed']).exit,0);
   const manifest=JSON.parse(await read(home,'manifest.json'));
   assert.equal(manifest.final.evidenceSnapshot.oracleSha256,(JSON.parse(await read(home,'oracle/current.json'))).sha256);
@@ -362,6 +370,9 @@ test('known build/assertion failures and undetermined failures have distinct evi
   const cases=[
     ['process.stderr.write("FAILURE: Build failed with an exception");process.exit(1)','BUILD_ERROR','build'],
     ['process.stdout.write("[failed] button missing");process.exit(1)','ASSERTION_FAILURE','test-assertion'],
+    ['process.stderr.write("ModuleNotFoundError: missing module");process.exit(1)','SCRIPT_ERROR','test-script'],
+    ['process.stderr.write("adb: device offline");process.exit(1)','ENVIRONMENT_ERROR','environment'],
+    ['process.stdout.write(JSON.stringify({type:"AssertionError"}));process.exit(1)','ASSERTION_FAILURE','test-assertion'],
     ['process.exit(2)','UNDETERMINED_FAILURE','undetermined']
   ];
   for(const [script,expected,domain] of cases){
@@ -442,4 +453,21 @@ test('required exec crash evidence needs both process state and a readable crash
     assert.equal(result.failure.code,'CRASH_CHECK_UNAVAILABLE');
   }
   assert.equal(invoke(dir,args,env).status,'passed');
+}));
+
+test('a proxy, a failed attempt and tampered evidence cannot close a case',()=>context(async dir=>{
+  const {home,plan}=await prep(dir);
+  for(const status of ['failed','passed']){
+    invoke(dir,['run','--dir',home,'--plan',plan,'--runner',fake],{TAPHOUND_TEST_STATUS:status});
+  }
+  assert.equal(targetGate(dir,home,'002').exit,0);
+  const finish=()=>invoke(dir,['finish','--dir',home,'--status','PASS','--summary','Done']);
+  assert.equal(linkTarget(dir,home,'001').exit,0);
+  assert.equal(finish().code,'ASSERTION_COVERAGE_MISSING');
+  assert.equal(linkTarget(dir,home,'002','evidence/field-result.json','proxy').exit,0);
+  assert.equal(finish().code,'ASSERTION_COVERAGE_MISSING');
+  assert.equal(linkTarget(dir,home,'002').exit,0);
+  await writeFile(join(home,'attempts/002/evidence/field-result.json'),'{}');
+  assert.equal(finish().code,'ASSERTION_EVIDENCE_CHANGED');
+  assert.equal(JSON.parse(await read(home,'manifest.json')).final,undefined);
 }));

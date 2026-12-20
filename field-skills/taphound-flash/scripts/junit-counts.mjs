@@ -35,7 +35,7 @@ export function junitCounts(xml) {
     const tests=declared??observed;
     const failures=Math.max(current.failures,(attr('failures')??0)+(attr('errors')??0));
     const skipped=Math.max(current.skipped,attr('skipped')??0);
-    if((current.children && observed!==tests) || (tests>0 && observed>tests) || failures+skipped>tests)fail();
+    if(((current.children || current.cases) && observed!==tests) || failures+skipped>tests)fail();
     const parent=stack.at(-1);
     if(parent){
       parent.tests+=tests;

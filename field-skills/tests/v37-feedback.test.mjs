@@ -17,6 +17,7 @@ test('runtime identity, delayed archive, explicit export, read-only status and f
  const runtime=JSON.parse(await readFile(join(fb,'runtime-context.json'),'utf8'));
  assert.equal(runtime.skillVersion,'3.15-copy-ready');
  assert.equal(runtime.feedbackRevision,'3.15');
+ assert.equal(runtime.flashVersion,runtime.skillVersion);
  assert.match(runtime.scriptsSha256,/^[a-f0-9]{64}$/);
  const initial=await readFile(join(fb,'feedback.zip'));
  assert.equal(call(root,fb,'event','--type','phase-started','--phase','diagnosis','--summary','Begin').exit,0);
@@ -80,4 +81,35 @@ test('assertion event is bound to the current Oracle and changed evidence cannot
  review.expectations[0].then='different outcome';
  await writeFile(plan,JSON.stringify(review));assert.equal(call(root,fb,'oracle','--file',plan).exit,0);
  assert.equal(call(root,fb,...args).code,'ASSERTION_EVENT_INVALID');
+}));
+
+test('runtime drift blocks writes and preserves diagnostic export',()=>sandbox(async root=>{
+ const fb=join(root,'feedback');
+ assert.equal(call(root,fb,'start','--skill','tap-check','--task','Review').exit,0);
+ const file=join(fb,'runtime-context.json');
+ const saved=JSON.parse(await readFile(file,'utf8'));
+ await writeFile(file,JSON.stringify({...saved,feedbackRevision:'3.7'}));
+ const before=await readFile(join(fb,'timeline.jsonl'));
+ assert.equal(call(root,fb,'exec','--',process.execPath,'-v').code,'RUNTIME_MISMATCH');
+ assert.deepEqual(await readFile(join(fb,'timeline.jsonl')),before);
+ assert.equal(call(root,fb,'export').exit,0);
+}));
+
+test('oracle replacements retain changed requirements and potential coverage loss',()=>sandbox(async root=>{
+ const fb=join(root,'feedback');
+ assert.equal(call(root,fb,'start','--skill','tap-check','--task','Review').exit,0);
+ const file=join(root,'oracle.json');
+ const a={id:'a',scope:'target',when:'save',then:'row renders',confidence:'supported',sources:[{kind:'requirement',ref:'ticket'}]};
+ for(const expectations of [[a,{...a,id:'b'}],[{...a,then:'badge changes'},{...a,id:'c'}]]){
+   await writeFile(file,JSON.stringify({version:1,expectations,uncertainties:[]}));
+   assert.equal(call(root,fb,'oracle','--file',file).exit,0);
+ }
+ const events=(await readFile(join(fb,'timeline.jsonl'),'utf8')).trim().split('\n').map(x=>JSON.parse(x));
+ const {from,to,diff}=events.find(e=>e.type==='oracle-diff');
+ assert.notEqual(from,to);
+ assert.deepEqual(diff.added,['c']);
+ assert.deepEqual(diff.removed,['b']);
+ assert.equal(diff.changed[0].before.then,'row renders');
+ assert.equal(diff.changed[0].after.then,'badge changes');
+ assert.deepEqual(diff.potentialCoverageLoss,['b','a']);
 }));

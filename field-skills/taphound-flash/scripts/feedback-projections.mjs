@@ -6,11 +6,13 @@ import process from 'node:process';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 export async function runtimeContext(scripts,skill){
   const skillFile=await readFile(join(scripts,'..','..',skill,'SKILL.md')).catch(()=>null);
+  const flashFile=await readFile(join(scripts,'..','SKILL.md')).catch(()=>null);
+  const version=skillFile=>skillFile?.toString('utf8').match(/^\s*version:\s*["']?([^"'\r\n]+)["']?\s*$/m)?.[1]?.trim()??null;
   const files=[];
   for(const name of (await readdir(scripts)).filter(x=>x.endsWith('.mjs')).sort()){
     files.push({name,sha256:sha(await readFile(join(scripts,name)))});
   }
-  return {schemaVersion:1,feedbackRevision:'3.15',skill,skillVersion:skillFile?.toString('utf8').match(/^\s*version:\s*["']?([^"'\r\n]+)["']?\s*$/m)?.[1]?.trim()??null,skillSha256:skillFile?sha(skillFile):null,runnerSha256:files.find(x=>x.name==='field-runner.mjs')?.sha256??null,scriptsSha256:sha(JSON.stringify(files)),scripts:files,nodeVersion:process.version,platform:process.platform,arch:process.arch};
+  return {schemaVersion:1,feedbackRevision:'3.15',skill,skillVersion:version(skillFile),flashVersion:version(flashFile),skillSha256:skillFile?sha(skillFile):null,runnerSha256:files.find(x=>x.name==='field-runner.mjs')?.sha256??null,scriptsSha256:sha(JSON.stringify(files)),scripts:files,nodeVersion:process.version,platform:process.platform,arch:process.arch};
 }
 const interval=(a,b)=>{const start=Date.parse(a),end=Date.parse(b);return Number.isFinite(start)&&Number.isFinite(end)&&end>=start?end-start:null;};
 export function feedbackMetrics(manifest,runs,events){
@@ -49,4 +51,32 @@ export function coverageProjection(review,currentHash,events){
     const assertions=records.filter(r=>r.expectation===e.id).map(({at,attempt,evidence,evidenceSha256,strength,assertionStatus,summary})=>({at,attempt,evidence,evidenceSha256,strength,status:assertionStatus,summary}));
     return {id:e.id,scope:e.scope,when:e.when,then:e.then,confidence:e.confidence,status:assertions.length?'reported-not-independently-verified':'unmapped',assertions};
   })};
+}
+
+// Enforce evidence linkage only. The meaning of an observation is still attested.
+export function missingLinks(coverage,gates){
+  return coverage.expectations.filter(e=>{
+    const gate=gates[e.scope];
+    const last=e.assertions.at(-1);
+    return gate?.status!=='PASS'||gate.oracleSha256!==coverage.oracleSha256||
+      last?.status!=='passed'||!['direct','composite'].includes(last.strength)||
+      !gate.attempts.includes(last.attempt)||!last.evidenceSha256||
+      !last.evidence?.replaceAll('\\','/').startsWith('attempts/'+last.attempt+'/');
+  }).map(e=>e.id);
+}
+
+export function oracleDiff(before,after){
+  const old=new Map(before.expectations.map(e=>[e.id,e]));
+  const added=[],changed=[];
+  for(const e of after.expectations){
+    const prior=old.get(e.id);
+    if(!prior)added.push(e.id);
+    else {
+      const fields=['scope','when','then','confidence','sources'].filter(k=>JSON.stringify(prior[k])!==JSON.stringify(e[k]));
+      if(fields.length)changed.push({id:e.id,fields,before:prior,after:e});
+    }
+    old.delete(e.id);
+  }
+  const removed=[...old.keys()];
+  return {added,removed,changed,potentialCoverageLoss:[...removed,...changed.map(e=>e.id)]};
 }

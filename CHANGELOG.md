@@ -1,8 +1,10 @@
 ## Unreleased
 
-## 0.2.0-dev.21 — 2026-12-19
+## 0.2.0-dev.21 — 2026-12-20
 
-- Field Skills `3.15-copy-ready` (feedback revision `3.15`) reject JUnit reports whose declared leaf totals disagree with their testcase entries. Missing entries no longer count as passes in the existing-tests gate. Summary-only reports remain supported.
+- Field Skills `3.15-copy-ready` (feedback revision `3.15`) require evidence for each current expectation before PASS or FIXED. Record changes to expectations and flag potential coverage losses.
+- Recompute existing test totals from saved reports, distinguish runtime crashes from tooling failures and reject mixed feedback runtimes.
+- Reject JUnit reports whose declared totals disagree with explicit testcase or nested-suite details; summary-only reports remain supported.
 
 ## 0.2.0-dev.20 — 2026-12-12
 

@@ -7,18 +7,18 @@ import { optimizeScreenshot } from './screenshot-compression.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, appendFile, readdir, stat, copyFile, open, rename, chmod } from 'node:fs/promises';
+import { mkdir, realpath, readFile, writeFile, appendFile, readdir, stat, copyFile, open, rename, chmod } from 'node:fs/promises';
 import { resolve, join, dirname, relative, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {fileDigest,writeArchive} from './archive-writer.mjs';
 import {internalEntry,checkPublication,sealJournal,withJournalWriter} from './journal-transaction.mjs';
 import process from 'node:process';
-import {saveImpact, gate as recordGate, validateCompletion, readGates, codeFingerprint} from './regression-gates.mjs';
+import {saveImpact, gate as recordGate, validateCompletion, readGates, testTotals, codeFingerprint} from './regression-gates.mjs';
 import {discoverTests} from './test-discovery.mjs';
 import {MAX_FILE_BYTES,selectForArchive} from './feedback-pack-policy.mjs';
 import {isDeviceWrapper,priorApkBindings,validateArtifactAttempt} from './artifact-binding.mjs';
 import {saveOracleReview,readOracleReview} from './oracle-review.mjs';
-import {runtimeContext,feedbackMetrics,coverageProjection} from './feedback-projections.mjs';
+import {runtimeContext,feedbackMetrics,coverageProjection,missingLinks,oracleDiff} from './feedback-projections.mjs';
 import {captureGit,sourceScope} from './source-snapshot.mjs';
 import {eligibleRed,preChangeAttempts,setupAttempt,confirmedReproductions} from './attempt-policy.mjs';
 import {writeCheckResult} from './check-result.mjs';
@@ -247,8 +247,13 @@ async function summary(dir,output=dir) {
   const oracle=await readJson(join(dir,'oracle','current.json')).catch(()=>undefined);
   const metrics=feedbackMetrics(manifest,runs,ev);
   const review=await readJson(join(dir,'oracle','plan.json')).catch(()=>null);
+  const totals=manifest.final?.testTotals??testTotals(gateState['existing-tests']?.reports);
+  metrics.testTotals=totals;
+  const coverage=coverageProjection(review,oracle?.sha256,ev);
+  coverage.missingLinks=missingLinks(coverage,gateState);
+  coverage.linkageRequired=true;
   await atomicJson(join(output,'metrics.json'),metrics);
-  await atomicJson(join(output,'coverage.json'),coverageProjection(review,oracle?.sha256,ev));
+  await atomicJson(join(output,'coverage.json'),coverage);
   const report = [
     '# TapHound local feedback',
     '',
@@ -257,6 +262,8 @@ async function summary(dir,output=dir) {
     `- Started: ${manifest.createdAt}`,
     `- Final verdict: **${manifest.final?.status ?? 'OPEN'}**`,
     `- Latest automated attempt: **${runs.at(-1)?.status ?? 'none'}**`,
+    `- Existing tests (saved reports): ${totals.reports ? totalsText(totals) : 'no reports'}`,
+    `- Missing expectation links: ${coverage.missingLinks.join(', ')||'none'}`,
     `- Total attempts: **${runs.length}**`,
     `- Bound device: **${manifest.deviceBinding?.serial??'not bound'}**`,
     `- Intermediate failures: **${runs.filter(x=>x.status!=='passed').length}**`,
@@ -404,15 +411,26 @@ async function zipFeedback(dir,mode='review',output=dir) {
 }
 async function refresh(dir) { await summary(dir); }
 async function exportFeedback(dir,mode='review') { await refresh(dir);return zipFeedback(dir,mode); }
+function totalsText(t){
+  return `${t.tests} tests, ${t.passed} passed, ${t.failures} failures, ${t.skipped} skipped (${t.reports} reports)`;
+}
+async function checkedRuntime(skill){
+  const current=await runtimeContext(SELF,skill);
+  if(current.flashVersion!==current.feedbackRevision+'-copy-ready')
+    throw fault('RUNTIME_MISMATCH','Shared Flash skill and journal versions differ. Reinstall Field Skills together.');
+  if(['tap-check','tap-fix'].includes(skill)&&current.skillVersion!==current.feedbackRevision+'-copy-ready')
+    throw fault('RUNTIME_MISMATCH','Install matching Field Skills together. Expected '+current.feedbackRevision+'-copy-ready, got '+(current.skillVersion??'missing skill'));
+  return current;
+}
 async function start(o) {
   const skill=o.flags.skill,task=o.flags.task;
   if(!['tap-check','tap-fix','taphound-verify-change','taphound-bug-fix'].includes(skill)||!task)throw fault('USAGE','start requires --skill tap-check|tap-fix --task DESCRIPTION');
   await mkdir(o.dir,{recursive:true});await mkdir(join(o.dir,'attempts'),{recursive:true});await mkdir(join(o.dir,'attachments'),{recursive:true});
+  const runtime=await checkedRuntime(skill);
   const scope=await sourceScope(process.cwd()).catch(()=>({kind:'unavailable'}));
   const manifest={schemaVersion:1,skill,task,sourceScope:scope,createdAt:now(),runId:randomUUID(),...(o.flags.device?{deviceBinding:{serial:o.flags.device,selectionMode:'explicit',boundAt:now()}}:{})};
   await writeFile(join(o.dir,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx',mode:0o600}).catch(e=>{if(e.code==='EEXIST')throw fault('ALREADY_STARTED','Feedback already exists; use a new --dir per case/run');throw e;});
   await timeline(o.dir,{type:'start',summary:task});
-  const runtime=await runtimeContext(SELF,skill);
   await atomicJson(join(o.dir,'runtime-context.json'),runtime);
   await timeline(o.dir,{type:'runtime-context',summary:'Recorded installed Skill and shared script identity',evidence:'runtime-context.json'});
   const exported=await exportFeedback(o.dir);
@@ -447,7 +465,8 @@ async function event(o) {
     const source=resolve(o.dir,o.flags.evidence);assertInside(join(o.dir,'attempts',id),source);
     const info=await stat(source);
     if(info.size>MAX_FILE_BYTES)throw fault('FEEDBACK_CORE_OMITTED','Required assertion evidence exceeds 32 MiB');
-    if(!info.isFile())throw fault('ASSERTION_EVENT_INVALID','Assertion evidence must be a file inside its attempt');
+    if(!info.size||!info.isFile())throw fault('ASSERTION_EVENT_INVALID','Assertion evidence must be a nonempty file inside its attempt');
+    assertInside(await realpath(join(o.dir,'attempts',id)),await realpath(source));
     await timeline(o.dir,{type:o.flags.type,expectation:o.flags.expectation,attempt:id,evidence:relative(o.dir,source),evidenceSha256:await fileDigest(source),oracleSha256:current.sha256,strength:o.flags.strength,assertionStatus:o.flags.status,summary:o.flags.summary});
   }else{
     if(['phase-started','phase-finished'].includes(o.flags.type)&&!o.flags.phase)throw fault('USAGE','Phase event requires --phase ID');
@@ -491,11 +510,17 @@ export function classifyExecution({type,status,code,spawnError,stderr='',stdout=
   if(commandLifecycle?.complete===false)return known('ASYNC_NOT_COMPLETED','execution','reported-nonterminal');
   if(spawnError||code===126||code===127)return known('INFRA_ERROR','infrastructure','command-launch');
   if(status==='passed')return known('PASS','none','completed-success');
+  if(runnerFailure?.code==='APP_CRASHED')return known('APP_CRASHED','product','runner-process-check',runnerFailure.code);
+  if(runnerFailure?.code==='EXPECT_FAILED')return known('ASSERTION_FAILURE','test-assertion','runner-expectation',runnerFailure.code);
   if(status==='inconclusive')return known(requireLogcat?'LOGCAT_EVIDENCE_UNAVAILABLE':'INCONCLUSIVE','verification','missing-positive-evidence',runnerFailure?.code??null);
-  if(status==='error')return known('ENVIRONMENT_ERROR',runnerFailure?.code==='APP_CRASHED'?'runtime':'environment','runner-error',runnerFailure?.code??null);
+  if(status==='error')return known('ENVIRONMENT_ERROR','environment','runner-error',runnerFailure?.code??null);
   if(/TapHound device guard/.test(stderr))return known('DEVICE_GUARD_ERROR','infrastructure','device-guard');
-  if(/syntax error|command not found|declare: -A|No such file or directory/i.test(stderr))return known('SCRIPT_ERROR','test-script','command-stderr');
+  if(type==='command'&&/device (?:offline|unauthorized)|no devices\/emulators found|EMFILE:|ENOSPC:|SDK location not found/i.test(stderr))
+    return known('ENVIRONMENT_ERROR','environment','tool-environment');
+  if(/SyntaxError:|ModuleNotFoundError:|ReferenceError:|syntax error|command not found|declare: -A|No such file or directory/i.test(stderr))return known('SCRIPT_ERROR','test-script','command-stderr');
   const output=`${stderr}\n${stdout}`;
+  if(type==='command'&&/(?:^|\n)\s*AssertionError[: (]|"type"\s*:\s*"AssertionError"/.test(output))
+    return known('ASSERTION_FAILURE','test-assertion','script-assertion');
   if(type==='command'&&/There were failing tests|\d+ tests? completed, [1-9]\d* failed/i.test(output))
     return known('ASSERTION_FAILURE','test-assertion','gradle-tests-failed');
   if(type==='command'&&/FAILURE: Build failed with an exception|Execution failed for task|Could not resolve all files|Plugin .* was not found|Compilation failed/i.test(output))
@@ -726,7 +751,13 @@ async function recordImpactPlan(o) {
 async function recordOracleReview(o) {
   await loaded(o.dir);
   if(!o.flags.file)throw fault('USAGE','oracle requires --file oracle-review.json');
+  const previous=await readOracleReview(o.dir).catch(e=>{if(e.code!=='ENOENT')throw e;});
   const result=await saveOracleReview(o.dir,o.flags.file);
+  if(previous&&previous.current.sha256!==result.sha256){
+    const diff=oracleDiff(previous.review,(await readOracleReview(o.dir)).review);
+    await timeline(o.dir,{type:'oracle-diff',from:previous.current.sha256,to:result.sha256,diff,
+      summary:`Added: ${diff.added.join(', ')||'none'}. Removed: ${diff.removed.join(', ')||'none'}. Review possible coverage loss: ${diff.potentialCoverageLoss.join(', ')||'none'}`});
+  }
   await timeline(o.dir,{type:'oracle-review',summary:`Oracle review sha256=${result.sha256}; expectations=${result.expectations}; uncertain=${result.uncertain.join(',')}; blocking=${result.blocking.join(',')}`});
   await refresh(o.dir);
   return {status:'recorded',...result,zip:join(o.dir,'feedback.zip')};
@@ -772,6 +803,18 @@ async function finish(o) {
     if(oracle.review.expectations.some(e=>e.confidence==='uncertain')||oracle.review.uncertainties.some(e=>e.blocking))throw fault('ORACLE_UNRESOLVED','Unresolved essential expectations must not yield PASS/FIXED');
     if(!oracle.review.expectations.some(e=>e.scope==='target'&&e.confidence==='supported'))throw fault('ORACLE_UNSUPPORTED','No source-backed supported target expectation');
     verified=await validateCompletion(o.dir,status,await captureGit(process.cwd(),o.dir),attempts,existingEvents,m.deviceBinding?.serial,m.sourceScope);
+    const coverage=coverageProjection(oracle.review,oracle.current.sha256,existingEvents);
+    const missing=missingLinks(coverage,verified.gates);
+    if(missing.length)throw fault('ASSERTION_COVERAGE_MISSING','Record passed direct/composite assertions from the current scoped gate for: '+missing.join(', '));
+    for(const expectation of coverage.expectations){
+      const link=expectation.assertions.at(-1);
+      const path=resolve(o.dir,link.evidence);
+      assertInside(join(o.dir,'attempts',link.attempt),path);
+      const info=await stat(path).catch(()=>null);
+      if(info)assertInside(await realpath(join(o.dir,'attempts',link.attempt)),await realpath(path));
+      if(!info?.isFile()||!info.size||info.size>MAX_FILE_BYTES||await fileDigest(path)!==link.evidenceSha256)
+        throw fault('ASSERTION_EVIDENCE_CHANGED','Missing or changed evidence for '+expectation.id);
+    }
   }
   const [impact,oracle,gatesAtFinish]=await Promise.all([
     readJson(join(o.dir,'impact','current.json')).catch(()=>null),
@@ -780,25 +823,36 @@ async function finish(o) {
   ]);
   const confirmed=confirmedReproductions(existingEvents,attempts);
   const red=verified?.red??confirmed.at(-1)?.attempt;
-  m.final={status,summary:summaryText,finishedAt:now(),evidenceSnapshot:{
+  const totals=testTotals(gatesAtFinish['existing-tests']?.reports);
+  const finalSummary=totals.reports?totalsText(totals)+' — Agent note: '+summaryText:summaryText;
+  m.final={status,testTotals:totals,summary:finalSummary,finishedAt:now(),evidenceSnapshot:{
     reproduction:{red:red??null,green:verified?.green??null},
     impactSha256:impact?.sha256??null,oracleSha256:oracle?.sha256??null,
     gates:Object.fromEntries(Object.entries(gatesAtFinish).map(([key,g])=>[key,g?{status:g.status,impactSha256:g.impactSha256,oracleSha256:g.oracleSha256??null,codeFingerprint:g.codeFingerprint}:null]))
   }};
   const exported=await sealJournal(o.dir,async stage=>{
     await atomicJson(join(stage,'manifest.json'),m);
-    await timeline(stage,{type:'finish',summary:status+': '+summaryText});
+    await timeline(stage,{type:'finish',summary:status+': '+finalSummary});
     await summary(o.dir,stage);
     return zipFeedback(o.dir,o.flags.mode??'review',stage);
   });
-  return {status,attempts:attempts.length,zip:join(o.dir,'feedback.zip'),zipCurrent:true,exportMetrics:exported};
+  return {status,testTotals:totals,attempts:attempts.length,zip:join(o.dir,'feedback.zip'),zipCurrent:true,exportMetrics:exported};
 }
 async function main(){
   const o=parse(process.argv.slice(2));
   if(['status','write-check-result'].includes(o.command))return execute(o);
   if(o.command==='start')await mkdir(o.dir,{recursive:true});
   else await requireOpen(o.dir);
-  return withJournalWriter(o.dir,()=>execute(o));
+  return withJournalWriter(o.dir,async()=>{
+    if(!['start','export'].includes(o.command)){
+      const manifest=await requireOpen(o.dir);
+      const saved=await readJson(join(o.dir,'runtime-context.json')).catch(()=>null);
+      const current=await checkedRuntime(manifest.skill);
+      if(['feedbackRevision','flashVersion','scriptsSha256','skillSha256'].some(k=>saved?.[k]!==current[k]))
+        throw fault('RUNTIME_MISMATCH','Runtime differs from case start. Export this case and start a new one with matching Field Skills.');
+    }
+    return execute(o);
+  });
 }
 async function execute(o){
   let result;

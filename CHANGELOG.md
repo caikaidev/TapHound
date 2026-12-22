@@ -1,9 +1,14 @@
 ## Unreleased
 
+## 0.2.0-dev.22 — 2026-12-22
+
+- Bump Field Skills to `3.16-copy-ready` (feedback revision `3.16`) for local upgrade detection; retain the JUnit leaf-total regression coverage and existing Field verification improvements.
+
 ## 0.2.0-dev.21 — 2026-12-20
 
 - Field Skills `3.15-copy-ready` (feedback revision `3.15`) require evidence for each current expectation before PASS or FIXED. Record changes to expectations and flag potential coverage losses.
 - Recompute existing test totals from saved reports, distinguish runtime crashes from tooling failures and reject mixed feedback runtimes.
+- Reject JUnit reports whose declared totals disagree with explicit testcase or nested-suite details; summary-only reports remain supported.
 
 ## 0.2.0-dev.20 — 2026-12-12
 

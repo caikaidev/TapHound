@@ -30,7 +30,15 @@ function link(base,fb,expectation,id,file='evidence/field-result.json'){
 }
 function run(base,fb,planPath,status='passed'){return call(base,['run','--dir',fb,'--plan',planPath,'--runner',fake],{TAPHOUND_TEST_STATUS:status});}
 function gate(base,fb,name,other=[]){const at=other.indexOf('--attempt');const id=at>=0?other[at+1]:'001';return call(base,['gate','--dir',fb,'--gate',name,'--status','PASS','--summary',`${name} verified`,'--evidence',`attempts/${id}/attempt.json`,...other]);}
-async function report(base,{tests=3,failures=0,skipped=0}={}){const f=join(base,`TEST-${tests}-${failures}-${skipped}.xml`);await writeFile(f,`<?xml version="1.0"?><testsuite tests="${tests}" failures="${failures}" errors="0" skipped="${skipped}">${'<testcase name="x"/>'.repeat(tests)}</testsuite>`);return f;}
+async function report(base,{tests=3,failures=0,skipped=0}={}){
+  const file=join(base,`TEST-${tests}-${failures}-${skipped}.xml`);
+  const cases=Array.from({length:tests},(_,i)=>{
+    const outcome=i<failures?'<failure/>':i<failures+skipped?'<skipped/>':'';
+    return `<testcase name="case-${i}">${outcome}</testcase>`;
+  });
+  await writeFile(file,`<?xml version="1.0"?><testsuite tests="${tests}" failures="${failures}" errors="0" skipped="${skipped}">${cases.join('')}</testsuite>`);
+  return file;
+}
 
 test('PASS requires three independent gates; a green last command alone is insufficient',()=>sandbox(async base=>{
   const {fb,planPath}=await fixture(base);
@@ -297,6 +305,34 @@ test('target and regression must be distinct in either order, including replacem
   assert.equal(target('002').exit,0);
   assert.equal(regression('002').code,'GATE_ATTEMPT_REUSED');
   assert.equal(target('001').code,'GATE_ATTEMPT_REUSED');
+}));
+
+test('JUnit leaf totals cannot turn missing testcase details into passing tests',()=>sandbox(async base=>{
+  const {fb}=await fixture(base);
+  const file=join(base,'leaf.xml');
+  const skipped='<testcase name="ignored"><skipped/></testcase>';
+  const ok='<testcase name="ran"/>';
+  assert.equal(call(base,['exec','--dir',fb,'--',process.execPath,'-v']).exit,0);
+  const verify=async xml=>{
+    await writeFile(file,xml);
+    return gate(base,fb,'existing-tests',['--attempt','001','--test','unit1','--test-report',file]);
+  };
+  for(const xml of [
+    '<testsuite tests="3">'+skipped+'</testsuite>',
+    '<testsuite tests="0">'+ok+'</testsuite>',
+    '<testsuite tests="1">'+ok+skipped+'</testsuite>',
+    '<testsuites tests="3"><testsuite tests="3">'+skipped+'</testsuite></testsuites>'
+  ]){
+    const result=await verify(xml);
+    assert.equal(result.code,'TEST_REPORT_UNRECOGNIZED',JSON.stringify(result));
+  }
+  for(const xml of [
+    '<testsuite tests="2">'+ok+skipped+'</testsuite>',
+    '<testsuite>'+ok+skipped+'</testsuite>',
+    '<testsuite tests="2" skipped="1"/>'
+  ]){
+    assert.deepEqual((await verify(xml)).reports,[{tests:2,passed:1,failures:0}]);
+  }
 }));
 
 test('JUnit aggregate with an unsuccessful later sibling cannot establish PASS',()=>sandbox(async base=>{

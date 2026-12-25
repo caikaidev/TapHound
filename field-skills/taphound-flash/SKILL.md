@@ -5,10 +5,10 @@ description: >-
 compatibility: Node.js 22+, Android device/emulator; Mobile MCP/Appium/ADB for UI and ADB for optional Logcat checks. No TapHound CLI/install script.
 metadata:
   author: TapHound
-  version: "3.16-copy-ready"
+  version: "3.17-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.16
+# TapHound Flash — copy-ready UI + Logcat runner v3.17
 
 This is a standard Skill folder with `SKILL.md`, `scripts/` and optional `references/`, `templates/`. Copy **all three** TapHound Skill folders side by side to your Agent's skills directory. No installer; invoking a test runs the bundled Node script.
 
@@ -17,6 +17,8 @@ The runner is `scripts/field-runner.mjs`, invoked via the **required** feedback 
 ## Test plan
 
 Flash v1 UI steps: `tap`, `type`, `back`, `wait`, `expect`, `expectActivity`, with `target:{"id":"..."}` or `{"text":"..."}` or `{"desc":"..."}` and optional `"match":"exact|prefix|contains|regex"`. Ambiguous elements fail; no guessing pixel coordinates. `type` using ADB supports printable ASCII only.
+
+ADB launch checks and ADB-backed `expectActivity` (including Mobile MCP) use only `Display #0` when the dump lists displays. Without display headers, a single unambiguous foreground component is accepted. Missing or conflicting foreground evidence cannot prove an Activity mismatch or a successful assertion. This does not select a display for screenshots, UI trees or input.
 
 For a condition that must persist, add `"holdMs":500,"timeoutMs":3000` to its `expect` step before freezing the oracle. A plain `expect` can pass on one sample. Coordinate taps check the live accessibility bounds for competing targets and record the selected element, point and dispatch outcome in `steps[].tap`. An unreadable hierarchy, ambiguous hit or unconfirmed dispatch is a verification gap. See the shared reliability reference for the evidence fields.
 

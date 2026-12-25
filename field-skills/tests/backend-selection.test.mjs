@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { defaultDisplayActivity } from '../taphound-flash/scripts/adb-activity.mjs';
 const here=dirname(fileURLToPath(import.meta.url));
 const runner=join(here,'..','taphound-flash','scripts','field-runner.mjs');
 async function temp(fn){const d=await mkdtemp(join(tmpdir(),'tap-mcp-'));try{await fn(d)}finally{await rm(d,{recursive:true,force:true})}}
@@ -217,6 +218,64 @@ test('bundled ADB fallback preserves an unavailable startup process check throug
   assert.equal(run.body.status,'inconclusive');
   assert.equal(run.body.failure.code,'CRASH_CHECK_UNAVAILABLE');
   assert.deepEqual(JSON.parse(await readFile(join(run.out,'field-result.json'),'utf8')),run.body);
+}));
+
+const display = (id, component) => [
+  `Display #${id} (activities from top to bottom):`,
+  `    topResumedActivity=ActivityRecord{abc u0 ${component} t42}`
+].join('\n');
+const primary = display(0, 'dev.taphound.demo/.MainActivity');
+const secondary = display(2, 'other.app/.Home');
+const activityPlan = {...plan, launchMode:'launcher', launchTimeoutMs:1000,
+  steps:[{action:'expectActivity',activity:'.MainActivity',timeoutMs:1000}]};
+
+test('default display selection ignores order, preambles and secondary records', () => {
+  const read = dump => defaultDisplayActivity(dump, plan.packageName);
+  const legacy = 'mResumedActivity: ActivityRecord{abc u0 dev.taphound.demo/.MainActivity t51}';
+  for (const dump of [legacy, 'Display #0:\n'+legacy, primary+'\r\n'+secondary,
+    'mResumedActivity: other.app/.Home\n'+secondary+'\n'+primary]) {
+    assert.equal(read(dump), 'dev.taphound.demo.MainActivity');
+  }
+  for (const dump of [legacy+'\n'+secondary, primary+'\nmResumedActivity: other.app/.Home',
+    'Display #0:\n  mLastPausedActivity: dev.taphound.demo/.MainActivity\n  ResumedActivity: dev.taphound.demo/.MainActivity']) {
+    assert.throws(() => read(dump), {code:'ACTIVITY_UNAVAILABLE'});
+  }
+});
+
+for (const backend of ['adb','mobile-mcp']) {
+  test(`${backend} checks display 0 even when a secondary display is listed first`, () => temp(async dir => {
+    const run = await invoke(dir, await fakeMcp(dir), 'run', {
+      args:['--backend',backend], input:activityPlan,
+      env:{FAKE_ACTIVITIES:JSON.stringify([secondary+'\n'+primary]), FAKE_UI_XML:'<hierarchy/>'}
+    });
+    assert.equal(run.exit, 0, JSON.stringify(run.body.failure));
+    assert.equal(run.body.steps[0].status, 'passed');
+  }));
+
+  test(`${backend} cannot prove expectActivity from a secondary display alone`, () => temp(async dir => {
+    const missing = display(2, 'dev.taphound.demo/.MainActivity') +
+      '\nDisplay #0 (activities from top to bottom):\n  ResumedActivity: dev.taphound.demo/.MainActivity';
+    const frames = backend === 'adb' ? [primary, missing] : [missing];
+    const run = await invoke(dir, await fakeMcp(dir), 'run', {
+      args:['--backend',backend], input:activityPlan,
+      env:{FAKE_ACTIVITIES:JSON.stringify(frames), FAKE_UI_XML:'<hierarchy/>'}
+    });
+    assert.equal(run.exit, 4, JSON.stringify(run.body.failure));
+    assert.equal(run.body.status, 'inconclusive');
+    assert.equal(run.body.failure.code, 'UI_OBSERVATION_UNAVAILABLE');
+    assert.equal(run.body.failure.stepIndex, 0);
+  }));
+}
+
+test('ADB launcher never dispatches input when the app is only on display 2', () => temp(async dir => {
+  const dump = display(2, 'dev.taphound.demo/.MainActivity')+'\n'+display(0, 'other.app/.Home');
+  const run = await invoke(dir, await fakeMcp(dir), 'run', {
+    args:['--backend','adb'], input:{...activityPlan,steps:[{action:'back'},...activityPlan.steps]},
+    env:{FAKE_ACTIVITIES:JSON.stringify([dump]), FAKE_UI_XML:'<hierarchy/>'}
+  });
+  assert.equal(run.body.failure?.code, 'LEFT_APP');
+  assert.deepEqual(run.body.steps, []);
+  assert.ok(!run.adb.some(call => call[3] === 'input'));
 }));
 
 test('ADB launcher waits through empty foreground samples and launches only once', () => temp(async dir => {

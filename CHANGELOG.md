@@ -1,5 +1,9 @@
 ## Unreleased
 
+## 0.2.0-dev.23 — 2026-12-25
+
+- Field Skills `3.17-copy-ready` (feedback revision `3.17`) check the default display for ADB launch readiness and Activity assertions, including Mobile MCP's auxiliary ADB reads. A secondary display cannot satisfy these checks. Unreadable foreground evidence during `expectActivity` is inconclusive, not a reproduced mismatch.
+
 ## 0.2.0-dev.22 — 2026-12-22
 
 - Bump Field Skills to `3.16-copy-ready` (feedback revision `3.16`) for local upgrade detection; retain the JUnit leaf-total regression coverage and existing Field verification improvements.

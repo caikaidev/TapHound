@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { LogcatObserver, evaluateLogChecks, logCheckDeadline } from './logcat-evidence.mjs';
 import { appProcessState } from './adb-process.mjs';
+import { defaultDisplayActivity } from './adb-activity.mjs';
 import { validateTarget, targetXpath, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
 import { createActionFreshness, indexFreshnessChecks } from './action-freshness.mjs';
 import { observeUi, readBeforeDeadline, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
@@ -112,12 +113,7 @@ async function adbDeviceList() {
 }
 async function adbActivity(serial, packageName, ms=5000) {
   const { stdout } = await adbCommand(['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], Math.min(ms,5000));
-  const line = stdout.split(/\r?\n/).find(x => /topResumedActivity|mResumedActivity/.test(x)) ?? '';
-  const match = line.match(/([A-Za-z][\w.]*)\/([\w.$]+)/);
-  if (!match) throw fail('ACTIVITY_UNAVAILABLE', `Cannot determine foreground activity: ${line}`);
-  const full = match[2].startsWith('.') ? match[1] + match[2] : match[2];
-  if (match[1] !== packageName) throw fail('LEFT_APP', `Expected ${packageName}, found ${match[1]}`);
-  return full;
+  return defaultDisplayActivity(stdout, packageName);
 }
 function expectedActivity(activity, packageName) { return activity.startsWith('.') ? packageName + activity : activity; }
 

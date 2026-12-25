@@ -26,6 +26,7 @@ for (const required of [
   "field-skills/taphound-flash/scripts/screenshot-compression.mjs",
   "field-skills/taphound-flash/scripts/screenshot-pixels.mjs",
   "field-skills/taphound-flash/scripts/adb-process.mjs",
+  "field-skills/taphound-flash/scripts/adb-activity.mjs",
   "field-skills/taphound-flash/scripts/ui-observation.mjs",
   "field-skills/taphound-flash/scripts/action-freshness.mjs",
   "dist/cli/main.js"

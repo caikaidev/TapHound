@@ -16,6 +16,7 @@ import { validateTarget, parseUiXml, coordinateMatches, coordinateTap, dispatchT
 import { createActionFreshness, indexFreshnessChecks } from './action-freshness.mjs';
 import { observeUi, readBeforeDeadline, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
 import { appProcessState } from './adb-process.mjs';
+import { defaultDisplayActivity } from './adb-activity.mjs';
 
 const execAsync = promisify(execFile);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -84,11 +85,7 @@ async function detectSerial(requested) {
 function activityName(name,pkg) { return name?.startsWith('.') ? pkg+name : name; }
 async function currentActivity(serial,pkg,signal) {
   const output=await adb(['-s',serial,'shell','dumpsys','activity','activities'],6000,false,signal);
-  const line=output.split(/\r?\n/).find(l => /topResumedActivity|mResumedActivity/.test(l)) ?? '';
-  const match=/([\w.$]+)\/([\w.$]+)/.exec(line);
-  if(!match) throw fail('ACTIVITY_UNAVAILABLE','Could not determine current foreground Activity');
-  if(match[1] !== pkg) throw fail('LEFT_APP',`App ${pkg} is no longer in foreground (${match[1]})`);
-  return activityName(match[2],pkg);
+  return defaultDisplayActivity(output,pkg);
 }
 async function requireAppProcess(serial,pkg,signal) {
   const state = await appProcessState(serial,pkg,signal);
@@ -139,7 +136,7 @@ async function waitActivity(serial,pkg,expect,timeoutMs) {
       if (launcher && !observedProcess && error.code === 'APP_CRASHED') {
         timeoutError = fail('ACTIVITY_UNAVAILABLE', `No process observed for ${pkg} after launcher start`);
       } else if (error.code === 'ACTIVITY_UNAVAILABLE' || error.code === 'ADB_FAILED') {
-        timeoutError = launcher ? error : fail('ACTIVITY_MISMATCH', `Expected ${expected}; actual ${error.message}`);
+        timeoutError = launcher ? error : fail('UI_OBSERVATION_UNAVAILABLE', error.message);
       } else if (launcher && error.code === 'LEFT_APP') {
         timeoutError = error;
       } else {

@@ -2,6 +2,8 @@
 /** TapHound append-only local feedback journal and evidence packager.
  * No npm dependencies. Does not transmit any data; ZIP is local and may contain secrets.
  */
+import {startSession} from './ui-session.mjs';
+import {backends} from './ui-backends.mjs';
 import {appProcessState} from './adb-process.mjs';
 import { optimizeScreenshot } from './screenshot-compression.mjs';
 import { spawn, execFile } from 'node:child_process';
@@ -10,10 +12,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, realpath, readFile, writeFile, appendFile, readdir, stat, copyFile, open, rename, chmod } from 'node:fs/promises';
 import { resolve, join, dirname, relative, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {isUploadPart,prepareUploads} from './split-feedback.mjs';
 import {fileDigest,writeArchive} from './archive-writer.mjs';
 import {internalEntry,checkPublication,sealJournal,withJournalWriter} from './journal-transaction.mjs';
 import process from 'node:process';
-import {saveImpact, gate as recordGate, validateCompletion, readGates, testTotals, codeFingerprint} from './regression-gates.mjs';
+import {checkScenarioFiles, regressionHint, saveImpact, gate as recordGate, validateCompletion, readGates, testTotals, codeFingerprint} from './regression-gates.mjs';
 import {discoverTests} from './test-discovery.mjs';
 import {MAX_FILE_BYTES,selectForArchive} from './feedback-pack-policy.mjs';
 import {isDeviceWrapper,priorApkBindings,validateArtifactAttempt} from './artifact-binding.mjs';
@@ -49,7 +52,7 @@ function parse(argv) {
     if (!args[i].startsWith('--')) throw fault('USAGE',`Unexpected argument ${args[i]}; use -- to separate exec command`);
     const key = args[i].slice(2);
     if (['require-crash-check','require-logcat','reinstall-if-needed'].includes(key)) { o.flags[key] = true; continue; }
-    if (!['dir','skill','task','type','summary','details','file','label','plan','device','backend','status','runner','oracle-file','apk','package','attempt','evidence','gate','scenario','test','test-report','project','source','symbol','test-source-set','phase','expectation','strength','mode','review-file'].includes(key)) throw fault('USAGE',`Unknown flag: ${args[i]}`);
+    if (!['dir','skill','task','type','summary','details','file','label','plan','device','backend','ui-backend','ui-profile','status','runner','oracle-file','apk','package','attempt','evidence','gate','scenario','test','test-report','project','source','symbol','test-source-set','phase','expectation','strength','mode','review-file'].includes(key)) throw fault('USAGE',`Unknown flag: ${args[i]}`);
     const v = args[++i];
     if (!v || v.startsWith('--')) throw fault('USAGE',`Missing value for --${key}`);
     if(key==='test-source-set'){
@@ -59,6 +62,10 @@ function parse(argv) {
     }
     if(key === 'source') o.sources.push(v); else if(key === 'symbol') o.symbols.push(v); else if (key === 'oracle-file') o.oracleFiles.push(v); else if(key === 'attempt' && command==='gate') o.attempts.push(v); else if(key === 'scenario') o.scenarios.push(v); else if(key === 'test') o.tests.push(v); else if(key === 'test-report') o.reports.push(v); else if(key === 'evidence' && command==='gate') o.evidence.push(v); else o.flags[key] = v;
   }
+  if(o.flags['ui-profile']&&!o.flags['ui-backend'])o.flags['ui-backend']='auto';
+  if(o.flags['ui-backend']&&(command!=='exec'||!o.flags.package||o.flags.backend||
+    !['auto',...backends].includes(o.flags['ui-backend'])||(o.flags['ui-profile']&&o.flags['ui-backend']!=='auto')))
+    throw fault('USAGE','exec --ui-backend auto|mobile-mcp|android-cli|adb requires --package. Use --ui-profile only with auto. Omit --backend.');
   if (o.flags['reinstall-if-needed'] && !['exec','run'].includes(command)) throw fault('USAGE','--reinstall-if-needed belongs to exec or run');
   if (o.flags['review-file'] && command !== 'write-check-result') throw fault('USAGE','--review-file belongs to write-check-result after finish');
   if (!o.flags.dir) throw fault('USAGE','--dir is required');
@@ -132,7 +139,7 @@ async function commandBytes(executable,args,{timeoutMs=EVIDENCE_TIMEOUT_MS,maxBu
 }
 async function writeCaptured(path, bytes) { await writeFile(path,bytes,{flag:'wx',mode:0o600});return basename(path); }
 /** Device evidence is best-effort and never changes the tested command's exit code. */
-async function deviceEvidence(serial,packageName,out,phase,caseDir) {
+async function deviceEvidence(serial,packageName,out,phase,caseDir,ui) {
   if (!serial || !packageName) return {status:'notRequested'};
   const evidence={phase,serial,packageName};
   try {
@@ -142,13 +149,30 @@ async function deviceEvidence(serial,packageName,out,phase,caseDir) {
     evidence.screenshotAtMs=Date.now();
   }
   catch(e) { evidence.screenshotError=errText(e); }
-  const remote=`/sdcard/taphound-feedback-${randomUUID()}.xml`;
   try {
-    await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','uiautomator','dump',remote]);
-    evidence.hierarchy=await writeCaptured(join(out,`${phase}-hierarchy.xml`),await commandBytes(process.env.ADB||'adb',['-s',serial,'exec-out','cat',remote]));
-    evidence.hierarchyAtMs=Date.now();
-  } catch(e) { evidence.hierarchyError=errText(e); }
-  finally { await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','rm','-f',remote],{timeoutMs:3000}).catch(()=>{}); }
+    const windows=await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','dumpsys','window','windows']);
+    if(!/Window #\d+|Window\{/.test(windows.toString()))throw Error('No window entries returned by dumpsys window windows');
+    evidence.windows=await writeCaptured(join(out,`${phase}-windows.txt`),windows);
+    evidence.windowsAtMs=Date.now();
+  } catch(e) { evidence.windowsError=errText(e); }
+  if(ui){
+    evidence.uiBackend=ui.stats.backend;
+    try {
+      const nodes=await ui.capture(phase);
+      if(!nodes.length)throw Error('Empty UI capture');
+      evidence.hierarchy=await writeCaptured(join(out,`${phase}-hierarchy.json`),JSON.stringify(nodes));
+      evidence.hierarchyAtMs=Date.now();
+    }catch(e){evidence.hierarchyError=errText(e);}
+  }else{
+    const remote=`/sdcard/taphound-feedback-${randomUUID()}.xml`;
+    try {
+      const dump=await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','uiautomator','dump',remote]);
+      if(/ERROR:|null root node|FAILED/i.test(dump.toString()))throw Error(dump.toString().trim());
+      evidence.hierarchy=await writeCaptured(join(out,`${phase}-hierarchy.xml`),await commandBytes(process.env.ADB||'adb',['-s',serial,'exec-out','cat',remote]));
+      evidence.hierarchyAtMs=Date.now();
+    } catch(e) { evidence.hierarchyError=errText(e); }
+    finally { await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','rm','-f',remote],{timeoutMs:3000}).catch(()=>{}); }
+  }
   try { evidence.activity=(await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','dumpsys','activity','activities'],{maxBuffer:1024*1024})).toString('utf8').split('\n').filter(x=>/mResumedActivity|topResumedActivity/.test(x)).slice(0,3); }
   catch(e) { evidence.activityError=errText(e); }
   if(evidence.screenshot){
@@ -156,7 +180,7 @@ async function deviceEvidence(serial,packageName,out,phase,caseDir) {
     evidence.screenshot=basename(saved.path);
     if(saved.compression)evidence.screenshotCompression=saved.compression;
   }
-  evidence.status=evidence.screenshot && evidence.hierarchy?'complete':'partial';
+  evidence.status=evidence.screenshot && evidence.hierarchy && evidence.windows?'complete':'partial';
   return evidence;
 }
 async function devicePackageIdentity(serial,packageName,apkPath,attempt) {
@@ -317,7 +341,7 @@ async function summary(dir,output=dir) {
 async function listFiles(dir, relativeDir='') {
   const entries=await readdir(join(dir,relativeDir),{withFileTypes:true});let files=[];
   for(const entry of entries){
-    if (!relativeDir && (entry.name==='.screenshot-cache'||internalEntry(entry.name))) continue;
+    if (!relativeDir && (entry.name==='.screenshot-cache'||isUploadPart(entry.name)||internalEntry(entry.name))) continue;
     const rel=join(relativeDir,entry.name);
     if(entry.isSymbolicLink()) continue;
     if(entry.isDirectory()) files.push(...await listFiles(dir,rel));
@@ -404,7 +428,8 @@ async function zipFeedback(dir,mode='review',output=dir) {
   if(output!==dir && criticalMissing.length)throw fault('FEEDBACK_CORE_OMITTED',
     'Required evidence missing, changed or over budget: '+criticalMissing.join(', '));
   const archive=await writeArchive(join(output,'feedback.zip'),files,source);
-  const exportMetrics={schemaVersion:1,mode,journalSha256,packagingDurationMs:Math.round(performance.now()-packStarted),...archive,criticalMissing};
+  const uploadParts=await prepareUploads(join(output,'feedback.zip'),output);
+  const exportMetrics={schemaVersion:1,mode,journalSha256,uploadParts,packagingDurationMs:Math.round(performance.now()-packStarted),...archive,criticalMissing};
   await atomicJson(join(output,'export-metrics.json'),exportMetrics);
   if(criticalMissing.length)throw fault('FEEDBACK_CORE_OMITTED',`Archive incomplete: mandatory evidence missing, changed or did not fit: ${criticalMissing.join(', ')}. Full evidence stays on disk.`);
   return exportMetrics;
@@ -470,7 +495,14 @@ async function event(o) {
     await timeline(o.dir,{type:o.flags.type,expectation:o.flags.expectation,attempt:id,evidence:relative(o.dir,source),evidenceSha256:await fileDigest(source),oracleSha256:current.sha256,strength:o.flags.strength,assertionStatus:o.flags.status,summary:o.flags.summary});
   }else{
     if(['phase-started','phase-finished'].includes(o.flags.type)&&!o.flags.phase)throw fault('USAGE','Phase event requires --phase ID');
-    if(o.flags.attempt){if(!/^\d{3,}$/.test(o.flags.attempt))throw fault('USAGE','Invalid attempt');await readJson(join(o.dir,'attempts',o.flags.attempt,'attempt.json'));}
+    if(o.flags.attempt){
+      const id=o.flags.attempt;
+      if(!/^\d{3,}$/.test(id))throw fault('USAGE','Invalid attempt');
+      // A killed writer may have recorded allocation only. Proof events above still require completion.
+      await readJson(join(o.dir,'attempts',id,'attempt.json')).catch(async e=>{
+        if(e.code!=='ENOENT'||!(await events(o.dir)).some(x=>x.type==='attempt-allocated'&&x.attempt===id))throw e;
+      });
+    }
     await timeline(o.dir,{type:o.flags.type,summary:o.flags.summary,...(o.flags.attempt?{attempt:o.flags.attempt}:{}),...(o.flags.phase?{phase:o.flags.phase}:{}),...(o.flags.details?{details:o.flags.details}:{})});
   }
   await refresh(o.dir);
@@ -586,7 +618,7 @@ async function commandRun(o) {
   const command=type==='device'?[process.execPath,o.flags.runner?resolve(o.flags.runner):join(SELF,'field-runner.mjs'),'run',join(attempt,'plan.snapshot.json'),'--out',join(attempt,'evidence'),...(selected?['--device',selected]:[]),...(o.flags.backend?['--backend',o.flags.backend]:[]),...(o.flags['require-crash-check']?['--require-crash-check']:[])]:o.positional;
   const commandSha256=sha(JSON.stringify(command));
   const oracle=type==='command'?await snapshotOracles(attempt,command,o.oracleFiles):await snapshotOracles(attempt,command,[]);
-  const oracleSha256=type==='device'?sha(JSON.stringify({planSha256,runner:basename(command[1]),oracleFiles:oracle.oracleFiles.map(x=>({sha256:x.sha256,path:x.path}))})):oracle.oracleSha256;
+  let oracleSha256=type==='device'?sha(JSON.stringify({planSha256,runner:basename(command[1]),oracleFiles:oracle.oracleFiles.map(x=>({sha256:x.sha256,path:x.path}))})):oracle.oracleSha256;
   const evidenceDir=join(attempt,'evidence');await mkdir(evidenceDir,{recursive:true});
   const serial=selected || undefined;
   const bindings=await priorApkBindings(o.dir,number,serial,packageName);
@@ -596,7 +628,10 @@ async function commandRun(o) {
   const inheritedApk=apkPackage ? prior?.apk?.path : undefined;
   let apk=await timed('apkCheck',()=>devicePackageIdentity(serial,apkPackage,o.flags.apk??inheritedApk,attempt));
   if(apk.apk&&(apk.agreement!==prior?.agreement||apk.apk.sha256!==prior?.apk?.sha256||apk.installed?.sha256!==prior?.installed?.sha256))await timeline(o.dir,{type:'artifact-bound',attempt:number,summary:'Local APK identity observed: '+apk.agreement,evidence:'attempts/'+number+'/apk-identity.json'});
-  if (verifiesApk && (apk.apk || bindings.size) && apk.agreement !== 'matched') {
+  let ui;
+  const uiRequest=o.flags['ui-backend'];
+  const apkBlocked=verifiesApk && (apk.apk || bindings.size) && apk.agreement !== 'matched';
+  if (apkBlocked) {
     let message;
     if (!apkPackage && bindings.size>1) {
       message = 'Multiple packages have local APK bindings on this device. Supply --package and rerun verification.';
@@ -615,25 +650,37 @@ async function commandRun(o) {
     } else {
       message = `APK identity is ${apk.agreement}. Supply the bound device, package and matching APK, then rerun verification.`;
     }
-    if (message) {
-      const failure = {code:'APK_IDENTITY_REQUIRED',message};
+    if(message)return preflightFailure('APK_IDENTITY_REQUIRED',message,'apk-preflight');
+  }
+  async function preflightFailure(code,message,basis){
+      const failure = {code,message};
       await atomicJson(join(attempt,'attempt.json'), {
         schemaVersion:3,type,status:'inconclusive',exitCode:4,allocatedAt,timingsMs,finishedAt:now(),phase:o.flags.phase??null,
         label:o.flags.label??null,device:serial??null,deviceVerification:true,command,commandSha256,oracleSha256,
-        classification:'INCONCLUSIVE',failureDomain:'verification',classificationBasis:'apk-preflight',
+        classification:'INCONCLUSIVE',failureDomain:'verification',classificationBasis:basis,
         failureCode:failure.code,failure,apkAgreement:apk.agreement,deviceEvidence:'notRequested'
       });
       await timeline(o.dir,{type:'verification-gap',attempt:number,summary:message,evidence:`attempts/${number}/apk-identity.json`});
-      await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:'APK preflight inconclusive; verification did not start'});
+      await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:basis+' inconclusive; verification did not start'});
       await refresh(o.dir);
       return {status:'inconclusive',attempt:number,exitCode:4,failure,evidenceDir,zip:join(o.dir,'feedback.zip')};
-    }
   }
   const gitPatch=await timed('git',()=>snapshotPatch(attempt));
   const startedAt=now();const before=await timed('git',()=>captureGit(process.cwd(),o.dir));await atomicJson(join(attempt,'git-before.json'),before);
   const captureDevice=type==='command' && !!serial && !!packageName;
 
-  const preEvidence=captureDevice?await timed('deviceCapture',()=>deviceEvidence(serial,packageName,evidenceDir,'before',o.dir)):undefined;
+  if(uiRequest){
+    try{
+      ui=await timed('uiPreflight',()=>startSession(serial,packageName,uiRequest,o.flags['ui-profile'],evidenceDir));
+    }catch(e){return preflightFailure('UI_PREFLIGHT_FAILED',errText(e),'ui-preflight');}
+  }
+  try{
+  if(ui){
+    oracleSha256=sha(JSON.stringify({oracleSha256,uiBackend:ui.stats.backend}));
+    const path=join(attempt,'oracle-manifest.json');
+    await atomicJson(path,{...await readJson(path),uiBackend:ui.stats.backend,oracleSha256});
+  }
+  const preEvidence=captureDevice?await timed('deviceCapture',()=>deviceEvidence(serial,packageName,evidenceDir,'before',o.dir,ui)):undefined;
   if(number!=='001') {
     const previous=String(Number(number)-1).padStart(3,'0');
     const previousGit=await readJson(join(attemptRoot,previous,'git-after.json')).catch(()=>undefined);
@@ -644,7 +691,7 @@ async function commandRun(o) {
 
   await timeline(o.dir,{type:'attempt-started',attempt:number,summary:type==='device'?`Device run; planSHA=${planSha256}`:`Command run; label=${o.flags.label??''}`,command:command.map((arg,i)=>i===0?basename(arg):arg).slice(0,50)});
   let stdout='',stderr='',code=1,spawnError;
-  let executionEnv={...process.env,TAPHOUND_EVIDENCE_DIR:evidenceDir};
+  let executionEnv={...process.env,TAPHOUND_EVIDENCE_DIR:evidenceDir,TAPHOUND_ATTEMPT:number};
   if (type==='device') executionEnv.TAPHOUND_SCREENSHOT_CASE=o.dir;
   let isolation='notRequested';
   // An opaque host wrapper can first reveal device use when it invokes the scoped adb.
@@ -666,23 +713,50 @@ async function commandRun(o) {
       isolation='path-guarded-not-sandboxed';
     }catch(e){executionEnv={...executionEnv,TAPHOUND_DEVICE_SERIAL:serial,ANDROID_SERIAL:serial,SERIAL:serial};isolation='unverified-adb-guard-unavailable';}
   }
+  if(ui){
+    const bin=join(attempt,'bin');
+    await mkdir(bin,{recursive:true});
+    const launcher=join(bin,'th-ui');
+    await writeFile(launcher,'#!/bin/sh\nexec "$TAPHOUND_NODE" "$TAPHOUND_UI" "$@"\n',{mode:0o700,flag:'wx'});
+    executionEnv={...executionEnv,TAPHOUND_UI_SOCKET:ui.path,TAPHOUND_UI:join(SELF,'th-ui.mjs'),
+      TAPHOUND_NODE:process.execPath,TAPHOUND_UI_BACKEND:ui.stats.backend,PATH:bin+':'+executionEnv.PATH};
+    if(isolation==='path-guarded-not-sandboxed')executionEnv.TAPHOUND_UI_ACTIVE='1';
+  }
   const logcat=captureDevice?await timed('logcatStart',()=>startExecLogcat(serial,evidenceDir)):undefined;
   const commandStart=performance.now();
+  const out=await open(join(attempt,'stdout.txt'),'wx',0o600);
+  const err=await open(join(attempt,'stderr.txt'),'wx',0o600).catch(async e=>{await out.close();throw e;});
+  async function capture(stream,file){
+    let remaining=MAX_OUTPUT_BYTES;
+    const chunks=[];
+    for await(const chunk of stream){
+      if(!remaining)continue;
+      const bytes=chunk.subarray(0,remaining);
+      await file.writeFile(bytes);
+      chunks.push(bytes);
+      remaining-=bytes.length;
+    }
+    return Buffer.concat(chunks).toString();
+  }
   try {
     const child=spawn(command[0],command.slice(1),{cwd:process.cwd(),env:executionEnv,stdio:['ignore','pipe','pipe'],shell:false});
-    child.stdout.on('data',chunk=>{if(stdout.length<MAX_OUTPUT_BYTES)stdout+=chunk.toString().slice(0,MAX_OUTPUT_BYTES-stdout.length);});
-    child.stderr.on('data',chunk=>{if(stderr.length<MAX_OUTPUT_BYTES)stderr+=chunk.toString().slice(0,MAX_OUTPUT_BYTES-stderr.length);});
-    code=await new Promise(resolveClose=>{child.on('error',e=>{spawnError=errText(e);resolveClose(127);});child.on('close',x=>resolveClose(x??1));});
+    const closed=new Promise(resolveClose=>{
+      child.on('error',e=>{spawnError=errText(e);});
+      child.on('close',x=>resolveClose(spawnError?127:x??1));
+    });
+    const results=await Promise.allSettled([closed,capture(child.stdout,out),capture(child.stderr,err)]);
+    for(const result of results)if(result.status==='rejected')throw result.reason;
+    [code,stdout,stderr]=results.map(r=>r.value);
   } catch(e){spawnError=errText(e);}
+  finally {await Promise.all([out.close(),err.close()]);}
   timingsMs.command=Math.round(performance.now()-commandStart);
   const logcatResult=logcat?await timed('logcatStop',()=>logcat.stop()):undefined;
+  await ui?.finishCommands();
   const crashState=captureDevice && o.flags['require-crash-check'] ? await appProcessState(serial,packageName) : undefined;
-  const postEvidence=captureDevice?await timed('deviceCapture',()=>deviceEvidence(serial,packageName,evidenceDir,'after',o.dir)):undefined;
+  const postEvidence=captureDevice?await timed('deviceCapture',()=>deviceEvidence(serial,packageName,evidenceDir,'after',o.dir,ui)):undefined;
   let crashArtifact;
   if(captureDevice){try {crashArtifact=await writeCaptured(join(evidenceDir,'crash.log'),await commandBytes(process.env.ADB||'adb',['-s',serial,'logcat','-d','-b','crash','-t','250'],{timeoutMs:5000}));}catch{}}
   await atomicJson(join(evidenceDir,'capture-manifest.json'),{before:preEvidence??null,after:postEvidence??null,logcat:logcatResult??null,crashArtifact:crashArtifact??null,crashState});
-  await writeFile(join(attempt,'stdout.txt'),stdout,{flag:'wx',mode:0o600});
-  await writeFile(join(attempt,'stderr.txt'),stderr,{flag:'wx',mode:0o600});
   const after=await timed('git',()=>captureGit(process.cwd(),o.dir));await atomicJson(join(attempt,'git-after.json'),after);
   let runnerResult;
   if(type==='device') {
@@ -705,6 +779,10 @@ async function commandRun(o) {
   }
   const undeclaredDevice=scopeMarker && await stat(scopeMarker).catch(e=>{if(e.code!=='ENOENT')throw e;});
   let scopeFailure;
+  if(ui?.stats.failed){
+    scopeFailure={code:'UI_STEP_FAILED',message:'Managed UI step failed. Inspect evidence/ui-steps.jsonl and stdout.txt.',basis:'ui-session'};
+    status='inconclusive';code=4;
+  }
   if(undeclaredDevice){
     scopeFailure={code:'APK_IDENTITY_REQUIRED',message:'The wrapper used adb without APK preflight. Rerun exec with --package for the bound app.'};
     status='inconclusive';code=4;
@@ -713,8 +791,16 @@ async function commandRun(o) {
     status='inconclusive';code=4;
     scopeFailure={code:'CRASH_CHECK_UNAVAILABLE',message:'Required process or crash-buffer evidence is unavailable'};
   }
+  if(type==='command'&&status==='passed'){
+    try {await checkScenarioFiles(o.dir,number);}
+    catch(e){
+      scopeFailure={code:e.code??'CUSTOM_ASSERTION_UNVERIFIED',message:errText(e),basis:'scenario-results'};
+      status='inconclusive';code=4;
+    }
+  }
+  if(command[0]==='gradlew'&&code===127)spawnError=(spawnError??'gradlew unavailable')+'. Use ./gradlew from the project root.';
   const {classification,failureDomain,classificationBasis,failureCode}=scopeFailure
-    ? {classification:'INCONCLUSIVE',failureDomain:'verification',classificationBasis:scopeFailure.code==='CRASH_CHECK_UNAVAILABLE'?'crash-check':'apk-preflight',failureCode:scopeFailure.code}
+    ? {classification:'INCONCLUSIVE',failureDomain:'verification',classificationBasis:scopeFailure.basis??(scopeFailure.code==='CRASH_CHECK_UNAVAILABLE'?'crash-check':'apk-preflight'),failureCode:scopeFailure.code}
     : classifyExecution({type,status,code,spawnError,stderr,stdout,runnerFailure:runnerResult?.failure,commandLifecycle,requireLogcat:!!o.flags['require-logcat']});
   const oracleFilesAfter=type==='command'?await Promise.all(oracle.oracleFiles.filter(x=>x.available).map(async x=>{try{return {path:x.path,sha256:sha(await readFile(x.path))};}catch{return {path:x.path,sha256:null};}})):[];
   const oracleChangedDuringRun=oracleFilesAfter.some(x=>oracle.oracleFiles.find(y=>y.path===x.path)?.sha256!==x.sha256);
@@ -729,13 +815,14 @@ async function commandRun(o) {
       }
     }
   }
-  const detail={schemaVersion:3,type,status,allocatedAt,timingsMs,requiredCrashCheck:!!o.flags['require-crash-check'],phase:o.flags.phase??null,label:o.flags.label??null,oracleReview:oracleReview?{sha256:oracleReview.sha256,versionPath:oracleReview.versionPath}:null,deviceVerification:deviceVerification||!!undeclaredDevice,device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(failure?{failure}:{}),...(spawnError?{spawnError}:{})};
+  const detail={schemaVersion:3,type,status,...(ui?{ui:ui.stats}:{}),allocatedAt,timingsMs,requiredCrashCheck:!!o.flags['require-crash-check'],phase:o.flags.phase??null,label:o.flags.label??null,oracleReview:oracleReview?{sha256:oracleReview.sha256,versionPath:oracleReview.versionPath}:null,deviceVerification:deviceVerification||!!undeclaredDevice,device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??ui?.stats.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(failure?{failure}:{}),...(spawnError?{spawnError}:{})};
   await writeFile(join(attempt,'attempt.json'),JSON.stringify(detail,null,2)+'\n',{flag:'wx'});
   await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:`${status} (exit ${code})`,...(detail.failure?{details:detail.failure.code??errText(detail.failure)}:{})});
   if(classification==='UNDETERMINED_FAILURE'||classification==='INCONCLUSIVE'||classification==='LOGCAT_EVIDENCE_UNAVAILABLE')
     await timeline(o.dir,{type:'verification-gap',attempt:number,summary:`Attempt ${number}: ${classification}; failure cause or required evidence not established`,details:'Inspect saved stdout/stderr and device artifacts before attributing a product defect'});
   await refresh(o.dir);
-  return {status,attempt:number,exitCode:code,...(detail.failure?{failure:detail.failure}:{}),evidenceDir:join(attempt,'evidence'),zip:join(o.dir,'feedback.zip')};
+  return {status,attempt:number,exitCode:code,...(ui?{ui:ui.stats}:{}),...(spawnError?{spawnError}:{}),...(detail.failure?{failure:detail.failure}:{}),evidenceDir:join(attempt,'evidence'),zip:join(o.dir,'feedback.zip')};
+  }finally{await ui?.close();}
 }
 async function recordImpactPlan(o) {
   await loaded(o.dir);
@@ -746,7 +833,7 @@ async function recordImpactPlan(o) {
   for(const risk of plan.risks??[])
     await timeline(o.dir,{type:'risk',riskId:risk.id,severity:risk.severity,blocking:risk.blocking,summary:risk.reason});
   await refresh(o.dir);
-  return {status:'recorded',...result,zip:join(o.dir,'feedback.zip')};
+  return {status:'recorded',...result,...(result.requiredScenarios?.length?{regressionHint:regressionHint(result.requiredScenarios)}:{}),zip:join(o.dir,'feedback.zip')};
 }
 async function recordOracleReview(o) {
   await loaded(o.dir);
@@ -881,6 +968,11 @@ async function execute(o){
       try {const m=await loaded(o.dir);if(!m.final){await timeline(o.dir,{type:'operation-rejected',command:o.command,summary:`${error.code??'ERROR'}: ${errText(error)}`});await refresh(o.dir);}}catch{/* preserve original exception */}
     }
     throw error;
+  }
+  if(result.zipCurrent){
+    const receipt=result.exportMetrics??await readJson(join(o.dir,'export-metrics.json')).catch(()=>null);
+    const parts=receipt?.uploadParts??[];
+    result.uploadFiles=parts.length?parts.map(p=>join(o.dir,p.name)):[result.zip];
   }
   if(result.zipCurrent===undefined&&result.zip)result.zipCurrent=false;
   print(result);

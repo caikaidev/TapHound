@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {copyFile, link, mkdir, readFile, readdir, rename, rm, rmdir, unlink, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
+import {isUploadPart} from './split-feedback.mjs';
 const lockName='.journal-lock';
 const pendingName='.finish-pending';
 const busy=()=>Object.assign(Error('This case already has a writer. Wait for it to finish and retry.'),{code:'CASE_BUSY'});
@@ -65,7 +66,8 @@ async function recover(dir){
     if(manifest.final)return;
     const backup=join(stage,'previous');
     const saved=new Set(await readdir(backup));
-    for(const name of outputs){
+    const parts=[...saved,...await readdir(dir)].filter(isUploadPart);
+    for(const name of new Set([...outputs,...parts])){
       if(!saved.has(name)){await unlink(join(dir,name)).catch(missing);continue;}
       const restore=join(stage,'restore-'+name);
       await unlink(restore).catch(missing);
@@ -99,9 +101,12 @@ export async function sealJournal(dir,prepare){
     const result=await prepare(stage);
     const backup=join(stage,'previous');
     await mkdir(backup);
-    for(const name of outputs)await snapshot(join(dir,name),join(backup,name)).catch(missing);
+    const nextParts=(await readdir(stage)).filter(isUploadPart);
+    const oldParts=(await readdir(dir)).filter(isUploadPart);
+    for(const name of [...outputs,...oldParts])await snapshot(join(dir,name),join(backup,name)).catch(missing);
     await writeFile(join(stage,'prepared'),'1',{flag:'wx'});
-    for(const name of outputs)await rename(join(stage,name),join(dir,name));
+    for(const name of oldParts)if(!nextParts.includes(name))await unlink(join(dir,name));
+    for(const name of [...outputs,...nextParts])await rename(join(stage,name),join(dir,name));
     // Last and only commit point. A closed case always has its completed archive.
     await rename(join(stage,'manifest.json'),join(dir,'manifest.json'));
     await rm(stage,{recursive:true,force:true}).catch(()=>{});

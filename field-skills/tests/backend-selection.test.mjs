@@ -316,3 +316,17 @@ test('ADB launcher rejects a nonnumeric deadline before launching', () => temp(a
   assert.equal(run.body.code, 'PLAN_INVALID');
   assert.equal(run.adb.length, 0);
 }));
+
+test('elements filters one MCP sample without launching an app',()=>temp(async dir=>{
+  const coordinates={x:0,y:0,width:10,height:10};
+  const mcp=await fakeMcp(dir,['FAKE123'],false,{elements:['toast','other','toast2'].map(identifier=>({
+    identifier,text:identifier==='toast2'?'hidden':'Urgent',coordinates
+  }))});
+  const trace=join(dir,'calls');
+  const r=spawnSync(process.execPath,[runner,'elements','--device','FAKE123','--id-prefix','toast','--filter','^Urgent$'],
+    {encoding:'utf8',env:{...process.env,TAPHOUND_MCP_COMMAND:mcp,FAKE_MCP_TRACE:trace}});
+  assert.equal(r.status,0,r.stdout);
+  assert.deepEqual(JSON.parse(r.stdout).elements.map(x=>x.id),['toast']);
+  assert.deepEqual((await readFile(trace,'utf8')).trim().split('\n').map(line=>JSON.parse(line).name),
+    ['mobile_list_available_devices','mobile_list_elements_on_screen']);
+}));

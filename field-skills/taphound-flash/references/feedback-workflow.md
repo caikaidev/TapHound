@@ -10,6 +10,51 @@ Register the Oracle **before** running target or regression attempts, including 
 
 Final device checks for the same serial and package must agree on one APK digest when a build is bound. Rerun affected checks after rebuilding. Use separate cases for variants sharing a package name. A pre-fix RED may use an older build. Host-only tests need no APK. Discovery includes Android variant sets such as `testPaidRelease` and `androidTestDebug`. For custom directories under `src/`, repeat `discover --test-source-set integrationTest --test-source-set qa` with the project’s actual source set names. An unrecognized test-like directory or a missing configured set leaves discovery incomplete.
 
+## Plan separate runs before the first exec
+
+Read `regressionHint` from `impact`. A single **gate invocation** must name every required scenario. Multiple passing attempts can supply the evidence. Each must still match the current source, Oracle, device and applicable APK. Keep the target attempt separate. Gate options are sets, so the report or frozen plan establishes which attempt covered each scenario. Earlier gate calls do not accumulate.
+
+For example, with required scenarios B and C, keep both passing attempts and submit them together.
+
+```bash
+node "$JOURNAL" gate --dir "$FB" --gate regression --status PASS \
+  --scenario B --scenario C --attempt 009 --attempt 044 \
+  --evidence attempts/009/evidence/scenario-results.json \
+  --evidence attempts/009/evidence/observed.json \
+  --evidence attempts/044/evidence/scenario-results.json \
+  --evidence attempts/044/evidence/observed.json --summary "B and C preserved"
+```
+
+### Custom exec output
+
+Write both files in `$TAPHOUND_EVIDENCE_DIR`. Use `$TAPHOUND_ATTEMPT` (including leading zeros) in the journal-relative evidence path. First capture the actual measurement in `observed.json`, for example `{"measurements":{"dialogVisible":true}}`. Then write `scenario-results.json` with the same measured value.
+
+```json
+{"version":2,"scenarios":[{"id":"B","status":"passed","assertions":[
+  {"id":"dialogVisible","operator":"equals","expected":true,"actual":true,
+   "evidence":"attempts/009/evidence/observed.json"}
+]}]}
+```
+
+A successful command emitting a malformed report becomes INCONCLUSIVE (exit 4). Every assertion needs an object with a primitive measurement. In Python, `dict.update()` returns `None`, so append the updated dictionary itself. Attach the report and every observation at gate time. Do not synthesize measurements from expected values. Commands without this report still work.
+
+Follow `attempts/NNN/stdout.txt` and `stderr.txt` with `tail -f` during execution (first 4 MiB per stream, subject to child buffering). After a killed writer, use `event --dir "$FB" --type note --attempt 043 --summary "Host timed out"` for an allocated attempt. Incomplete attempts cannot prove a result.
+
+### Dialogs, overlays and setup
+
+A successful UIAutomator dump can omit a Toast, dialog or overlay such as `ty=2038 UrgentDialog`. Inspect `before-windows.txt`, `after-windows.txt` and errors in `capture-manifest.json` for device-scoped exec. For transient UI, sample during the assertion using same-device multi-window accessibility when available or `adb -s "$SERIAL" shell dumpsys window windows`. Check visibility and ownership. A window record or ShowDialog log alone cannot establish visible content. Window dumps may contain other apps' titles. Review before sharing.
+
+```bash
+SCRIPTS=$(dirname "$JOURNAL")
+node "$SCRIPTS/field-runner.mjs" elements --device "$SERIAL" --filter 'Urgent|Dismiss'
+node "$SCRIPTS/field-runner.mjs" elements --device "$SERIAL" --id-prefix 'dev.example:id/dialog'
+node "$SCRIPTS/reset-device-state.mjs" --device "$SERIAL"
+```
+
+The elements command filters one Mobile MCP JSON response locally by id, text or label. Setup presses Home and lists windows for inspection. Only add `--overlay-package dev.example` to force-stop a known test-owned package or `--stop-device-server` to send TERM to matching mobilecli.DeviceServer app_process instances after closing the MCP client. This can disrupt active sessions. Never blindly dismiss calendar or permission prompts. Inspect remaining windows before starting verification.
+
+New screenshots automatically try lossless WebP with cwebp/dwebp or ImageMagick 7. PNG stays when no encoder works, verification fails or WebP saves no bytes. Export preserves recorded evidence hashes.
+
 For `exec --require-crash-check`, supply the device and package. An unavailable post-command process or crash-buffer check prevents a passing result. Everything following the first `--` is passed on to the child, including further separators. Inspect `timingsMs` in attempts and the export metrics to separate verification and packaging costs.
 
 Keep the three Skill directories adjacent. All commands below are run **by the Agent after installing Skills by Copy**, not by the user during installation. Use `node /absolute/path/to/taphound-flash/scripts/feedback.mjs` from the Android project root; no npm dependency or TapHound CLI required.
@@ -80,7 +125,7 @@ Prefer `feedback.mjs run` for device UI operations with `target.match` (exact, p
 ```bash
 node "$JOURNAL" exec --dir "$FB" --label unit-red \
   --oracle-file app/src/test/java/.../ReportedBugTest.kt \
-  -- ./gradlew :app:testDebugUnitTest --tests '...ReportedBugTest'
+  -- ./gradlew :app:testDebugUnitTest --tests '...ReportedBugTest' --rerun-tasks --no-build-cache
 ```
 
 Do not classify compilation errors, missing executables (126/127), device connection failure or unrelated exceptions as the user-reported Bug. The journal records `INFRA_ERROR` for command launch failures, `BUILD_ERROR` when build-tool output identifies a build failure, `ASSERTION_FAILURE` for script-declared assertions (not proof of product fault), and `UNDETERMINED_FAILURE` when evidence cannot establish the domain. Attempts also save `failureDomain`, `classificationBasis` and any runner `failureCode`. Undetermined/inconclusive attempts automatically create a `verification-gap` event; impact risks generate `risk` events and appear in the summary. The **Agent still has to classify actual reproduction**.
@@ -166,3 +211,13 @@ Use `finish.testTotals` from the command response or `manifest.final.testTotals`
 Install the Field Skills together. If the installed skill or shared scripts changed, export the case and start a new one. Compare runtime-context.json hashes when investigating a mismatch.
 
 Default `review` export omits unreferenced raw Logcat files from ZIP, preserving originals locally and listing omissions. Attach any log required by a gate or assertion explicitly. `export --mode full` or `finish --mode full` includes unreferenced logs within the existing archive budget; it does not guarantee every byte fits. Confirmed RED evidence, selected attempt snapshots and assertion evidence references have priority. `export-metrics.json` records actual packaging duration and size locally, outside the ZIP (avoids self-referential measurements). If finish fails while the case remains open, export before delivering the feedback path. Finished cases cannot be re-exported or edited.
+
+## Uploading feedback under a 40 MB limit
+
+Use the **entire `uploadFiles` list** returned by `finish`, `export` or a current `status`. Up to 39,900,000 bytes this is just `feedback.zip`. For larger archives, upload all `feedback.part-NNN.zip` files together and leave the full `feedback.zip` local. Each part is a standalone ZIP. Extract them into the same empty directory to recover the selected files. Do not concatenate the ZIPs. The summary and gate metadata are prioritized in the first part. Sizes and SHA-256 hashes are in `export-metrics.json`. The existing 32 MiB single evidence file and 70 MiB pre-compression selection budgets still apply.
+
+To split a previously generated TapHound archive without editing its sealed journal, use a new directory outside the journal.
+
+```bash
+node "$(dirname "$JOURNAL")/split-feedback.mjs" "$FB/feedback.zip" "$FB-upload"
+```

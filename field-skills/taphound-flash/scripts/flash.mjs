@@ -12,6 +12,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import process from 'node:process';
+import {androidLayout} from './android-layout.mjs';
 import { validateTarget, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
 import { createActionFreshness, indexFreshnessChecks } from './action-freshness.mjs';
 import { observeUi, readBeforeDeadline, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
@@ -105,6 +106,9 @@ async function hierarchy(serial,signal) {
   }
 }
 function snapshot(serial,pkg,signal) {
+  if(process.env.TAPHOUND_FLASH_LAYOUT==='android-cli'){
+    return observeUi(async()=> (await androidLayout(serial,13000,signal,pkg)).nodes);
+  }
   return observeUi(async () => parseUiXml(await hierarchy(serial,signal),pkg,{includeOtherPackages:true}));
 }
 async function waitTarget(serial,pkg,target,absent,timeoutMs,holdMs) {
@@ -222,7 +226,14 @@ async function run(opts,plan) {
       }
     }
   } catch(error) {failure={stepIndex:null,code:error.code??'EXECUTION_ERROR',message:errorText(error)};}
-  try {const xml=await hierarchy(serial);await writeFile(join(opts.out,'hierarchy.xml'),xml);evidence.hierarchy=join(opts.out,'hierarchy.xml');evidence.hierarchyAtMs=Date.now();}
+  try {
+    const cli=process.env.TAPHOUND_FLASH_LAYOUT==='android-cli';
+    const data=cli?(await androidLayout(serial)).raw:await hierarchy(serial);
+    const file=join(opts.out,cli?'hierarchy.json':'hierarchy.xml');
+    await writeFile(file,data);
+    evidence.hierarchy=file;
+    evidence.hierarchyAtMs=Date.now();
+  }
   catch(error){evidence.hierarchyError=errorText(error);}
   try {
     const png=join(opts.out,'screenshot.png');
@@ -239,7 +250,7 @@ async function run(opts,plan) {
   if (failure && stepFailureStatus(failure.code) === 'inconclusive') status='inconclusive';
   else if (failure) status=failure.stepIndex===null && failure.code!=='APP_CRASHED'?'error':'failed';
   if(status==='error'&&!failure) failure={stepIndex:null,code:'EVIDENCE_MISSING',message:evidence.screenshotError??'Screenshot missing'};
-  const result={schemaVersion:1,status,backend:'adb',device:serial,startedAt,finishedAt:new Date().toISOString(),steps,evidence,...(failure?{failure}:{})};
+  const result={schemaVersion:1,status,backend:process.env.TAPHOUND_FLASH_LAYOUT==='android-cli'?'android-cli':'adb',device:serial,startedAt,finishedAt:new Date().toISOString(),steps,evidence,...(failure?{failure}:{})};
   await writeFile(join(opts.out,'result.json'),JSON.stringify(result,null,2)+'\n');
   return result;
 }

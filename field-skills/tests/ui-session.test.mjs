@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,writeFile,readFile,copyFile,chmod} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {parseAndroidLayout} from '../taphound-flash/scripts/android-layout.mjs';
+const invoke=promisify(execFile);
+const scripts=join(import.meta.dirname,'../taphound-flash/scripts');
+const fixture=name=>join(import.meta.dirname,'fixtures',name);
+async function setup(t){
+  const cwd=await mkdtemp(join(tmpdir(),'th-session-'));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const path=name=>join(cwd,name);
+  const env={...process.env,ADB:fixture('fake-feedback-adb.mjs'),TAPHOUND_MCP_COMMAND:path('mcp.mjs'),
+    TAPHOUND_ANDROID_COMMAND:path('android'),FAKE_MCP_TRACE:path('trace')};
+  await copyFile(fixture('fake-mobile-mcp.mjs'),env.TAPHOUND_MCP_COMMAND);
+  await chmod(env.TAPHOUND_MCP_COMMAND,0o700);
+  await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123']}));
+  await writeFile(path('android'),`#!/bin/sh
+[ "$*" = 'layout --device=FAKE123 --no-idle' ] || exit 7
+echo "$*" >> android.log
+echo '[{"text":"Hello","resourceId":"dev.taphound.demo:id/title","clickable":true,"bounds":"[10,20][30,60]"}]'
+`,{mode:0o700});
+  const run=async(file,...args)=>{
+    const r=await invoke(process.execPath,[join(scripts,file),...args],{cwd,env,timeout:25000})
+      .catch(e=>{if(!e.stdout)throw e;return e;});
+    return JSON.parse(r.stdout);
+  };
+  const journal=(cmd,...args)=>run('feedback.mjs',cmd,'--dir','journal',...args);
+  const exec=(backend,command,...args)=>journal('exec','--package','dev.taphound.demo','--ui-backend',backend,...args,'--','sh','-ec',command);
+  const read=name=>readFile(path(name),'utf8');
+  assert.equal((await journal('start','--device','FAKE123','--skill','tap-check','--task','session')).status,'started');
+  return {path,env,run,read,exec};
+}
+
+test('managed exec shares one MCP, captures both snapshots and rejects competing dumps',async t=>{
+  const {exec,read}=await setup(t);
+  const r=await exec('mobile-mcp',`
+    th-ui wait --text Hello --timeout 3000
+    th-ui tap --id result
+    th-ui dump --filter '^Hello$'
+    th-ui long-press --text Hello
+    th-ui swipe --from 10,10 --to 20,20
+    th-ui type --value hello
+    th-ui back
+    th-ui windows --filter UrgentDialog
+    th-ui screenshot --output "$TAPHOUND_EVIDENCE_DIR/mid.png"
+    if adb shell uiautomator dump; then exit 9; fi`);
+  assert.equal(r.status,'passed',JSON.stringify(r));
+  assert.equal(r.ui.backend,'mobile-mcp');
+  assert.equal(r.ui.reads,4);
+  const calls=(await read('trace')).trim().split('\n').map(line=>JSON.parse(line).name);
+  assert.equal(calls.filter(x=>x==='mobile_list_available_devices').length,1);
+  assert.equal(calls.filter(x=>x==='mobile_list_elements_on_screen').length,6);
+  assert.equal(calls.filter(x=>x==='mobile_click_on_screen_at_coordinates').length,1);
+  const p='journal/attempts/001/evidence/';
+  assert.equal(JSON.parse(await read(p+'before-hierarchy.json'))[0].id,'result');
+  assert.equal(JSON.parse(await read(p+'after-hierarchy.json'))[0].id,'result');
+  assert.equal((await read(p+'ui-steps.jsonl')).trim().split('\n').length,8);
+  assert.match(await read('journal/attempts/001/stderr.txt'),/contention/);
+});
+
+test('benchmark checks a required selector and binds the profile to the serial',async t=>{
+  const {run,exec,path,read}=await setup(t);
+  const result=await run('th-ui.mjs','benchmark','--device','FAKE123','--id','title','--samples','1','--output','profile.json');
+  assert.equal(result.recommended,'android-cli',JSON.stringify(result));
+  assert.equal(result.results.length,3);
+  const selected=await exec('auto','th-ui wait --id title; th-ui tap --text Hello','--ui-profile','profile.json');
+  assert.equal(selected.status,'passed',JSON.stringify(selected));
+  assert.equal(selected.ui.backend,'android-cli');
+  assert.match(await read('android.log'),/--no-idle/);
+  await writeFile(path('profile.json'),JSON.stringify({...result,device:'OTHER'}));
+  const wrong=await exec('auto','touch should-not-run','--ui-profile','profile.json');
+  assert.equal(wrong.failure.code,'UI_PREFLIGHT_FAILED');
+  await assert.rejects(read('should-not-run'),{code:'ENOENT'});
+});
+
+test('MCP ambiguity cannot be ignored and never triggers another backend',async t=>{
+  const {path,exec,read}=await setup(t);
+  const item={identifier:'same',coordinates:{x:0,y:0,width:10,height:20}};
+  await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],elements:[item,item]}));
+  const r=await exec('auto','th-ui tap --id same || true');
+  assert.equal(r.failure.code,'UI_STEP_FAILED',JSON.stringify(r));
+  assert.equal(r.ui.backend,'mobile-mcp');
+  assert.doesNotMatch(await read('trace'),/mobile_click/);
+  await assert.rejects(read('android.log'),{code:'ENOENT'});
+});
+
+test('Android CLI runner launches via ADB and uses JSON for all layout reads',async t=>{
+  const {env,run,path,read}=await setup(t);
+  env.ADB=fixture('fake-adb.mjs');
+  env.FAKE_UI_XML='<hierarchy/>';
+  env.FAKE_ADB_TRACE=path('adb.log');
+  await writeFile(path('plan.json'),JSON.stringify({version:1,packageName:'dev.taphound.demo',
+    steps:[{action:'tap',target:{id:'title'}},{action:'expect',target:{text:'Hello'}}]}));
+  const r=await run('field-runner.mjs','run','plan.json','--device','FAKE123','--backend','android-cli','--out','out');
+  assert.equal(r.status,'passed',JSON.stringify(r));
+  assert.equal(r.backend,'android-cli');
+  assert.doesNotMatch(await read('adb.log'),/uiautomator/);
+  assert.match(await read('out/hierarchy.json'),/Hello/);
+});
+
+test('Android layout preserves ancestors and omits hidden nodes',()=>{
+  const nodes=parseAndroidLayout(JSON.stringify({clickable:true,bounds:{left:0,top:0,right:15,bottom:20},children:[
+    {'resource-id':'ok',text:'Hi',bounds:'[0,0][10,10]'},{'off-screen':true,text:'Hi'}]}));
+  assert.equal(nodes.length,2);
+  assert.equal(nodes[1].parent,nodes[0]);
+  assert.throws(()=>parseAndroidLayout('[]'));
+  assert.throws(()=>parseAndroidLayout('{"text":"bad","bounds":"broken"}'));
+});

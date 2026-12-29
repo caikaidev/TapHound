@@ -93,3 +93,55 @@ test('a dead writer and interrupted commit are recovered before the next mutatio
   assert.match(await readFile(path('timeline.jsonl'),'utf8'),/Recovered/);
   assert.equal((await finish()).status,'INCONCLUSIVE');
 });
+
+test('oversize feedback is split into independent, bounded ZIPs without recursive inclusion',async t=>{
+  const {randomBytes,createHash}=await import('node:crypto');
+  const {inflateRawSync}=await import('node:zlib');
+  const {path,run,finish}=await fixture(t);
+  const hashes=new Map();
+  for(const name of ['one.png','two.png','three.png']){
+    const data=randomBytes(14_000_000);
+    hashes.set(name,createHash('sha256').update(data).digest('hex'));
+    await writeFile(path(name),data);
+  }
+  const exported=await run('export');
+  assert.equal(exported.uploadFiles.length,2);
+  assert.ok(exported.exportMetrics.archiveBytes>40_000_000);
+  const final=await finish();
+  assert.equal(final.status,'INCONCLUSIVE',JSON.stringify(final));
+  assert.deepEqual(final.uploadFiles,exported.uploadFiles);
+  assert.deepEqual((await run('status')).uploadFiles,final.uploadFiles);
+  const names=new Set();
+  for(const [index,file] of final.uploadFiles.entries()){
+    const zip=await readFile(file);
+    assert.ok(zip.length<=39_900_000);
+    const metric=final.exportMetrics.uploadParts[index];
+    assert.equal(metric.bytes,zip.length);
+    assert.equal(metric.sha256,createHash('sha256').update(zip).digest('hex'));
+    const end=zip.length-22;
+    assert.equal(zip.readUInt32LE(end),0x06054b50);
+    let cursor=zip.readUInt32LE(end+16);
+    while(cursor<end){
+      assert.equal(zip.readUInt32LE(cursor),0x02014b50);
+      const n=zip.readUInt16LE(cursor+28);
+      const name=zip.toString('utf8',cursor+46,cursor+46+n);
+      const pos=zip.readUInt32LE(cursor+42);
+      assert.equal(zip.readUInt32LE(pos),0x04034b50);
+      assert.equal(zip.toString('utf8',pos+30,pos+30+n),name);
+      assert.ok(!names.has(name));
+      names.add(name);
+      if(hashes.has(name)){
+        const start=pos+30+n;
+        const data=inflateRawSync(zip.subarray(start,start+zip.readUInt32LE(cursor+20)));
+        assert.equal(createHash('sha256').update(data).digest('hex'),hashes.get(name));
+        hashes.delete(name);
+      }
+      cursor+=46+n;
+    }
+    if(!index)assert.ok(names.has('summary.md'));
+  }
+  assert.equal(hashes.size,0);
+  const manifest=JSON.parse(await readFile(path('zip-manifest.json'),'utf8'));
+  assert.deepEqual(names,new Set([...manifest.included,'zip-manifest.json','zip-omissions.txt']));
+  assert.ok(![...names].some(name=>name.startsWith('feedback.part-')));
+});

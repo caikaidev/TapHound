@@ -181,7 +181,9 @@ test('freshly copied JUnit report with an old suite timestamp is stale',()=>sand
   assert.equal(call(base,['exec','--dir',fb,'--',process.execPath,'-e','']).exit,0);
   const xml=join(base,'cached.xml');
   await writeFile(xml,'<testsuite tests="1" failures="0" errors="0" timestamp="2000-01-01T00:00:00Z"><testcase name="cached"/></testsuite>');
-  assert.equal(gate(base,fb,'existing-tests',['--attempt','001','--test','unit1','--test-report',xml]).code,'TEST_REPORT_STALE');
+  const stale=gate(base,fb,'existing-tests',['--attempt','001','--test','unit1','--test-report',xml]);
+  assert.equal(stale.code,'TEST_REPORT_STALE');
+  assert.match(stale.message,/\.\/gradlew .*--rerun-tasks --no-build-cache/);
 }));
 test('Gradle-backed regression cannot use a green command without test reports',()=>sandbox(async base=>{
   const {fb}=await fixture(base);
@@ -413,4 +415,42 @@ test('gate rejects oversized required evidence before hashing and can be retried
   await truncate(join(fb,path),33*1024*1024);
   assert.equal(gate(base,fb,'target',['--attempt','001','--evidence',path]).code,'FEEDBACK_CORE_OMITTED');
   assert.equal(gate(base,fb,'target',['--attempt','001']).exit,0);
+}));
+
+test('impact explains one regression gate across separate exec attempts',()=>sandbox(async base=>{
+  const {fb,impactFile}=await fixture(base);
+  const result=call(base,['impact','--dir',fb,'--file',impactFile]);
+  assert.match(result.regressionHint,/2 required.*--scenario B --scenario C.*--attempt/);
+  const args=[];
+  for(const id of ['B','C']){
+    const run=call(base,['exec','--dir',fb,'--',process.execPath,'-e',`
+      const fs=require('node:fs'),dir=process.env.TAPHOUND_EVIDENCE_DIR;
+      const evidence='attempts/'+process.env.TAPHOUND_ATTEMPT+'/evidence/observed.json';
+      fs.writeFileSync(dir+'/observed.json',JSON.stringify({measurements:{seen:true}}));
+      fs.writeFileSync(dir+'/scenario-results.json',JSON.stringify({version:2,scenarios:[{
+        id:'${id}',status:'passed',assertions:[{id:'seen',operator:'equals',expected:true,actual:true,evidence}]
+      }]}));`]);
+    assert.equal(run.exit,0,JSON.stringify(run));
+    const prefix='attempts/'+run.attempt+'/evidence/';
+    args.push('--scenario',id,'--attempt',run.attempt,'--evidence',prefix+'scenario-results.json','--evidence',prefix+'observed.json');
+  }
+  const pass=gate(base,fb,'regression',args);
+  assert.equal(pass.exit,0,JSON.stringify(pass));
+  assert.deepEqual(pass.attempts,['001','002']);
+}));
+
+test('exec rejects invalid assertion shapes, missing files and mismatched observations early',()=>sandbox(async base=>{
+  const {fb}=await fixture(base);
+  for(const kind of ['null','missing','mismatch','escape']){
+    const run=call(base,['exec','--dir',fb,'--',process.execPath,'-e',`
+      const fs=require('node:fs'),dir=process.env.TAPHOUND_EVIDENCE_DIR;
+      const evidence='attempts/'+process.env.TAPHOUND_ATTEMPT+'/evidence/'+('${kind}'==='escape'?'../':'')+'observed.json';
+      if('${kind}'!=='missing')fs.writeFileSync(dir+'/observed.json','{}');
+      fs.writeFileSync(dir+'/scenario-results.json',JSON.stringify({version:2,scenarios:[{
+        id:'C',status:'passed',assertions:['${kind}'==='null'?null:{id:'seen',operator:'equals',expected:true,actual:true,evidence}]
+      }]}));`]);
+    assert.equal(run.exit,4,JSON.stringify(run));
+    assert.equal(run.failure.code,kind==='mismatch'?'CUSTOM_OBSERVATION_MISMATCH':'CUSTOM_ASSERTION_UNVERIFIED');
+    if(kind==='mismatch')assert.match(run.failure.message,/measurements/);
+  }
 }));

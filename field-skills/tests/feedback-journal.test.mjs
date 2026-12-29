@@ -209,6 +209,7 @@ test('exec device sidecar preserves before/after screenshot hierarchy Logcat and
   assert.equal(r.exit,0);
   const capture=JSON.parse(await read(home,'attempts/001/evidence/capture-manifest.json'));
   assert.equal(capture.before.status,'complete');assert.equal(capture.after.status,'complete');
+  for(const phase of ['before','after'])assert.match(await read(home,'attempts/001/evidence/'+capture[phase].windows),/UrgentDialog.*2038/);
   assert.equal(capture.logcat.status,'captured');
   assert.equal(capture.logcat.truncated,false);
   assert.doesNotMatch(await read(home,'attempts/001/evidence/logcat.txt'),/old backlog/);
@@ -470,4 +471,50 @@ test('a proxy, a failed attempt and tampered evidence cannot close a case',()=>c
   await writeFile(join(home,'attempts/002/evidence/field-result.json'),'{}');
   assert.equal(finish().code,'ASSERTION_EVIDENCE_CHANGED');
   assert.equal(JSON.parse(await read(home,'manifest.json')).final,undefined);
+}));
+
+test('interrupted exec keeps live output and allows notes only for allocated attempts',()=>context(async dir=>{
+  const {home}=await prep(dir);
+  const run=spawnSync(process.execPath,[feedback,'exec','--dir',home,'--',process.execPath,'-e',`
+    const fs=require('node:fs'),file=process.env.TAPHOUND_EVIDENCE_DIR+'/../stdout.txt';
+    console.log('step one');
+    const timer=setInterval(()=>{
+      if(fs.readFileSync(file,'utf8').includes('step one')){
+        clearInterval(timer);
+        process.kill(process.ppid,'SIGKILL');
+      }
+    },20);
+    setTimeout(()=>process.exit(1),4000).unref();`],{cwd:dir,timeout:10000});
+  assert.equal(run.signal,'SIGKILL');
+  assert.match(await read(home,'attempts/001/stdout.txt'),/step one/);
+  const note=['event','--dir',home,'--type','note','--summary','host timeout','--attempt'];
+  assert.equal(invoke(dir,[...note,'001']).exit,0);
+  assert.notEqual(invoke(dir,[...note,'002']).exit,0);
+  await assert.rejects(read(home,'attempts/001/attempt.json'),{code:'ENOENT'});
+}));
+
+test('setup targets only the bound device and explicitly requested processes',()=>context(async dir=>{
+  const adb=join(dir,'adb');
+  const trace=join(dir,'trace');
+  await writeFile(adb,`#!/bin/sh
+echo "$@" >> "$TRACE"
+case "$4" in
+  ps) printf '431 app_process / com.mobilecli.DeviceServer\\n432 echo mobilecli.DeviceServer\\n';;
+  cat) case "$5" in
+    /proc/431/*) printf 'app_process\\0/\\0com.mobilecli.DeviceServer\\0';;
+    *) printf 'echo\\0mobilecli.DeviceServer\\0';;
+  esac;;
+  dumpsys) echo 'Window #0 Window{abc Home}';;
+esac`,{mode:0o700});
+  const reset=(...args)=>spawnSync(process.execPath,[join(dirname(feedback),'reset-device-state.mjs'),...args],
+    {encoding:'utf8',env:{...process.env,ADB:adb,TRACE:trace,TAPHOUND_DEVICE_SERIAL:'D'}});
+  assert.equal(reset('--device','other').status,1);
+  assert.equal(reset('--device','D').status,0);
+  assert.doesNotMatch(await readFile(trace,'utf8'),/kill|force-stop|other/);
+  const result=reset('--device','D','--stop-device-server','--overlay-package','dev.example');
+  assert.equal(result.status,0,result.stdout);
+  const log=await readFile(trace,'utf8');
+  assert.match(log,/-s D shell kill -TERM 431/);
+  assert.doesNotMatch(log,/kill -TERM 432/);
+  assert.match(log,/-s D shell am force-stop dev.example/);
 }));

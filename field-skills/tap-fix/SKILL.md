@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.17-copy-ready"
+  version: "3.18-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior
@@ -14,6 +14,10 @@ When asked to diagnose/fix a specific Android bug or crash, **first prove the re
 
 Read shared `../taphound-flash/references/v36-oracle-evidence.md`, `../taphound-flash/references/v35-reliability.md`, `../taphound-flash/references/feedback-workflow.md`, `../taphound-flash/references/impact-regression.md`, and `../taphound-flash/references/log-evidence.md`. This copy-ready Skill depends only on adjacent `../taphound-flash/scripts/`. Never require Journey/Contract/TapHound CLI. Every device attempt and unit attempt goes through `../taphound-flash/scripts/feedback.mjs`; the journal keeps all intermediate failure outputs and a ZIP regardless of eventual success.
 
+
+## Device sessions for scripts
+
+For new multi-step device scripts, read [the session guide](../taphound-flash/references/ui-session.md). Prefer `feedback.mjs exec --device SERIAL --package APP --ui-backend auto -- bash scenario.sh`. Use `th-ui wait`, `tap`, `long-press` and filtered JSON dumps inside the script. Avoid fixed sleeps, repeated host calls, raw UIAutomator and restarting DeviceServer. Keep ADB for business logs, injections and scoped system checks. Use a same-device benchmark profile when available. For an existing XML-based script, migrate its selectors first or keep legacy exec. For a frozen Flash plan, `run --backend android-cli` reads Android layout with `--no-idle`. Do not feed the impact file to run.
 
 ## v3.6 automatic expectation check (no new user approval Gate)
 
@@ -83,3 +87,5 @@ node "$JOURNAL" finish --dir "$FB" --status FIXED --summary "RED→GREEN, existi
 The example is not a fixed set of steps; use task-specific scripts and files. The runner tries **Mobile MCP → Appium → ADB for UI on the same selected device**; ADB auxiliary Logcat/Crash and APK checks remain allowed. A failed business assertion must not trigger switching to a different backend/device. `feedback.mjs exec --device SERIAL` uses a best-effort ADB PATH guard for custom scripts; it cannot sandbox absolute binaries or Gradle's internal multi-device routing. Do not use an unscoped Gradle `connectedAndroidTest` task; run instrumentation with a verified explicitly selected device. Missing device identity/isolation must block claims about actual device validation. Source-specific logs, positive app result, and immutable oracles are expected when they are meaningful. Any test changes must be justified with versioned evidence, never disguised as identical reproduction.
 
 After success or failure, tell the user `FB/feedback.zip` and the per-gate results. Redact user data, credentials, personal chats, APK paths, raw Logcat and screenshots before upload. No claim of exhaustive bug freedom.
+
+For ChatGPT uploads, provide every path in `uploadFiles` from the current export or finish. When split, upload all numbered ZIPs together and keep the full `feedback.zip` locally. Each upload stays below 40 MB.

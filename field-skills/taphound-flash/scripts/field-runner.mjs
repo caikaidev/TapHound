@@ -3,9 +3,11 @@
  *  Auto priority: mobile-mcp -> Appium -> bundled flash/ADB. Never switch after a test has begun.
  *  Node 22+; no required npm dependency (MCP protocol uses stdio JSON-RPC).
  */
+import {openMobile} from './mobile-session.mjs';
+import {androidLayout} from './android-layout.mjs';
 import { optimizeScreenshot } from './screenshot-compression.mjs';
 import { spawn, execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +30,7 @@ const WINDOW_MS = 250;
 
 function parseOptions(argv) {
   const [command, ...rest] = argv;
-  if (!['probe', 'run'].includes(command)) throw fail('USAGE', 'Usage: field-runner.mjs probe|run <plan.json> [--out dir] [--backend auto|mobile-mcp|appium|adb] [--device serial] [--require-crash-check]');
+  if (!['probe', 'run'].includes(command)) throw fail('USAGE', 'Usage: field-runner.mjs probe|run <plan.json> [--out dir] [--backend auto|mobile-mcp|appium|android-cli|adb] [--device serial] [--require-crash-check]');
   const opts = { command, backend: 'auto', out: undefined, device: undefined, requireCrashCheck: false };
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i];
@@ -41,7 +43,7 @@ function parseOptions(argv) {
     else throw fail('USAGE', `Unknown argument: ${word}`);
   }
   if (!opts.planPath) throw fail('USAGE', 'Plan file required');
-  if (!['auto', 'mobile-mcp', 'appium', 'adb'].includes(opts.backend)) throw fail('USAGE', 'Unknown backend');
+  if (!['auto', 'mobile-mcp', 'appium', 'android-cli', 'adb'].includes(opts.backend)) throw fail('USAGE', 'Unknown backend');
   if (command === 'run' && !opts.out) throw fail('USAGE', '--out is required');
   if (opts.out) opts.out = resolve(opts.out);
   return opts;
@@ -117,93 +119,6 @@ async function adbActivity(serial, packageName, ms=5000) {
 }
 function expectedActivity(activity, packageName) { return activity.startsWith('.') ? packageName + activity : activity; }
 
-class McpClient {
-  constructor(command) { this.command = command; this.child = undefined; this.pending = new Map(); this.nextId = 1; this.buffer = ''; this.closed = false; }
-  async connect() {
-    this.child = spawn(this.command, [], { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, MOBILEMCP_DISABLE_TELEMETRY: '1' } });
-    this.child.stdout.setEncoding('utf8');
-    this.child.stdout.on('data', s => {
-      this.buffer += s;
-      for (;;) {
-        const idx = this.buffer.indexOf('\n'); if (idx < 0) break;
-        const line = this.buffer.slice(0, idx).trim(); this.buffer = this.buffer.slice(idx + 1);
-        if (!line) continue;
-        try {
-          const data = JSON.parse(line), p = this.pending.get(data.id);
-          if (p) { this.pending.delete(data.id); data.error ? p.reject(fail('MCP_ERROR', JSON.stringify(data.error))) : p.resolve(data.result); }
-        } catch { /* ignore invalid provider output, pending call times out */ }
-      }
-    });
-    this.child.on('error', e => this.rejectPending(e));
-    this.child.on('exit', code => this.rejectPending(fail('MCP_DISCONNECTED', `MCP server exited: ${code}`)));
-    await this.request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'taphound-field-runner', version: '0.1.0' } }, 4000);
-    this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
-  }
-  rejectPending(error) { for (const p of this.pending.values()) p.reject(error); this.pending.clear(); }
-  async request(method, params = {}, timeout = 8000) {
-    const id = this.nextId++;
-    const work = new Promise((resolve, reject) => {
-      const t = setTimeout(() => { this.pending.delete(id); reject(fail('MCP_TIMEOUT', `${method} timed out`)); }, timeout);
-      this.pending.set(id, { resolve: x => { clearTimeout(t); resolve(x); }, reject: x => { clearTimeout(t); reject(x); } });
-    });
-    this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-    return work;
-  }
-  async tool(name, args = {}, timeoutMs=20000) {
-    const r = await this.request('tools/call', { name, arguments: args }, Math.min(timeoutMs,20000));
-    const text = (r.content ?? []).filter(x => x.type === 'text').map(x => x.text).join('\n');
-    if (r.isError) throw fail('MCP_TOOL_FAILED', `${name}: ${text}`);
-    return text;
-  }
-  async close() { if (this.closed) return; this.closed = true; this.rejectPending(fail('MCP_CLOSED', 'Client closed')); if (this.child) { this.child.stdin.end(); this.child.kill(); } }
-}
-function parseMcpElements(raw) {
-  const prefix = 'Found these elements on screen: ';
-  if (!raw.startsWith(prefix)) throw fail('UI_UNAVAILABLE', 'Unexpected Mobile MCP elements response');
-  let list;
-  try { list = JSON.parse(raw.slice(prefix.length)); }
-  catch { throw fail('UI_UNAVAILABLE', 'Mobile MCP returned invalid JSON for the element list'); }
-  if (!Array.isArray(list)) throw fail('UI_UNAVAILABLE', 'Mobile MCP did not provide an element list');
-  return list.map(e => {
-    const r = e?.coordinates ?? {};
-    if (![r.x, r.y, r.width, r.height].every(Number.isFinite) || r.width <= 0 || r.height <= 0) throw fail('UI_UNAVAILABLE', 'Mobile MCP element lacks valid coordinates');
-    const bounds=[r.x,r.y,r.x+r.width,r.y+r.height];
-    return {id:e.identifier,text:e.text ?? e.value,desc:e.label ?? e.name,enabled:e.enabled !== false,
-      visible:e.visible !== false && e.displayed !== false,clickable:e.clickable,bounds};
-  });
-}
-async function openMobile(opts, plan, adbSerial) {
-  const client = new McpClient(process.env.TAPHOUND_MCP_COMMAND || 'mcp-server-mobile');
-  try {
-    await client.connect();
-    const listed = JSON.parse(await client.tool('mobile_list_available_devices'));
-    const android = (listed.devices ?? []).filter(d => d.platform?.toLowerCase() === 'android' && d.state !== 'offline');
-    if (!opts.device && adbSerial && android.some(d => d.id !== adbSerial)) {
-      throw fail('DEVICE_CONFLICT', `ADB selected ${adbSerial}, but Mobile MCP lists other Android devices. Specify --device SERIAL`);
-    }
-    const bound = opts.device ?? adbSerial;
-    const chosen = bound ? android.find(x => x.id === bound) : android.length === 1 ? android[0] : undefined;
-    if (!chosen) throw fail('MCP_DEVICE_UNAVAILABLE', 'Mobile MCP requires one Android device; use --device if several are connected');
-    const serial = chosen.id;
-    const crashSerial = adbSerial === serial ? serial : undefined;
-    if ((opts.requireCrashCheck || plan.logChecks?.length) && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Crash/Logcat evidence');
-    if (plan.steps.some(x => x.action === 'expectActivity') && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Activity assertions');
-    const readElements = ms => client.tool('mobile_list_elements_on_screen', { device: serial, format: 'json' },ms);
-    parseMcpElements(await readElements());
-    return {
-      kind: 'mobile-mcp', device: serial, crashSerial, close: () => client.close(),
-      start: async () => { await client.tool('mobile_terminate_app', { device: serial, packageName: plan.packageName }).catch(() => undefined); await client.tool('mobile_launch_app', { device: serial, packageName: plan.packageName }); },
-      elements: async ms => parseMcpElements(await readElements(ms)),
-      tap: hit => dispatchTap(coordinateTap(hit,{requireClickable:false,flat:true}),
-        ({point}) => client.tool('mobile_click_on_screen_at_coordinates', { device:serial, ...point })),
-      type: (text,dispatch) => dispatch(() => client.tool('mobile_type_keys', { device: serial, text, submit: false })),
-      back: async () => client.tool('mobile_press_button', { device: serial, button: 'BACK' }),
-      activity: ms => adbActivity(crashSerial, plan.packageName,ms),
-      screenshot: async out => { await client.tool('mobile_save_screenshot', { device: serial, saveTo: out }); },
-      evidence: async out => writeFile(out, await readElements())
-    };
-  } catch (e) { await client.close(); throw e; }
-}
 function appiumUrl() {
   const raw = process.env.TAPHOUND_APPIUM_URL || DEFAULT_APPIUM;
   const url = new URL(raw);
@@ -296,17 +211,18 @@ async function choose(opts, plan) {
   for (const choice of order) {
     try {
       if (choice === 'mobile-mcp') {
-        const runner = await openMobile({ ...opts, device: opts.device ?? plan.device }, plan, adbSerial);
+        const runner = await openMobile({ ...opts, device: opts.device ?? plan.device }, plan, adbSerial, adbActivity);
         return { runner, probed };
       }
       if (choice === 'appium') {
         const runner = await openAppium({ ...opts, device: opts.device ?? plan.device }, plan, adbSerial);
         return { runner, probed };
       }
-      if (choice === 'adb') {
+      if (choice === 'adb' || choice === 'android-cli') {
         if (!adbSerial) throw fail('ADB_UNAVAILABLE', 'ADB not found or no uniquely selected online device');
         if (plan.steps.some(x => x.action === 'type' && /[^\x20-\x7e]/.test(x.text))) throw fail('CAPABILITY_MISSING', 'Flash ADB input supports printable ASCII only');
-        return { runner: { kind: 'adb', device: adbSerial, crashSerial: adbSerial }, probed };
+        if(choice==='android-cli')await androidLayout(adbSerial);
+        return { runner: { kind: choice, device: adbSerial, crashSerial: adbSerial }, probed };
       }
     } catch (error) {
       if (error.code === 'DEVICE_CONFLICT') throw error;
@@ -426,16 +342,37 @@ async function runUi(runner, opts, plan, probed) {
 async function runAdb(opts, plan, probed, serial) {
   const flash = process.env.TAPHOUND_FLASH_SCRIPT || join(HERE, 'flash.mjs');
   await mkdir(opts.out, { recursive: true });
-  const child = spawn(process.execPath, [flash, 'run', opts.planPath, '--device', serial, '--out', opts.out], { stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
+  const child = spawn(process.execPath, [flash, 'run', opts.planPath, '--device', serial, '--out', opts.out], { stdio: ['ignore', 'pipe', 'pipe'], env: {...process.env,TAPHOUND_FLASH_LAYOUT:opts.backend==='android-cli'?'android-cli':'adb'} });
   let stdout = '', stderr = '';
   child.stdout.setEncoding('utf8').on('data', x => stdout += x);
   child.stderr.setEncoding('utf8').on('data', x => stderr += x);
   const exit = await new Promise((done, reject) => { child.on('error', reject); child.on('close', done); });
   let underlying;
   try { underlying = JSON.parse(stdout); } catch { throw fail('FLASH_OUTPUT_INVALID', `Flash did not return JSON (exit ${exit}): ${stderr.slice(-800)}`); }
-  return { schemaVersion:1, backend:'adb', device:serial, probes:probed, status:underlying.status, failure:underlying.failure, evidence:underlying.evidence, steps:underlying.steps ?? [], flashExit: exit, source:'existing-taphound-flash', plan:opts.planPath };
+  return { schemaVersion:1, backend:opts.backend==='android-cli'?'android-cli':'adb', device:serial, probes:probed, status:underlying.status, failure:underlying.failure, evidence:underlying.evidence, steps:underlying.steps ?? [], flashExit: exit, source:'existing-taphound-flash', plan:opts.planPath };
+}
+// Read-only exploration. Filter the single preflight sample without launching an app.
+async function listElements(args){
+  let options;
+  try {
+    options=parseArgs({args,options:{device:{type:'string'},filter:{type:'string'},'id-prefix':{type:'string'}}}).values;
+  }catch(e){throw fail('USAGE',message(e));}
+  if(!options.device)throw fail('USAGE','elements requires --device SERIAL');
+  let filter;
+  if(options.filter!==undefined){
+    validateTarget({text:options.filter,match:'regex'});
+    filter=new RegExp(options.filter);
+  }
+  const runner=await openMobile(options,{steps:[]});
+  try {
+    const elements=runner.initialElements.filter(e=>
+      (!options['id-prefix']||String(e.id??'').startsWith(options['id-prefix']))&&
+      (!filter||[e.id,e.text,e.desc].some(value=>typeof value==='string'&&filter.test(value))));
+    console.log(JSON.stringify({device:runner.device,matchedCount:elements.length,elements}));
+  }finally{await runner.close();}
 }
 async function main() {
+  if(process.argv[2]==='elements')return listElements(process.argv.slice(3));
   const opts = parseOptions(process.argv.slice(2));
   const plan = validatePlan(JSON.parse(await readFile(opts.planPath,'utf8')));
   const { runner, probed } = await choose(opts,plan);
@@ -457,7 +394,7 @@ async function main() {
         console.log(JSON.stringify(result,null,2));process.exitCode=4;return;
       }
     }
-    const result = runner.kind === 'adb'
+    const result = ['adb','android-cli'].includes(runner.kind)
       ? await runAdb(opts,plan,probed,runner.device)
       : await runUi(runner,opts,plan,probed);
     if (observer !== undefined) {

@@ -4,6 +4,7 @@ import {lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile} from '
 import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {preChangeAttempts} from './attempt-policy.mjs';
+import {prepareUploads} from './split-feedback.mjs';
 import {inflateRawSync} from 'node:zlib';
 
 const evidenceDir = 'taphound-evidence';
@@ -133,6 +134,7 @@ export async function writeCheckResult(dir, manifest, reviewFile) {
       await mkdir(stage);
       await writeFile(join(stage, 'feedback.zip'), zip, {mode: 0o600});
       await writeFile(join(stage, 'summary.md'), summary, {mode: 0o600});
+      await prepareUploads(join(stage,'feedback.zip'),stage);
       try { await rename(stage, dest); }
       catch (error) {
         if (!['ENOTEMPTY', 'EEXIST', 'EPERM'].includes(error.code)) throw error;

@@ -1,0 +1,67 @@
+# 真机操作与测速 · Field Skills 3.18
+
+三个 Skill 要一起替换。请先用旧版完成或导出正在进行的任务，再为新版创建新的反馈目录。需要 Node.js 22+、ADB 以及一台已授权的测试设备。Mobile MCP 和 Android CLI 都是可选项。支持 macOS 和 Linux 上的 Bash 脚本。
+
+## 1. 在稳定页面测速
+
+从解压目录运行，换成实际序列号。先打开测试 App 的代表性页面，关闭其他正在读同一设备 UI 的自动化客户端。测速只读取页面，不会启动 App 或点击。它会依次测试 ADB、Android CLI 和 Mobile MCP。设备端服务可能在客户端退出后继续存在。
+
+```bash
+S="$PWD/taphound-flash/scripts"
+SERIAL=YOUR_SERIAL
+node "$S/th-ui.mjs" benchmark --device "$SERIAL" --samples 3 \
+  --output "$HOME/taphound-$SERIAL.json"
+```
+
+推荐加上页面上唯一、稳定的 `--id et_input` 或 `--text '发送'`。只有每次读取都恰好匹配一个目标的后端才参与推荐。不加选择器时只检查能否读到可识别的节点。报告包含首次启动耗时、后续读取样本、中位数、可见节点数量和目标命中次数。按后续读取中位数推荐，不能据此推断整条链的提速比例。切换设备、App、客户端版本或页面类型后重新测。报告留在本地，可重复使用。
+
+- Mobile MCP 默认查找 `mcp-server-mobile`。如仅在 IDE 配置过 MCP，请设置 `TAPHOUND_MCP_COMMAND` 为可执行文件的绝对路径。需要参数时使用独立启动脚本。
+- Android CLI 需要 `android layout --device=SERIAL --no-idle`，可通过 `TAPHOUND_ANDROID_COMMAND` 指定程序路径。旧版 SDK 里的同名工具可能不支持该命令。
+- 没有可用后端时测速退出码为 4，报告会给出每个后端的原因。若其他工具占用 UiAutomation，先退出相关客户端。不要在脚本里反复杀进程。
+
+## 2. 新建一个只读检查任务
+
+在 Android 项目根目录执行，保留上一步的 S 和 SERIAL，替换包名。下例只验证连接和读取，不能作为业务 PASS 证据。正式验收仍需完成 impact、Oracle、断言和门禁。
+
+```bash
+PKG=dev.example.app
+FB=$(mktemp -d)
+node "$S/feedback.mjs" start --dir "$FB" --device "$SERIAL" --skill tap-check --task 'UI session smoke'
+node "$S/feedback.mjs" exec --dir "$FB" --package "$PKG" \
+  --ui-profile "$HOME/taphound-$SERIAL.json" -- bash -ec '
+  th-ui dump --filter "发送|回复"
+  th-ui windows --filter "UrgentDialog|2038"
+'
+node "$S/feedback.mjs" export --dir "$FB"
+```
+
+`--ui-profile` 会先尝试同一序列号的推荐后端。未测速可改用 `--ui-backend auto`，顺序为 mobile-mcp、android-cli、adb。仅预检可以回退。需要固定后端时改成 `--ui-backend mobile-mcp`、`--ui-backend android-cli` 或 `--ui-backend adb`。固定模式预检失败会返回 INCONCLUSIVE，脚本不会启动。传统的 `exec --backend` 只标注外部命令，不能与新参数混用。
+
+## 3. 改造自定义脚本
+
+```bash
+node "$S/feedback.mjs" exec --dir "$FB" --package "$PKG" \
+  --ui-backend mobile-mcp --oracle-file ./scenario.sh -- bash ./scenario.sh
+```
+
+`th-ui` 只在启用新参数的 exec 子进程 PATH 中提供。可把多段脚本放进一次 exec，按顺序调用。整个 attempt 共用一个后端，Mobile MCP 只建立一次宿主连接。每条 UI 操作都会重新读需要的状态，不复用点击前的快照。脚本退出后关闭连接。独立 attempt 之间不共享进程。
+
+下列示例会修改测试界面，只适用于已授权的测试会话。根据实际页面替换选择器。
+
+```bash
+set -euo pipefail
+th-ui wait --id et_input --timeout 5000
+th-ui dump --id-prefix 'dev.example.app:id/' > "$TAPHOUND_EVIDENCE_DIR/chat.json"
+th-ui long-press --text '测试消息' --duration 800
+th-ui tap --text '回复' --timeout 4000
+th-ui wait --id quote_preview --hold 350 --timeout 4000
+th-ui screenshot --output "$TAPHOUND_EVIDENCE_DIR/quote.png"
+th-ui back
+```
+
+- `tap` 和 `long-press` 自带条件等待，不必在前面再等一次。选择器三选一 `--id`、`--text`、`--desc`，支持 `--match exact|prefix|contains|regex`。超时和持续时间单位为毫秒。匹配多个元素或命中竞争目标会停止操作。
+- `th-ui type --value hello` 使用当前焦点。非基础字符优先使用 Mobile MCP，敏感文本不要通过命令行传入。`th-ui swipe --from 540,1500 --to 540,500 --duration 350` 使用设备坐标。长按、滑动、截图和窗口查询需要 ADB，普通 MCP 点击和输入使用 MCP。
+- 保留原有的业务注入、日志和正向断言。用条件等待替换固定 sleep。旧的 XML 解析代码需要迁移，`th-ui dump` 输出 JSON，节点在 `elements`，字段包含 id、text、desc、bounds。MCP 的平面列表不保证父子关系。直接调用 `adb shell uiautomator dump` 会与会话争用，受管 PATH 会拦截该命令。请勿从绝对路径绕过。旧脚本仍可不带新参数运行。
+- `--no-idle` 可能读取到动画中间帧，关键状态用 `--hold` 确认。普通快照无法保证枚举所有弹窗。窗口记录只能辅助判断，仍需可见内容、截图或业务观测。定向读取优先于整屏返回。
+- 检查 `attempt.json` 中的 `ui`、`timingsMs.uiPreflight` 和 `evidence/ui-steps.jsonl`。每条会话请求记录动作、耗时、读取次数和读取耗时。读取耗时包含在步骤时间内，步骤时间包含在命令时间内。截图由子进程直接写文件，不计入会话步骤。会话请求失败后即使脚本吞掉错误也不能获得 PASS。
+- 对于 Flash v1 计划，可直接用 `feedback.mjs run --backend android-cli --plan plan.json`，同时指定反馈目录和设备。它用 ADB 启动、输入和检查进程，用 Android CLI 读取 UI。原有 run auto 顺序不变。多设备协作仍需明确分开各设备的操作，单个会话只绑定一台设备。

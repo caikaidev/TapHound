@@ -3,7 +3,7 @@
  * it references actual passing attempts, a stable source snapshot and saved evidence.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, readdir, stat, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, readdir, stat, rename, realpath, lstat } from 'node:fs/promises';
 import { join, relative, resolve, sep, basename } from 'node:path';
 import {readOracleReview} from './oracle-review.mjs';
 import {MAX_FILE_BYTES} from './feedback-pack-policy.mjs';
@@ -44,28 +44,67 @@ const gates=new Set(['target','existing-tests','regression']);
 const risks=new Set(['critical','high','medium','low']);
 /** Custom scripts attest to their own observations, not independent UI facts. */
 export function verifyCustomScenarioReport(report,attempt,attached,observationsByPath={}) {
-  if(report?.version!==2||!Array.isArray(report.scenarios))
+  if(report?.version!==2||!Array.isArray(report.scenarios)||!report.scenarios.length)
     throw error('CUSTOM_ASSERTION_UNVERIFIED','Custom scenario-results.json must use version 2 with measured assertions; v1 status strings cannot prove PASS');
   const covered=[];
   const refs=new Set(attached.map(x=>x.path));
   for(const scenario of report.scenarios){
     if(!safeName(scenario?.id)||scenario.status!=='passed'||!Array.isArray(scenario.assertions)||!scenario.assertions.length)
       throw error('CUSTOM_ASSERTION_UNVERIFIED','Custom scenario requires id, passed status, and nonempty measured assertions');
-    for(const a of scenario.assertions){
+    for(const [index,a] of scenario.assertions.entries()){
       const primitive=x=>['string','number','boolean'].includes(typeof x)&&x!==null&&(typeof x!=='number'||Number.isFinite(x));
       const path=a?.evidence;
       if(!safeName(a?.id)||a?.operator!=='equals'||!primitive(a?.expected)||!primitive(a?.actual)||a.actual!==a.expected||
         typeof path!=='string'||!path.startsWith(`attempts/${attempt}/evidence/`)||!refs.has(path))
-        throw error('CUSTOM_ASSERTION_UNVERIFIED',`Scenario ${scenario.id} requires a matching measured equals assertion and a separate attached evidence file from Attempt ${attempt}`);
+        throw error('CUSTOM_ASSERTION_UNVERIFIED',`Scenario ${scenario.id} assertions[${index}] requires a matching measured equals assertion and a separate attached evidence file from Attempt ${attempt}`);
       const measurements=observationsByPath[path]?.measurements;
-      if(!measurements||typeof measurements!=='object'||
+      if(!measurements||Array.isArray(measurements)||typeof measurements!=='object'||
         !Object.prototype.hasOwnProperty.call(measurements,a.id)||
         !primitive(measurements[a.id])||measurements[a.id]!==a.actual)
-        throw error('CUSTOM_OBSERVATION_MISMATCH',`Scenario ${scenario.id} assertion ${a.id} does not match the separately captured JSON measurements at ${path}`);
+        throw error('CUSTOM_OBSERVATION_MISMATCH',`Scenario ${scenario.id} assertion ${a.id} does not match the separately captured JSON measurements at ${path}. Expected {"measurements":{"${a.id}":<actual>}}`);
     }
     covered.push(scenario.id);
   }
   return covered;
+}
+// Exec checks local evidence early. Gate additionally requires explicit attachments.
+export async function checkScenarioFiles(dir,attempt,attached){
+  const prefix=`attempts/${attempt}/evidence/`;
+  const reportPath=prefix+'scenario-results.json';
+  const root=join(dir,prefix);
+  const info=await lstat(join(dir,reportPath)).catch(e=>{
+    if(!attached && e.code==='ENOENT')return null;
+    throw e;
+  });
+  if(!info)return [];
+  const base=await realpath(root);
+  if(base!==join(await realpath(dir),'attempts',attempt,'evidence'))
+    throw error('EVIDENCE_PATH_UNSAFE','Custom evidence directory must stay inside its attempt');
+  async function load(path){
+    const file=join(dir,path);
+    const metadata=await lstat(file).catch(()=>null);
+    if(!metadata?.isFile()||metadata.size>MAX_FILE_BYTES||!((await realpath(file)).startsWith(base+sep)))
+      throw error('CUSTOM_ASSERTION_UNVERIFIED',`Missing, unsafe or oversized evidence: ${path}`);
+    return readJson(file).catch(()=>{throw error('CUSTOM_ASSERTION_UNVERIFIED',`Invalid JSON: ${path}`);});
+  }
+  const data=await load(reportPath);
+  const observations=Object.create(null);
+  for(const scenario of Array.isArray(data?.scenarios)?data.scenarios:[]){
+    for(const a of Array.isArray(scenario?.assertions)?scenario.assertions:[]){
+      const path=a?.evidence;
+      if(typeof path!=='string'||Object.hasOwn(observations,path))continue;
+      if(!path.startsWith(prefix)||path===reportPath||requireInside(dir,resolve(dir,path))!==path)
+        throw error('CUSTOM_ASSERTION_UNVERIFIED',`Expected a separate observation under ${prefix}: ${path}`);
+      if(attached&&!attached.some(entry=>entry.path===path))
+        throw error('CUSTOM_ASSERTION_UNVERIFIED',`Attach measurement with --evidence ${path}`);
+      observations[path]=await load(path);
+    }
+  }
+  return verifyCustomScenarioReport(data,attempt,attached??Object.keys(observations).map(path=>({path})),observations);
+}
+const gradleHint=' For Gradle, remove only the affected task’s old test-results directory and run ./gradlew <testTask> --rerun-tasks --no-build-cache via exec.';
+export function regressionHint(ids){
+  return `Include all ${ids.length} required scenarios in ONE regression gate: ${ids.map(id=>'--scenario '+id).join(' ')}. Repeat --attempt and --evidence for separate passing runs with unchanged source, Oracle and APK, or use one chained run.`;
 }
 function uniq(arr){return [...new Set(arr)];}
 export async function saveImpact(dir, file, git) {
@@ -123,7 +162,7 @@ async function captureTestReports(dir, list, firstAttemptAt){
   for(const path of list){
     const source=resolve(path), info=await stat(source).catch(()=>undefined);
     if(!info?.isFile()||info.size>4*1024*1024)throw error('TEST_REPORT_MISSING',`Test report missing or too large: ${source}`);
-    if(firstAttemptAt && info.mtimeMs < firstAttemptAt-1500)throw error('TEST_REPORT_STALE',`Test report predates the recorded test attempt: ${source}`);
+    if(firstAttemptAt && info.mtimeMs < firstAttemptAt-1500)throw error('TEST_REPORT_STALE',`Test report predates the recorded test attempt: ${source}`+gradleHint);
     const bytes=await readFile(source), digest=sha(bytes);
     const text=bytes.toString('utf8');
     const parsed=parseTestReport(text,source);
@@ -133,7 +172,7 @@ async function captureTestReports(dir, list, firstAttemptAt){
       for(const tag of text.matchAll(/<testsuite\b[^>]*>/g)){
         const stamp=tag[0].match(/\btimestamp=["']([^"']+)["']/)?.[1];
         if(stamp&&/(?:Z|[+-]\d{2}:?\d{2})$/i.test(stamp)&&Date.parse(stamp)<firstAttemptAt-1500)
-          throw error('TEST_REPORT_STALE', 'JUnit suite timestamp predates the recorded test attempt: '+source);
+          throw error('TEST_REPORT_STALE', 'JUnit suite timestamp predates the recorded test attempt: '+source+gradleHint);
       }
     }
     const file=join(dir,'tests','reports',`${Date.now()}-${randomUUID().slice(0,8)}-${basename(path).replace(/[^\w.-]/g,'_')}`);
@@ -223,7 +262,7 @@ export async function gate(dir,input,git,deviceBinding,scope){
   if(input.gate==='regression'){
     const required=plan.scenarios.filter(s=>s.required).map(s=>s.id);
     if(input.status==='NOT_APPLICABLE'&&required.length)throw error('GATE_INVALID','Cannot skip required regressions');
-    if(isPass&&required.some(id=>!(input.scenarios??[]).includes(id)))throw error('GATE_COVERAGE_MISSING',`Required regression scenarios not covered: ${required.filter(id=>!(input.scenarios??[]).includes(id)).join(', ')}`);
+    if(isPass&&required.some(id=>!(input.scenarios??[]).includes(id)))throw error('GATE_COVERAGE_MISSING',`Required regression scenarios not covered: ${required.filter(id=>!(input.scenarios??[]).includes(id)).join(', ')}. ${regressionHint(required)}`);
     if((input.scenarios??[]).some(id=>!plan.scenarios.some(s=>s.id===id)))throw error('GATE_INVALID','Unknown regression scenario');
     if(isPass){
       const declared=new Set();
@@ -242,15 +281,7 @@ export async function gate(dir,input,git,deviceBinding,scope){
       for(const entry of attached){
         if(!/^attempts\/\d+\/evidence\/scenario-results\.json$/.test(entry.path))continue;
         const attempt=entry.path.split('/')[1];if(!selected.includes(attempt))continue;
-        const data=await readJson(join(dir,entry.path)).catch(()=>undefined);
-        if(!data)throw error('CUSTOM_ASSERTION_UNVERIFIED',`Unreadable custom scenario report: ${entry.path}`);
-        const observationPaths=[...new Set(data.scenarios.flatMap(s=>Array.isArray(s.assertions)?s.assertions.map(a=>a?.evidence).filter(Boolean):[]))];
-        const observationsByPath={};
-        for(const path of observationPaths){
-          if(typeof path!=='string'||!attached.some(a=>a.path===path))throw error('CUSTOM_ASSERTION_UNVERIFIED','Custom measurement evidence must be explicitly attached');
-          observationsByPath[path]=await readJson(join(dir,path)).catch(()=>undefined);
-        }
-        for(const scenarioId of verifyCustomScenarioReport(data,attempt,attached,observationsByPath)){
+        for(const scenarioId of await checkScenarioFiles(dir,attempt,attached)){
           declared.add(scenarioId);
           verificationSources.push({scenarioId,attempt,method:'external-measurements',attestation:'custom-script'});
         }

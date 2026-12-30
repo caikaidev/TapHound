@@ -2,14 +2,15 @@
 name: taphound-flash
 metadata:
   author: TapHound
-  version: "3.22-copy-ready"
+  version: "3.23-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.22
+# TapHound Flash — copy-ready UI + Logcat runner v3.23
+Use [Plan v2](references/plan-v2.md) for new workflows. The direct flash.mjs interface below is limited to v1.
 
 Internal runtime for tap-check and tap-fix. Always use the copy inside the active workflow.
 
-The runner is `scripts/field-runner.mjs`, invoked via the **required** feedback wrapper `scripts/feedback.mjs` for business verification. Every test attempt produces a separate preserved evidence directory. Read `references/v36-oracle-evidence.md`, `references/v35-reliability.md`, `references/feedback-workflow.md` and `references/impact-regression.md` before using this Skill to verify a change or bug fix. ADB-only UI operations are delegated to the bundled `scripts/flash.mjs`. Node 22+; no mandatory npm dependencies for these scripts. Mobile MCP requires `mcp-server-mobile`; Appium requires a working UiAutomator2 server. `auto` tries **Mobile MCP → Appium → ADB**; after a test begins, a failed assertion does not cause a backend switch.
+The runner is `scripts/field-runner.mjs`, invoked via the **required** feedback wrapper `scripts/feedback.mjs` for business verification. Every test attempt produces a separate preserved evidence directory. Read `references/v36-oracle-evidence.md`, `references/v35-reliability.md`, `references/feedback-workflow.md` and `references/impact-regression.md` before using this Skill to verify a change or bug fix. For v1 only, ADB-only UI operations are delegated to the bundled `scripts/flash.mjs`. Node 22+; no mandatory npm dependencies for these scripts. Mobile MCP requires `mcp-server-mobile`; Appium requires a working UiAutomator2 server. For v1, `auto` tries **Mobile MCP → Appium → ADB**; after a test begins, a failed assertion does not cause a backend switch.
 
 ## Device sessions for scripts
 

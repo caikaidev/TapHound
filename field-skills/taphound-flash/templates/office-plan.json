@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "packageName": "com.example.office",
+  "launchMode": "current",
+  "steps": [
+    {"action":"expect","target":{"id":"draft_editor"}},
+    {"action":"tapIfPresent","target":{"id":"dismiss_hint"}},
+    {"action":"tap","target":{"id":"draft_subject"}},
+    {"action":"type","text":"周会草稿"},
+    {"action":"tap","target":{"id":"save_draft"}},
+    {"action":"waitAll","targets":[{"text":"周会草稿"},{"id":"draft_saved"}]},
+    {"action":"expect","absent":true,"target":{"id":"save_error"},"holdMs":1500}
+  ]
+}

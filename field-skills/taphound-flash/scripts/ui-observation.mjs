@@ -9,8 +9,8 @@ export function validateObservationOptions(step, defaultTimeoutMs) {
   }
   if (step.holdMs === undefined) return;
   const timeoutMs = step.timeoutMs ?? defaultTimeoutMs ?? 10000;
-  if (step.action !== 'expect' || !Number.isSafeInteger(step.holdMs) || step.holdMs < 1 || step.holdMs >= timeoutMs) {
-    throw Object.assign(new Error('holdMs requires an expect step and a positive duration shorter than its timeout'), {code:'PLAN_INVALID'});
+  if (!['expect','waitAll'].includes(step.action) || !Number.isSafeInteger(step.holdMs) || step.holdMs < 1 || step.holdMs >= timeoutMs) {
+    throw Object.assign(new Error('holdMs requires an expect or waitAll step and a positive duration shorter than its timeout'), {code:'PLAN_INVALID'});
   }
 }
 

@@ -1,9 +1,10 @@
+import {scenarioChecks} from './plan-schema.mjs';
 /** v3.6 feedback gates: immutable impact plans, machine-supported test results and scoped coverage.
  * Gate declarations describe Agent decisions; a PASS is only mechanically admissible when
  * it references actual passing attempts, a stable source snapshot and saved evidence.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, readdir, stat, rename, realpath, lstat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, stat, rename, realpath, lstat } from 'node:fs/promises';
 import { join, relative, resolve, sep, basename } from 'node:path';
 import {readOracleReview} from './oracle-review.mjs';
 import {MAX_FILE_BYTES} from './feedback-pack-policy.mjs';
@@ -293,9 +294,9 @@ export async function gate(dir,input,git,deviceBinding,scope){
         const runPlan=await readJson(join(dir,'attempts',id,'plan.snapshot.json')).catch(()=>undefined);
         if(!runPlan)continue;
         const result=await readJson(join(dir,'attempts',id,'evidence','field-result.json')).catch(async()=>await readJson(join(dir,'attempts',id,'evidence','result.json')).catch(()=>undefined));
-        for(const check of runPlan.scenarioChecks??[]){
-          if(!runPlan.scenarioIds?.includes(check.id)||!Array.isArray(check.assertionSteps)||!check.assertionSteps.length)continue;
-          if(check.assertionSteps.every(index=>Number.isInteger(index)&&['expect','expectActivity'].includes(runPlan.steps?.[index]?.action)&&result?.steps?.some(step=>step.index===index&&step.status==='passed'&&step.action===runPlan.steps[index].action))){
+        for(const check of scenarioChecks(runPlan)){
+          if(!Array.isArray(check.assertionSteps)||!check.assertionSteps.length)continue;
+          if(check.assertionSteps.every(index=>Number.isInteger(index)&&['expect','expectActivity','waitAll'].includes(runPlan.steps?.[index]?.action)&&result?.steps?.some(step=>step.index===index&&step.status==='passed'&&step.action===runPlan.steps[index].action))){
             declared.add(check.id);
             verificationSources.push({scenarioId:check.id,attempt:id,method:'runner-step'});
           }

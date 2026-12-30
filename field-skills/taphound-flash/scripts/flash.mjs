@@ -6,8 +6,6 @@
  * Portable field edition: limited to the Flash v1 plan vocabulary.
  */
 import { optimizeScreenshot } from './screenshot-compression.mjs';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -15,15 +13,13 @@ import process from 'node:process';
 import {androidLayout} from './android-layout.mjs';
 import { validateTarget, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
 import { createActionFreshness, indexFreshnessChecks } from './action-freshness.mjs';
-import { observeUi, readBeforeDeadline, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
+import { observeUi, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
 import { appProcessState } from './adb-process.mjs';
-import { defaultDisplayActivity } from './adb-activity.mjs';
 
-const execAsync = promisify(execFile);
+import {adb,requireAppProcess,waitActivity,launchApp} from './app-launch.mjs';
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const errorText = error => error instanceof Error ? error.message : String(error);
-const POLL_MS = 250;
 
 function options(argv) {
   const [command, planFile, ...words] = argv;
@@ -62,19 +58,6 @@ function validate(p) {
   return p;
 }
 
-async function adb(args, timeoutMs=10000, binary=false, signal) {
-  try {
-    const { stdout } = await execAsync(process.env.ADB || 'adb', args, {
-      timeout: timeoutMs, signal, maxBuffer: 32 * 1024 * 1024,
-      encoding: binary ? 'buffer' : 'utf8', windowsHide: true
-    });
-    return stdout;
-  } catch (error) {
-    if (error.code === 'ENOENT') throw fail('ADB_MISSING', 'adb command not found');
-    throw fail('ADB_FAILED', `adb ${args.join(' ')}: ${errorText(error).slice(0,350)}`);
-  }
-}
-
 async function detectSerial(requested) {
   const list = await adb(['devices'],4000);
   const devices = list.split(/\r?\n/).filter(s => /\sdevice\s*$/.test(s)).map(s => s.trim().split(/\s+/)[0]);
@@ -83,16 +66,6 @@ async function detectSerial(requested) {
   return requested ?? devices[0];
 }
 
-function activityName(name,pkg) { return name?.startsWith('.') ? pkg+name : name; }
-async function currentActivity(serial,pkg,signal) {
-  const output=await adb(['-s',serial,'shell','dumpsys','activity','activities'],6000,false,signal);
-  return defaultDisplayActivity(output,pkg);
-}
-async function requireAppProcess(serial,pkg,signal) {
-  const state = await appProcessState(serial,pkg,signal);
-  if (state === 'missing') throw fail('APP_CRASHED', `App ${pkg} process terminated`);
-  if (state === 'unknown') throw fail('CRASH_CHECK_UNAVAILABLE', `ADB could not verify process ${pkg}`);
-}
 async function hierarchy(serial,signal) {
   const remote=`/sdcard/taphound-field-${randomUUID().slice(0,10)}.xml`;
   try {
@@ -116,44 +89,6 @@ async function waitTarget(serial,pkg,target,absent,timeoutMs,holdMs) {
     await requireAppProcess(serial,pkg,signal);
     return coordinateMatches(await snapshot(serial,pkg,signal),target,pkg);
   },target,absent,timeoutMs,holdMs);
-}
-async function waitActivity(serial,pkg,expect,timeoutMs) {
-  const deadline = performance.now() + timeoutMs;
-  const expected = activityName(expect, pkg);
-  // A launcher intent (including the non-exported Activity fallback) has no fixed Activity.
-  const launcher = expected === undefined;
-  let observedProcess = false;
-  let timeoutError;
-  for (;;) {
-    try {
-      const actual = await readBeforeDeadline(async (_ms,signal)=>{
-        await requireAppProcess(serial,pkg,signal);
-        observedProcess = true;
-        return currentActivity(serial,pkg,signal);
-      }, deadline);
-      if (launcher || actual === expected) return;
-      timeoutError = fail('ACTIVITY_MISMATCH', `Expected ${expected}; actual ${actual}`);
-    } catch (error) {
-      // A timed-out final poll supplies no new foreground sample. Preserve the
-      // last launcher diagnostic without ever accepting a late match.
-      if (launcher && timeoutError && error.code === 'UI_OBSERVATION_UNAVAILABLE') throw timeoutError;
-      if (launcher && !observedProcess && error.code === 'APP_CRASHED') {
-        timeoutError = fail('ACTIVITY_UNAVAILABLE', `No process observed for ${pkg} after launcher start`);
-      } else if (error.code === 'ACTIVITY_UNAVAILABLE' || error.code === 'ADB_FAILED') {
-        timeoutError = launcher ? error : fail('UI_OBSERVATION_UNAVAILABLE', error.message);
-      } else if (launcher && error.code === 'LEFT_APP') {
-        timeoutError = error;
-      } else {
-        throw error;
-      }
-    }
-    const remaining = deadline - performance.now();
-    if (remaining <= POLL_MS) {
-      if (remaining > 0) await sleep(Math.ceil(remaining));
-      throw timeoutError;
-    }
-    await sleep(POLL_MS);
-  }
 }
 async function doStep(step,serial,plan,record,dispatch) {
   const timeout=step.timeoutMs??plan.timeoutMs??10000;
@@ -189,21 +124,7 @@ async function run(opts,plan) {
   });
   await mkdir(opts.out,{recursive:true});
   try {
-    const path=await adb(['-s',serial,'shell','pm','path',plan.packageName]);
-    if (!path.includes('package:')) throw fail('APP_NOT_INSTALLED',`Package ${plan.packageName} is not installed`);
-    await adb(['-s',serial,'shell','am','force-stop',plan.packageName]);
-    let startupActivity=plan.launchMode==='launcher'?undefined:plan.activity;
-    if(startupActivity){
-      try {await adb(['-s',serial,'shell','am','start','-n',`${plan.packageName}/${activityName(startupActivity,plan.packageName)}`],15000);}
-      catch(error){
-        if(!/SecurityException|Permission Denial|not exported|not allowed to start/i.test(errorText(error)))throw error;
-        // An internal/non-exported Activity is reached through the public launcher UI.
-        startupActivity=undefined;
-        evidence.launchFallback='launcher-after-nonexported-activity';
-      }
-    }
-    if(!startupActivity)await adb(['-s',serial,'shell','monkey','-p',plan.packageName,'-c','android.intent.category.LAUNCHER','1'],15000);
-    await waitActivity(serial,plan.packageName,startupActivity,plan.launchTimeoutMs??30000);
+    await launchApp(serial,plan,evidence);
     for(const [index,step] of plan.steps.entries()){
       const at=Date.now();
       const record={index,action:step.action,startedAtMs:at};

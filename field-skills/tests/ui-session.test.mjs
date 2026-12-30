@@ -249,3 +249,94 @@ esac`,{mode:0o700});
   assert.equal(first.reads,1);
   assert.ok(first.readMs>=700);
 });
+
+async function planCase(t,steps,overrides={}){
+  const ctx=await setup(t);
+  ctx.env.ADB=fixture('fake-adb.mjs');
+  ctx.env.FAKE_ADB_TRACE=ctx.path('adb.log');
+  ctx.env.FAKE_UI_XML='<hierarchy/>';
+  await writeFile(ctx.path('plan.json'),JSON.stringify({version:2,packageName:'dev.taphound.demo',
+    launchMode:'current',steps,...overrides}));
+  return {...ctx,launch:(backend='auto')=>ctx.journal('run','--plan','plan.json','--backend',backend)};
+}
+
+test('Plan v2 runs an office workflow in one MCP session with fresh evidence',async t=>{
+  const {launch,read,path}=await planCase(t,[
+    {action:'tapIfPresent',target:{text:'Later'}},
+    {action:'longPress',target:{id:'result'},durationMs:800},
+    {action:'swipe',from:[50,150],to:[50,50]},
+    {action:'type',text:'项目周会'},
+    {action:'waitAll',scenario:'edit',targets:[{id:'result'},{text:'Saved'}]},
+    {action:'expect',target:{text:'Error'},absent:true,holdMs:60,timeoutMs:2500},
+    {action:'dump'}
+  ]);
+  const elements=['Hello','Saved'].map((text,i)=>({text,identifier:i?'status':'result',coordinates:{x:i*100,y:50,width:80,height:40}}));
+  await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],elements}));
+  const result=await launch();
+  assert.equal(result.status,'passed',JSON.stringify(result));
+  assert.equal(result.ui.backend,'mobile-mcp');
+  const dir='journal/attempts/001/evidence/';
+  const report=JSON.parse(await read(dir+'field-result.json'));
+  assert.equal(report.steps[0].observation.skipped,true);
+  assert.equal(report.steps[4].observation.matched,2);
+  assert.ok(report.steps[5].observation.consecutiveSamples>=2);
+  assert.match(await read(dir+'dump-6.json'),/Saved/);
+  const records=(await read(dir+'ui-steps.jsonl')).trim().split('\n').map(JSON.parse);
+  assert.equal(records[4].reads,1);
+  const trace=await read('trace');
+  assert.equal(trace.match(/mobile_list_available_devices/g).length,1);
+  assert.match(trace,/项目周会/);
+  assert.doesNotMatch(trace,/mobile_click/);
+  assert.doesNotMatch(await read('adb.log'),/force-stop|monkey/);
+});
+
+test('Plan v2 validates all actions and text capabilities before device work',async t=>{
+  for(const [step,code] of [
+    [{action:'type',text:'你好'},'CAPABILITY_MISSING'],
+    [{action:'swipe',from:[1,2],to:[2,-1]},'PLAN_INVALID'],
+    [{action:'tap',target:{id:'send'},optional:true},'PLAN_INVALID'],
+    [{action:'waitAll',targets:[{id:'ok'}]},'PLAN_INVALID']
+  ]){
+    const {launch,read}=await planCase(t,[{action:'tap',target:{id:'a'}},step,{action:'expect',target:{id:'saved'}}]);
+    const r=await launch('android-cli');
+    assert.equal(r.code,code,JSON.stringify(r));
+    await assert.rejects(read('adb.log'),{code:'ENOENT'});
+    await assert.rejects(read('journal/attempts/001/attempt.json'),{code:'ENOENT'});
+  }
+});
+
+test('Plan v2 checks freshness before Android CLI dispatch and preserves a skipped optional action',async t=>{
+  const {launch,read}=await planCase(t,[
+    {action:'tapIfPresent',target:{text:'Later'}},
+    {action:'tap',target:{id:'title'}},
+    {action:'expect',target:{text:'Hello'},newSinceAction:true}
+  ]);
+  const r=await launch('android-cli');
+  assert.equal(r.failure?.code,'STALE_EXPECTATION',JSON.stringify(r));
+  assert.doesNotMatch(await read('adb.log'),/"input"/);
+});
+
+test('a missing optional query is healthy and a failed read cannot prove absence',async t=>{
+  const {exec,path}=await setup(t);
+  const result=await exec('android-cli','th-ui exists --text Later; th-ui assert-absent --text Error');
+  assert.equal(result.ui.failed,0);
+  await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],sessionFrames:[
+    [{text:'Hello',coordinates:{x:0,y:0,width:100,height:100}}],[]]}));
+  const failed=await exec('mobile-mcp','th-ui exists --text Later || true');
+  assert.equal(failed.failure.code,'UI_STEP_FAILED');
+});
+
+test('Plan v2 refuses to combine two different screens or tap ambiguous hints',async t=>{
+  const item=(text,x)=>({text,coordinates:{x,y:10,width:20,height:20}});
+  const a=item('A',1),b=item('B',50);
+  for(const [first,frames,code] of [
+    [{action:'waitAll',targets:[{text:'A'},{text:'B'}],timeoutMs:900},[[a],[b]],'EXPECT_FAILED'],
+    [{action:'tapIfPresent',target:{text:'A'}},[[a,a]],'TARGET_AMBIGUOUS']
+  ]){
+    const {launch,path,read}=await planCase(t,[first,{action:'expect',target:{text:'B'}}]);
+    await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],sessionFrames:[[a],...frames]}));
+    const r=await launch('mobile-mcp');
+    assert.equal(r.failure?.code,code,JSON.stringify(r));
+    assert.doesNotMatch(await read('trace'),/mobile_click/);
+  }
+});

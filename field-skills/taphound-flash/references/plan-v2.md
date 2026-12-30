@@ -1,0 +1,20 @@
+# Plan v2 · 一次调用执行一段真实业务流程
+
+从 [邮件草稿示例](../templates/office-plan.json) 开始。用项目源码和当前测试设备确认包名、定位器、测试数据及预期。仅使用授权的测试账号和测试数据。示例只保存草稿，不发送邮件。新建任务目录，在项目根目录执行，JOURNAL 指向本 Skill 内的脚本。
+
+```bash
+node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" --phase target-validation
+```
+
+运行时先检查整个计划，再读取设备。需要 Node.js 22+ 和在线 ADB，支持 Mobile MCP、Android CLI 或 ADB。默认 auto 参考设备测速偏好。包含中文等非基础输入时只选 Mobile MCP，需保证本机可启动 mcp-server-mobile 或配置 TAPHOUND_MCP_COMMAND。固定不匹配的后端会在启动前被拒绝。启动后不切换后端。Appium 和固定 sleep 属于旧版计划。
+
+## 编写步骤
+
+- 顶层使用 version 2、packageName 和 1–50 个 steps。默认冷启动。指定 launchMode 为 current 时，先核实应用进程及前台包，保留当前页面。仅在已知起点时使用，并先验证页面身份。冷启动和持久化场景不要跳过重启。指定 activity 可启动指定页面。应用内不可导出的 Activity 可能退回桌面入口。
+- target 只选 id、text、desc 之一，可加 match 为 exact、contains、prefix、regex。默认精确匹配。目标不唯一时停止。时间单位为毫秒，timeoutMs 默认 10000，上限 120000。
+- tap、longPress 使用 target。swipe 使用 from 和 to 两个像素坐标数组，如 [300,800] 到 [300,200]。长按和滑动的 durationMs 为 1–10000，默认 700。type 使用 text，输入前确认焦点。back 返回。涉及发送、删除或真实参与人的操作须先确认已授权。
+- tapIfPresent 只处理已知、允许关闭的可选提示。一次读取未命中会记录 skipped。读取异常或多义时停止。不要用它跳过业务断言。
+- expect 使用 target，可设 absent 为 true。holdMs 要小于超时时间，要求多次连续采样。只在可观测的应用画面判断缺失，普通层级不能证明系统悬浮窗不存在。新结果用正向 expect 配 newSinceAction，检查前一个操作前目标确实不存在。
+- waitAll 的 targets 为 2–64 个同时成立的定位器，一次读取检查整组。跨帧结果不能拼接。先后发生的状态分开 expect。expectActivity 使用 activity。每段流程须包含正向断言，结尾须验证结果。dump 把当前元素写到证据目录 dump-序号.json，不能作为断言。
+- 回归计划在断言上直接加 scenario，对应 impact 中的 ID。例如 `{"action":"expect","scenario":"B","target":{"id":"saved"}}`。同一 ID 的所有断言都要通过。无需手写步骤索引、observation 或 scenario-results。用独立回归 attempt 登记 gate，带上每个 --scenario ID 和对应 --attempt。
+- 字节相同的冻结计划用于 RED 和 GREEN。核对 field-result.json、ui-steps.jsonl、截图和业务结果。另按反馈工作流登记断言关联和门禁。日志链路继续使用 verificationMode 和 logChecks，详见 [日志取证](log-evidence.md)。复杂注入或窗口检查使用 [脚本会话](ui-session.md)。

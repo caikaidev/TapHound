@@ -8,7 +8,7 @@ export function indexFreshnessChecks(steps) {
   const byAction = new Map();
   let action;
   for (const [index,step] of steps.entries()) {
-    if (['tap','type','back'].includes(step.action)) action = index;
+    if (['tap','type','back','longPress','swipe','tapIfPresent'].includes(step.action)) action = index;
     if (step.newSinceAction !== undefined && (step.action !== 'expect' || step.absent === true || typeof step.newSinceAction !== 'boolean')) {
       throw failure('PLAN_INVALID', `newSinceAction only applies to positive expect at step ${index}`);
     }

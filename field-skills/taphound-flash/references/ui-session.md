@@ -1,4 +1,4 @@
-# 真机操作与测速 · Field Skills 3.22
+# 真机操作与测速 · Field Skills 3.23
 
 每个业务 Skill 已内置脚本，升级时替换使用中的独立包。请先用旧版完成或导出正在进行的任务，再为新版创建新的反馈目录。需要 Node.js 22+、ADB 以及一台已授权的测试设备。Mobile MCP 和 Android CLI 都是可选项。支持 macOS 和 Linux 上的 Bash 脚本。
 
@@ -84,3 +84,7 @@ th-ui wait-all --targets '[{"id":"title"},{"text":"已保存"}]' --timeout 10000
 按顺序出现的状态请分开等待。需要持续成立时加 --hold，至少两次独立采样，中途不满足会重新计时。超时预算应覆盖多次读取。每个新命令重新采样，禁止跨输入复用。tap 自带等待，若业务无需单独验证点击前状态，可直接 tap。已有脚本需主动合并同屏条件才能获得这部分收益。
 
 用 `node "$S/timing.mjs" "$FB" > timing.json` 读取已完成任务的反馈目录（兼容 3.19）。totalMs 从创建到结束，insideMs 合并重叠的 attempt 区间，outsideMs 包含区间之间和首尾的时间。gapBeforeMs 表示该次开始前的空档，tailMs 表示末尾时间。unmeasured 列出缺失有效时间的目录。空档无法直接归因为工具或模型。readMs 已包含在 command 里，仅统计托管命令内的界面读取，首尾采集另计。请在同一设备、相同覆盖范围和构建缓存条件下比较。
+
+## 可选条件与断言
+
+新流程优先使用 [Plan v2](plan-v2.md)。脚本可用 `th-ui exists --id hint` 查询，未命中也返回成功，读取 JSON 的 found 和 count。不要用退出码判断是否存在。单次可选点击用 `th-ui tap-if-present --id dismiss_hint`。强制断言用 `th-ui assert-absent --id error --hold 1200`。读取失败、歧义点击和断言失败都会保留失败记录。

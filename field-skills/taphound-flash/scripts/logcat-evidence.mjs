@@ -92,7 +92,7 @@ export class LogcatObserver {
       await execAsync(this.adb, ['-s', this.serial, 'shell', 'log', '-p', 'i', '-t', TAG, this.marker], {
         timeout: 3000, maxBuffer: 1024 * 1024
       });
-    } catch (error) { throw new Error(`Cannot fence logcat start: ${msg(error)}`); }
+    } catch (error) { throw new Error(`Cannot fence logcat start: ${msg(error)}`,{cause:error}); }
     const deadline = Date.now() + 3000;
     while (!this.ready && !this.fault && Date.now() < deadline) await sleep(30);
     if (!this.ready) throw new Error(`Logcat marker not observed; cannot prove a fresh log window (${this.fault || 'timeout'})`);

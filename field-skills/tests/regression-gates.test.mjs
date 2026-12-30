@@ -565,3 +565,16 @@ test('a symlinked workspace excludes only its journal from untracked source',()=
   assert.equal(snapshot.sourceSnapshotComplete,true);
   assert.equal(snapshot.status,'?? app.kt');
 }));
+
+test('Plan v2 binds regression coverage to named assertions in the frozen plan',()=>sandbox(async base=>{
+  const {fb,planPath}=await fixture(base);
+  const plan={version:2,packageName:'dev.example.app',steps:[
+    {action:'waitAll',scenario:'B',targets:[{text:'Saved'},{id:'title'}]},
+    {action:'expect',scenario:'C',target:{text:'Other caller'}}
+  ]};
+  await writeFile(planPath,JSON.stringify(plan));
+  assert.equal(run(base,fb,planPath).exit,0);
+  const args=['--attempt','001','--scenario','B','--scenario','C'];
+  const pass=gate(base,fb,'regression',args);
+  assert.equal(pass.exit,0,JSON.stringify(pass));
+}));

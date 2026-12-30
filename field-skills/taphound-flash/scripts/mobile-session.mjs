@@ -17,7 +17,7 @@ class McpClient {
         if (!line) continue;
         try {
           const data = JSON.parse(line), p = this.pending.get(data.id);
-          if (p) { this.pending.delete(data.id); data.error ? p.reject(fail('MCP_ERROR', JSON.stringify(data.error))) : p.resolve(data.result); }
+          if (p) { this.pending.delete(data.id); if(data.error) p.reject(fail('MCP_ERROR', JSON.stringify(data.error))); else p.resolve(data.result); }
         } catch { /* ignore invalid provider output, pending call times out */ }
       }
     });

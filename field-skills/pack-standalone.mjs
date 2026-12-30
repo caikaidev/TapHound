@@ -29,7 +29,9 @@ try{
       .replaceAll('<absolute skill-root>','<absolute directory containing this SKILL.md>');
     await writeFile(source('SKILL.md'),document);
     const zip=join(output,name+'.zip');
-    await writeArchive(zip,files,source);
+    const prefix=name+'/';
+    const entries=[prefix,...files.map(file=>prefix+file)];
+    await writeArchive(zip,entries,entry=>entry===prefix?stage:source(entry.slice(prefix.length)));
     console.log(zip);
   }
 }finally{await rm(stage,{recursive:true,force:true});}

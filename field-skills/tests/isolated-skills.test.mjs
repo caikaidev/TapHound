@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {appendFile,cp,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {appendFile,cp,mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -49,9 +49,14 @@ for(const skill of ['tap-check','tap-fix']){
     const hash=join(dir,'1a5eff');
     const zip=join(dir,skill+'.zip');
     const files=execFileSync('unzip',['-Z1',zip],{encoding:'utf8'}).trim().split('\n');
-    assert.deepEqual(files.filter(x=>x.endsWith('SKILL.md')),['SKILL.md']);
-    execFileSync('unzip',['-q',zip,'-d',hash]);
+    const prefix=skill+'/';
+    assert.ok(files.includes(prefix));
+    assert.ok(files.every(file=>file.startsWith(prefix)));
+    assert.deepEqual(files.filter(x=>x.endsWith('SKILL.md')),[prefix+'SKILL.md']);
+    execFileSync('unzip',['-q',zip,'-d',dir]);
+    await rename(join(dir,skill),hash);
     const doc=await readFile(join(hash,'SKILL.md'),'utf8');
+    assert.ok(doc.split('\n').includes('name: '+skill));
     assert.doesNotMatch(doc,/\.\.\/taphound-flash\//);
     const flash=join(hash,'taphound-flash');
     const call=journal(dir,flash);

@@ -38,7 +38,7 @@ is idempotent; to upgrade, back up and move the old directory outside the Skills
 
 ## Independent installations
 
-Hosts that isolate skills in separate hash directories can use one self-contained ZIP per workflow. Run `node field-skills/pack-standalone.mjs /tmp/field-uploads` from the repository. Upload `tap-fix.zip` and/or `tap-check.zip` individually. Each has a single root SKILL.md, its own journal under `taphound-flash/scripts/`, and bundled references and templates. Flash metadata lives in `taphound-flash/FLASH.md`. No cross-skill access or global runtime installation is needed.
+Hosts that isolate skills in separate hash directories can use one self-contained ZIP per workflow. Run `node field-skills/pack-standalone.mjs /tmp/field-uploads` from the repository. Upload `tap-fix.zip` and/or `tap-check.zip` individually without repacking. Keep the enclosing skill folder so the uploader finds `tap-fix/SKILL.md` or `tap-check/SKILL.md`. Each folder has one `SKILL.md`, its own journal under `taphound-flash/scripts/`, and bundled references and templates. Flash metadata lives in `taphound-flash/FLASH.md`. No cross-skill access or global runtime installation is needed.
 
 If all roots are readable but unrelated, use the installed Flash journal with an explicit workflow root instead. The journal records that absolute path in runtime-context.json and verifies the name, version and hashes on subsequent writes. No cache directories are scanned.
 

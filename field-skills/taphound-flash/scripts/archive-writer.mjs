@@ -38,13 +38,16 @@ export async function writeArchive(destination,files,source){
     for(const rel of files){
       const path=source(rel);
       const info=await stat(path);
-      const name=Buffer.from(rel.split(sep).join('/'));
+      const entry=rel.split(sep).join('/');
+      const isDir=entry.endsWith('/');
+      if(isDir!==info.isDirectory())throw Error('Invalid ZIP entry type: '+rel);
+      const name=Buffer.from(entry);
       const start=offset;
       offset+=30+name.length;
       const dataStart=offset;
       const level=/\.(?:png|webp)$/i.test(rel)?0:6;
       let crc=0,size=0;
-      await pipeline(createReadStream(path,{highWaterMark:256*1024}),async function* (chunks){
+      if(!isDir)await pipeline(createReadStream(path,{highWaterMark:256*1024}),async function* (chunks){
         for await(const data of chunks){
           size+=data.length;
           if(size>info.size)throw Error('Evidence grew during export: '+rel);
@@ -54,13 +57,13 @@ export async function writeArchive(destination,files,source){
       },createDeflateRaw({level,chunkSize:128*1024}),async chunks=>{
         for await(const chunk of chunks)await append(chunk);
       });
-      if(size!==info.size)throw Error('Evidence changed during export: '+rel);
+      if(!isDir&&size!==info.size)throw Error('Evidence changed during export: '+rel);
       const dt=dosDate(info.mtime);
       const local=Buffer.alloc(30);
       local.writeUInt32LE(0x04034b50,0);
       local.writeUInt16LE(20,4);
       local.writeUInt16LE(0x0800,6);
-      local.writeUInt16LE(8,8);
+      local.writeUInt16LE(isDir?0:8,8);
       local.writeUInt16LE(dt.time,10);
       local.writeUInt16LE(dt.date,12);
       local.writeUInt32LE(crc,14);
@@ -72,6 +75,7 @@ export async function writeArchive(destination,files,source){
       c.writeUInt32LE(0x02014b50,0);
       c.writeUInt16LE(20,4);
       local.copy(c,6,4,30);
+      if(isDir)c.writeUInt32LE(0x10,38);
       c.writeUInt32LE(start,42);
       central.push(c,name);
     }

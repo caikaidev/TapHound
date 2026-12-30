@@ -5,10 +5,10 @@ description: >-
 compatibility: Node.js 22+, Android device/emulator; Mobile MCP/Appium/ADB for UI and ADB for optional Logcat checks. No TapHound CLI/install script.
 metadata:
   author: TapHound
-  version: "3.21-copy-ready"
+  version: "3.22-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.21
+# TapHound Flash — copy-ready UI + Logcat runner v3.22
 
 This is a standard Skill folder with `SKILL.md`, `scripts/` and optional `references/`, `templates/`. Use sibling folders for a shared installation. For isolated hosts, use a standalone workflow ZIP containing its own Flash files. For separate readable roots, pass the actual workflow directory via `start --skill-dir PATH`. No installer; invoking a test runs the bundled Node script.
 

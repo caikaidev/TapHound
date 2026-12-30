@@ -6,6 +6,8 @@ import {createHash,randomUUID} from 'node:crypto';
 const home=resolve(process.env.TAPHOUND_HOME||join(homedir(),'.taphound'));
 export const digest=value=>createHash('sha256').update(value).digest('hex');
 const serialKey=device=>/^[a-zA-Z0-9_-]{1,128}$/.test(device)?device:'serial-'+digest(device);
+// Discard recommendations measured before Android CLI window content was parsed.
+const readerRevision=2;
 const profilePath=device=>join(home,'benchmarks',serialKey(device)+'.json');
 
 async function save(file,data){
@@ -22,12 +24,12 @@ export async function cachedProfile(device){
   try{
     const profile=JSON.parse(await readFile(profilePath(device),'utf8'));
     const age=Date.now()-Date.parse(profile.createdAt);
-    if(profile.device===device&&age>=0&&age<7*86400000&&profile.recommended&&
+    if(profile.readerRevision===readerRevision&&profile.device===device&&age>=0&&age<7*86400000&&profile.recommended&&
        profile.results.some(r=>r.backend===profile.recommended&&r.eligible===true))return profile;
   }catch{/* A broken or missing preference must not block real device probes. */}
 }
 export async function saveProfile(result){
-  return save(profilePath(result.device),result);
+  return save(profilePath(result.device),{...result,readerRevision});
 }
 export function savePerformance(id,report){
   if(!/^[a-f0-9-]{36}$/.test(id))throw Error('Invalid run ID');

@@ -5,11 +5,16 @@ const execute=promisify(execFile);
 const yes=value=>value===true||value==='true';
 const no=value=>value===false||value==='false';
 
+function hasFlag(value,flag){
+  const tokens=Array.isArray(value)?value:typeof value==='string'?value.split(/[\s,|]+/):[];
+  return tokens.some(token=>typeof token==='string'&&token.toLowerCase()===flag);
+}
+
 export function parseAndroidLayout(raw,pkg){
   const tree=JSON.parse(raw);
   const nodes=[];
   function visit(item,parent){
-    if(!item||typeof item!=='object'||Array.isArray(item)||!Array.isArray(item.children??[]))
+    if(!item||typeof item!=='object'||Array.isArray(item)||!Array.isArray(item.children??[])||!Array.isArray(item.content??[]))
       throw Error('Invalid Android layout node');
     if(yes(item['off-screen'])||yes(item.hidden)||no(item.visible)||no(item['visible-to-user'])||no(item.displayed))return;
     const b=item.bounds;
@@ -21,12 +26,14 @@ export function parseAndroidLayout(raw,pkg){
       id:item.resourceId??item['resource-id']??'',text:item.text??'',
       desc:item.contentDescription??item['content-desc']??'',
       pkg:item.packageName??item.package??parent?.pkg??'',
-      enabled:!no(item.enabled)&&!item.state?.includes('disabled'),visible:true,
-      clickable:yes(item.clickable)||(item.clickable==null&&item.interactions?.includes('clickable')),
+      enabled:!no(item.enabled)&&!hasFlag(item.state,'disabled'),visible:true,
+      clickable:yes(item.clickable)||(item.clickable==null&&hasFlag(item.interactions,'clickable')),
       bounds,parent,children:[]
     };
     nodes.push(node);
     parent?.children.push(node);
+    // Window wrappers use content, nested views may use children.
+    for(const child of item.content??[])visit(child,node);
     for(const child of item.children??[])visit(child,node);
   }
   for(const root of Array.isArray(tree)?tree:[tree])visit(root);

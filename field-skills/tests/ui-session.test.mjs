@@ -21,7 +21,7 @@ async function setup(t){
   await writeFile(path('android'),`#!/bin/sh
 [ "$*" = 'layout --device=FAKE123 --no-idle' ] || exit 7
 echo "$*" >> android.log
-echo '[{"text":"Hello","resourceId":"dev.taphound.demo:id/title","clickable":true,"bounds":"[10,20][30,60]"}]'
+echo '[{"window-title":"","package":"dev.taphound.demo","type":"APPLICATION","bounds":"[0,0][200,300]","content":[{"text":"Hello","resource-id":"dev.taphound.demo:id/title","interactions":["CLICKABLE"],"bounds":"[10,20][30,60]"}]}]'
 `,{mode:0o700});
   const run=async(file,...args)=>{
     const r=await invoke(process.execPath,[join(scripts,file),...args],{cwd,env,timeout:25000})
@@ -185,14 +185,32 @@ test('history write errors never reject a sealed verdict',async t=>{
 test('expired benchmarks and wrong serials fall back to fresh detection',async t=>{
   const {run,exec,path,read}=await setup(t);
   const args=['benchmark','--device','FAKE123','--samples','1','--id','title'];
-  const first=await run('th-ui.mjs',...args);
+  await run('th-ui.mjs',...args);
   const file='home/benchmarks/FAKE123.json';
-  await writeFile(path(file),JSON.stringify({...first,createdAt:'2000-01-01T00:00:00Z'}));
+  const saved=JSON.parse(await read(file));
+  await writeFile(path(file),JSON.stringify({...saved,readerRevision:1}));
+  assert.equal((await run('th-ui.mjs',...args)).reused,false);
+  await writeFile(path(file),JSON.stringify({...saved,createdAt:'2000-01-01T00:00:00Z'}));
   assert.equal((await run('th-ui.mjs',...args)).reused,false);
   assert.equal((await run('th-ui.mjs',...args,'--refresh')).reused,false);
-  await writeFile(path(file),JSON.stringify({...first,device:'OTHER'}));
+  await writeFile(path(file),JSON.stringify({...saved,device:'OTHER'}));
   assert.equal((await exec('auto','th-ui wait --id result')).ui.preference,'default');
   await writeFile(path(file),'broken');
   assert.equal((await exec('auto','th-ui wait --id result')).ui.preference,'default');
   assert.equal(await read(file),'broken');
+});
+
+test('Android CLI window content inherits package and handles uppercase interaction flags',()=>{
+  const raw=JSON.stringify([{'window-title':'',package:'com.sec.android.app.launcher',type:'SYSTEM',
+    layer:1,bounds:'[1033,454][1080,796]',content:[{class:'android.view.ViewGroup',
+      'resource-id':'com.sec.android.app.launcher:id/trigger_container','content-desc':'侧屏幕面板',
+      interactions:['CLICKABLE','FOCUSABLE'],children:[{text:'child',state:['DISABLED'],interactions:['LONG_CLICKABLE']}]}]}]);
+  const nodes=parseAndroidLayout(raw);
+  assert.equal(nodes.length,3);
+  assert.equal(nodes[1].desc,'侧屏幕面板');
+  assert.equal(nodes[1].clickable,true);
+  assert.equal(nodes[2].enabled,false);
+  assert.equal(nodes[2].clickable,false);
+  assert.equal(nodes[2].pkg,'com.sec.android.app.launcher');
+  assert.equal(nodes[2].parent,nodes[1]);
 });

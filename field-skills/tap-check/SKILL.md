@@ -5,14 +5,16 @@ description: >-
 compatibility: Node.js 22+, Android project build tools, optional mobile-mcp/Appium, ADB for source-derived Logcat and APK evidence; no TapHound CLI required.
 metadata:
   author: TapHound
-  version: "3.18-copy-ready"
+  version: "3.19-copy-ready"
 ---
 
 # tap-check — acceptance AND behavior preservation
 
-Use when the user asks to **verify a completed Android change**. The goal is not just to pass the changed scenario A, but to identify other scenarios B...N using the modified code and check that their previously intended behavior still works. Do not trigger for code review, brainstorming or before implementation. For reproduce-first fixes, use sibling `tap-fix`.
+Use when the user asks to **verify a completed Android change**. The goal is not just to pass the changed scenario A, but to identify other scenarios B...N using the modified code and check that their previously intended behavior still works. Do not trigger for code review, brainstorming or before implementation. For reproduce-first fixes, use `tap-fix`.
 
-This directory is copy-ready only alongside `../taphound-flash/`. Resolve shared scripts relative to the Skill's own directory, not the Android repo. Read `../taphound-flash/references/v36-oracle-evidence.md`, `../taphound-flash/references/v35-reliability.md` and `../taphound-flash/references/impact-regression.md`, `../taphound-flash/references/feedback-workflow.md`, and `../taphound-flash/references/log-evidence.md` before execution. All tests MUST use `../taphound-flash/scripts/feedback.mjs` so every failure, retry and source/test mutation is retained. A successful Agent message without this feedback journal is not a completed tap-check.
+Resolve Flash relative to this SKILL.md. Prefer this package's own `./taphound-flash/scripts/feedback.mjs` when present. Otherwise use the sibling layout shown below. If installed in separate readable hash directories, resolve Flash through the host's skill registry and pass this workflow's actual directory as `--skill-dir` on start only. Resolve all shared references from the same Flash directory. For isolated hosts, install the standalone ZIP.
+
+Read `../taphound-flash/references/v36-oracle-evidence.md`, `../taphound-flash/references/v35-reliability.md` and `../taphound-flash/references/impact-regression.md`, `../taphound-flash/references/feedback-workflow.md`, and `../taphound-flash/references/log-evidence.md` before execution. All tests MUST use `../taphound-flash/scripts/feedback.mjs` so every failure, retry and source/test mutation is retained. A successful Agent message without this feedback journal is not a completed tap-check.
 
 ## Device sessions for scripts
 

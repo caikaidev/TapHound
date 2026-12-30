@@ -5,12 +5,12 @@ description: >-
 compatibility: Node.js 22+, Android device/emulator; Mobile MCP/Appium/ADB for UI and ADB for optional Logcat checks. No TapHound CLI/install script.
 metadata:
   author: TapHound
-  version: "3.18-copy-ready"
+  version: "3.19-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.18
+# TapHound Flash — copy-ready UI + Logcat runner v3.19
 
-This is a standard Skill folder with `SKILL.md`, `scripts/` and optional `references/`, `templates/`. Copy **all three** TapHound Skill folders side by side to your Agent's skills directory. No installer; invoking a test runs the bundled Node script.
+This is a standard Skill folder with `SKILL.md`, `scripts/` and optional `references/`, `templates/`. Use sibling folders for a shared installation. For isolated hosts, use a standalone workflow ZIP containing its own Flash files. For separate readable roots, pass the actual workflow directory via `start --skill-dir PATH`. No installer; invoking a test runs the bundled Node script.
 
 The runner is `scripts/field-runner.mjs`, invoked via the **required** feedback wrapper `scripts/feedback.mjs` for business verification. Every test attempt produces a separate preserved evidence directory. Read `references/v36-oracle-evidence.md`, `references/v35-reliability.md`, `references/feedback-workflow.md` and `references/impact-regression.md` before using this Skill to verify a change or bug fix. ADB-only UI operations are delegated to the bundled `scripts/flash.mjs`. Node 22+; no mandatory npm dependencies for these scripts. Mobile MCP requires `mcp-server-mobile`; Appium requires a working UiAutomator2 server. `auto` tries **Mobile MCP → Appium → ADB**; after a test begins, a failed assertion does not cause a backend switch.
 

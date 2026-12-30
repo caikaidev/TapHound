@@ -5,14 +5,16 @@ description: >-
 compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.18-copy-ready"
+  version: "3.19-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior
 
 When asked to diagnose/fix a specific Android bug or crash, **first prove the reported problem actually occurs**, then fix it, prove the exact original scenario no longer fails, and prove related usages B...N remain correct. Distinguish the reported failure from infrastructure errors or merely related UI problems. Never claim `FIXED` solely because an Agent changed code and a final script returned zero.
 
-Read shared `../taphound-flash/references/v36-oracle-evidence.md`, `../taphound-flash/references/v35-reliability.md`, `../taphound-flash/references/feedback-workflow.md`, `../taphound-flash/references/impact-regression.md`, and `../taphound-flash/references/log-evidence.md`. This copy-ready Skill depends only on adjacent `../taphound-flash/scripts/`. Never require Journey/Contract/TapHound CLI. Every device attempt and unit attempt goes through `../taphound-flash/scripts/feedback.mjs`; the journal keeps all intermediate failure outputs and a ZIP regardless of eventual success.
+Resolve Flash relative to this SKILL.md. Prefer this package's own `./taphound-flash/scripts/feedback.mjs` when present. Otherwise use the sibling layout shown below. If installed in separate readable hash directories, resolve Flash through the host's skill registry and pass this workflow's actual directory as `--skill-dir` on start only. Resolve all shared references from the same Flash directory. For isolated hosts, install the standalone ZIP.
+
+Read shared `../taphound-flash/references/v36-oracle-evidence.md`, `../taphound-flash/references/v35-reliability.md`, `../taphound-flash/references/feedback-workflow.md`, `../taphound-flash/references/impact-regression.md`, and `../taphound-flash/references/log-evidence.md`. Never require Journey/Contract/TapHound CLI. Every device attempt and unit attempt goes through `../taphound-flash/scripts/feedback.mjs`; the journal keeps all intermediate failure outputs and a ZIP regardless of eventual success.
 
 
 ## Device sessions for scripts

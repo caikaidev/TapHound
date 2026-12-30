@@ -1,6 +1,6 @@
-# TapHound Skills v3.18 · Copy Ready
+# TapHound Skills v3.19 · Copy Ready
 
-[真机测速与自定义脚本迁移指南](taphound-flash/references/ui-session.md) covers Mobile MCP session reuse, Android CLI layout and per-step measurements. Finish or export any open v3.17 case before replacing the three sibling directories.
+[真机测速与自定义脚本迁移指南](taphound-flash/references/ui-session.md) covers Mobile MCP session reuse, Android CLI layout and per-step measurements. Finish or export any open v3.18 or earlier case before replacing the three sibling directories.
 
 This is the **default** TapHound workflow. Run `taphound init --agent codex`
 (or another supported Agent) to install the three Field Skills. They also
@@ -35,6 +35,18 @@ closed on incompatible profiles and rejects existing Field directories whose byt
 from the selected release (including user customizations or older payloads). Exact reinstallation
 is idempotent; to upgrade, back up and move the old directory outside the Skills root. Legacy installation remains available via
 `taphound init --agent codex --profile legacy`. The `tests/` directory and this README are optional and need not be copied into the Agent's skill root.
+
+## Independent installations
+
+Hosts that isolate skills in separate hash directories can use one self-contained ZIP per workflow. Run `node field-skills/pack-standalone.mjs /tmp/field-uploads` from the repository. Upload `tap-fix.zip` and/or `tap-check.zip` individually. Each has a single root SKILL.md, its own journal under `taphound-flash/scripts/`, and bundled references and templates. Flash metadata lives in `taphound-flash/FLASH.md`. No cross-skill access or global runtime installation is needed.
+
+If all roots are readable but unrelated, use the installed Flash journal with an explicit workflow root instead. The journal records that absolute path in runtime-context.json and verifies the name, version and hashes on subsequent writes. No cache directories are scanned.
+
+```bash
+node "$FLASH_DIR/scripts/feedback.mjs" start --skill tap-fix --skill-dir "$FIX_DIR" --dir "$FB" --task "Reproduce issue"
+```
+
+Finish or export an open case using its original runtime before switching packages. Start a fresh case after upgrading.
 
 ## Evidence assurance and known limits
 

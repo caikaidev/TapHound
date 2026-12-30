@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Field Skills `3.19-copy-ready` (feedback revision `3.19`) support isolated installations. Run `node field-skills/pack-standalone.mjs` to generate independent `tap-check.zip` and `tap-fix.zip` uploads with the Flash runtime included. Existing sibling installations still work.
+- Add managed UI sessions, Android CLI layout reads, early custom evidence validation and standalone upload parts for large feedback archives.
+
 ## 0.2.0-dev.23 — 2026-12-25
 
 - Field Skills `3.17-copy-ready` (feedback revision `3.17`) check the default display for ADB launch readiness and Activity assertions, including Mobile MCP's auxiliary ADB reads. A secondary display cannot satisfy these checks. Unreadable foreground evidence during `expectActivity` is inconclusive, not a reproduced mismatch.

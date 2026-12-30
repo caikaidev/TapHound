@@ -52,7 +52,7 @@ function parse(argv) {
     if (!args[i].startsWith('--')) throw fault('USAGE',`Unexpected argument ${args[i]}; use -- to separate exec command`);
     const key = args[i].slice(2);
     if (['require-crash-check','require-logcat','reinstall-if-needed'].includes(key)) { o.flags[key] = true; continue; }
-    if (!['dir','skill','task','type','summary','details','file','label','plan','device','backend','ui-backend','ui-profile','status','runner','oracle-file','apk','package','attempt','evidence','gate','scenario','test','test-report','project','source','symbol','test-source-set','phase','expectation','strength','mode','review-file'].includes(key)) throw fault('USAGE',`Unknown flag: ${args[i]}`);
+    if (!['dir','skill','skill-dir','task','type','summary','details','file','label','plan','device','backend','ui-backend','ui-profile','status','runner','oracle-file','apk','package','attempt','evidence','gate','scenario','test','test-report','project','source','symbol','test-source-set','phase','expectation','strength','mode','review-file'].includes(key)) throw fault('USAGE',`Unknown flag: ${args[i]}`);
     const v = args[++i];
     if (!v || v.startsWith('--')) throw fault('USAGE',`Missing value for --${key}`);
     if(key==='test-source-set'){
@@ -62,6 +62,8 @@ function parse(argv) {
     }
     if(key === 'source') o.sources.push(v); else if(key === 'symbol') o.symbols.push(v); else if (key === 'oracle-file') o.oracleFiles.push(v); else if(key === 'attempt' && command==='gate') o.attempts.push(v); else if(key === 'scenario') o.scenarios.push(v); else if(key === 'test') o.tests.push(v); else if(key === 'test-report') o.reports.push(v); else if(key === 'evidence' && command==='gate') o.evidence.push(v); else o.flags[key] = v;
   }
+  if(o.flags['skill-dir']&&(command!=='start'||!['tap-check','tap-fix'].includes(o.flags.skill)))
+    throw fault('USAGE','--skill-dir belongs to start --skill tap-check|tap-fix and points to the directory containing SKILL.md');
   if(o.flags['ui-profile']&&!o.flags['ui-backend'])o.flags['ui-backend']='auto';
   if(o.flags['ui-backend']&&(command!=='exec'||!o.flags.package||o.flags.backend||
     !['auto',...backends].includes(o.flags['ui-backend'])||(o.flags['ui-profile']&&o.flags['ui-backend']!=='auto')))
@@ -439,19 +441,23 @@ async function exportFeedback(dir,mode='review') { await refresh(dir);return zip
 function totalsText(t){
   return `${t.tests} tests, ${t.passed} passed, ${t.failures} failures, ${t.skipped} skipped (${t.reports} reports)`;
 }
-async function checkedRuntime(skill){
-  const current=await runtimeContext(SELF,skill);
-  if(current.flashVersion!==current.feedbackRevision+'-copy-ready')
+async function checkedRuntime(skill,skillDir){
+  const current=await runtimeContext(SELF,skill,skillDir);
+  if(current.flashName!=='taphound-flash'||current.flashVersion!==current.feedbackRevision+'-copy-ready')
     throw fault('RUNTIME_MISMATCH','Shared Flash skill and journal versions differ. Reinstall Field Skills together.');
-  if(['tap-check','tap-fix'].includes(skill)&&current.skillVersion!==current.feedbackRevision+'-copy-ready')
-    throw fault('RUNTIME_MISMATCH','Install matching Field Skills together. Expected '+current.feedbackRevision+'-copy-ready, got '+(current.skillVersion??'missing skill'));
+  if(['tap-check','tap-fix'].includes(skill)){
+    if(!current.skillSha256)throw fault('RUNTIME_MISMATCH',`Missing ${skill}/SKILL.md. Use the standalone ${skill} package or pass --skill-dir /path/to/${skill} at start.`);
+    if(current.skillName!==skill)throw fault('RUNTIME_MISMATCH',`Expected skill ${skill}, got ${current.skillName??'unknown'}`);
+    if(current.skillVersion!==current.feedbackRevision+'-copy-ready')
+      throw fault('RUNTIME_MISMATCH',`Expected ${current.feedbackRevision}-copy-ready, got ${current.skillVersion??'missing version'}`);
+  }
   return current;
 }
 async function start(o) {
   const skill=o.flags.skill,task=o.flags.task;
   if(!['tap-check','tap-fix','taphound-verify-change','taphound-bug-fix'].includes(skill)||!task)throw fault('USAGE','start requires --skill tap-check|tap-fix --task DESCRIPTION');
   await mkdir(o.dir,{recursive:true});await mkdir(join(o.dir,'attempts'),{recursive:true});await mkdir(join(o.dir,'attachments'),{recursive:true});
-  const runtime=await checkedRuntime(skill);
+  const runtime=await checkedRuntime(skill,o.flags['skill-dir']);
   const scope=await sourceScope(process.cwd()).catch(()=>({kind:'unavailable'}));
   const manifest={schemaVersion:1,skill,task,sourceScope:scope,createdAt:now(),runId:randomUUID(),...(o.flags.device?{deviceBinding:{serial:o.flags.device,selectionMode:'explicit',boundAt:now()}}:{})};
   await writeFile(join(o.dir,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx',mode:0o600}).catch(e=>{if(e.code==='EEXIST')throw fault('ALREADY_STARTED','Feedback already exists; use a new --dir per case/run');throw e;});
@@ -934,8 +940,8 @@ async function main(){
     if(!['start','export'].includes(o.command)){
       const manifest=await requireOpen(o.dir);
       const saved=await readJson(join(o.dir,'runtime-context.json')).catch(()=>null);
-      const current=await checkedRuntime(manifest.skill);
-      if(['feedbackRevision','flashVersion','scriptsSha256','skillSha256'].some(k=>saved?.[k]!==current[k]))
+      const current=await checkedRuntime(manifest.skill,saved?.skillDir);
+      if(['feedbackRevision','layout','flashVersion','flashSha256','scriptsSha256','skillSha256'].some(k=>saved?.[k]!==current[k]))
         throw fault('RUNTIME_MISMATCH','Runtime differs from case start. Export this case and start a new one with matching Field Skills.');
     }
     return execute(o);

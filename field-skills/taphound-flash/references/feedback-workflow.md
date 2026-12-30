@@ -57,7 +57,7 @@ New screenshots automatically try lossless WebP with cwebp/dwebp or ImageMagick 
 
 For `exec --require-crash-check`, supply the device and package. An unavailable post-command process or crash-buffer check prevents a passing result. Everything following the first `--` is passed on to the child, including further separators. Inspect `timingsMs` in attempts and the export metrics to separate verification and packaging costs.
 
-Keep the three Skill directories adjacent. All commands below are run **by the Agent after installing Skills by Copy**, not by the user during installation. Use `node /absolute/path/to/taphound-flash/scripts/feedback.mjs` from the Android project root; no npm dependency or TapHound CLI required.
+Use the Flash directory bundled inside the active workflow when available. For separate readable roots, pass the directory containing the active workflow's SKILL.md via `--skill-dir` at start. The journal remembers it for later writes. For the sibling layout, omit the flag. All commands below are run **by the Agent after installing Skills by Copy**, not by the user during installation. Use `node /absolute/path/to/taphound-flash/scripts/feedback.mjs` from the Android project root; no npm dependency or TapHound CLI required.
 
 ## Start a new case before editing/testing
 

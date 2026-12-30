@@ -1,18 +1,36 @@
 /** Runtime identity and measurements for Field feedback cases. */
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import process from 'node:process';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-export async function runtimeContext(scripts,skill){
-  const skillFile=await readFile(join(scripts,'..','..',skill,'SKILL.md')).catch(()=>null);
-  const flashFile=await readFile(join(scripts,'..','SKILL.md')).catch(()=>null);
-  const version=skillFile=>skillFile?.toString('utf8').match(/^\s*version:\s*["']?([^"'\r\n]+)["']?\s*$/m)?.[1]?.trim()??null;
+async function optionalDocument(path){
+  try{return await readFile(path);}
+  catch(error){if(error.code==='ENOENT')return null;throw error;}
+}
+function metadata(bytes,key){
+  const header=bytes?.toString('utf8').match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1];
+  const pattern=key==='name'?/^name:[ \t]*["']?([^"'\r\n]+)["']?[ \t]*$/m
+    :/^[ \t]*version:[ \t]*["']?([^"'\r\n]+)["']?[ \t]*$/m;
+  return header?.match(pattern)?.[1]?.trim()??null;
+}
+export async function runtimeContext(scripts,skill,skillDir){
+  const flashRoot=join(scripts,'..');
+  // Standalone packages keep just one discoverable SKILL.md, at their root.
+  const embedded=await optionalDocument(join(flashRoot,'FLASH.md'));
+  const flashFile=embedded??await optionalDocument(join(flashRoot,'SKILL.md'));
+  const root=embedded?join(flashRoot,'..'):skillDir?resolve(skillDir):join(flashRoot,'..',skill);
+  if(embedded&&skillDir)throw Object.assign(Error('Standalone packages use their own SKILL.md. Omit --skill-dir.'),{code:'USAGE'});
+  const skillFile=await optionalDocument(join(root,'SKILL.md'));
+  const layout=embedded?'standalone':skillDir?'explicit':'siblings';
+  const identity={layout,skillName:metadata(skillFile,'name'),flashName:metadata(flashFile,'name'),
+    flashSha256:flashFile?sha(flashFile):null,...(skillDir?{skillDir:root}:{})};
+  const version=bytes=>metadata(bytes,'version');
   const files=[];
   for(const name of (await readdir(scripts)).filter(x=>x.endsWith('.mjs')).sort()){
     files.push({name,sha256:sha(await readFile(join(scripts,name)))});
   }
-  return {schemaVersion:1,feedbackRevision:'3.18',skill,skillVersion:version(skillFile),flashVersion:version(flashFile),skillSha256:skillFile?sha(skillFile):null,runnerSha256:files.find(x=>x.name==='field-runner.mjs')?.sha256??null,scriptsSha256:sha(JSON.stringify(files)),scripts:files,nodeVersion:process.version,platform:process.platform,arch:process.arch};
+  return {schemaVersion:1,feedbackRevision:'3.19',...identity,skill,skillVersion:version(skillFile),flashVersion:version(flashFile),skillSha256:skillFile?sha(skillFile):null,runnerSha256:files.find(x=>x.name==='field-runner.mjs')?.sha256??null,scriptsSha256:sha(JSON.stringify(files)),scripts:files,nodeVersion:process.version,platform:process.platform,arch:process.arch};
 }
 const interval=(a,b)=>{const start=Date.parse(a),end=Date.parse(b);return Number.isFinite(start)&&Number.isFinite(end)&&end>=start?end-start:null;};
 export function feedbackMetrics(manifest,runs,events){

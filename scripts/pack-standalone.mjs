@@ -1,7 +1,9 @@
 #!/usr/bin/env node
+import process from 'node:process';
+import console from 'node:console';
 import {mkdir,readdir} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {URL,fileURLToPath} from 'node:url';
 import {writeArchive} from '../field-skills/taphound-flash/scripts/archive-writer.mjs';
 
 const root=fileURLToPath(new URL('../field-skills/',import.meta.url));

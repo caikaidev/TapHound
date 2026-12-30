@@ -1,5 +1,6 @@
 // Validate the publishable tarball file list without publishing the package.
 import {readdirSync} from "node:fs";
+import {URL} from "node:url";
 import process from "node:process";
 let input = "";
 for await (const chunk of process.stdin) input += chunk;

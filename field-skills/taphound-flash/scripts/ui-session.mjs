@@ -22,16 +22,14 @@ export async function startSession(device,pkg,kind,profile,evidenceDir){
   try{
     dir=await mkdtemp(join(tmpdir(),'th-'));
     const path=join(dir,'ui.sock');
-    const {execute,stats}=deviceSession(reader,pkg,evidenceDir);
+    const {record,stats}=deviceSession(reader,pkg,evidenceDir);
     async function request(line){
-      let command;
       try{
         const argv=JSON.parse(line);
         if(!Array.isArray(argv)||!argv.every(x=>typeof x==='string'))throw Error('Invalid command');
-        command=parseCommand(argv);
-        return {status:'ok',backend:reader.kind,...await execute(command)};
+        const data=await record(argv[0],perform=>perform(parseCommand(argv)));
+        return {status:'ok',backend:reader.kind,...data};
       }catch(e){
-        if(!command)stats.failed++;
         return {status:'error',code:e.code??'UI_COMMAND_FAILED',message:e.message};
       }
     }

@@ -1,7 +1,9 @@
+import {isMutation} from './action-freshness.mjs';
+import {waitForForeground} from './ui-observation.mjs';
 // Compile the complete plan before probing a device. Keep indices stable for
 // Logcat windows, regression mappings and RED/GREEN comparison.
 import {validateTarget} from './ui-locator.mjs';
-import {basicText,deviceSession} from './device-session.mjs';
+import {basicText,deviceSession,requireAppFrame} from './device-session.mjs';
 import {chooseReader,backends} from './ui-backends.mjs';
 import {adb,launchApp} from './app-launch.mjs';
 import {writeFile} from 'node:fs/promises';
@@ -77,49 +79,73 @@ function command(step,timeout){
 export async function openPlanSession(plan,opts,serial,activity){
   const kind=checkCapabilities(plan,opts.backend);
   if(!serial) throw Object.assign(Error('Plan v2 needs an online ADB device'),{code:'ADB_UNAVAILABLE'});
-  const reader=await chooseReader(serial,kind);
-  const {execute,stats}=deviceSession(reader,plan.packageName,opts.out);
-  const launch={};
-  const elements=async()=>{
-    const nodes=await reader.read(10000);
-    if(!nodes.length) throw Error('Empty layout');
-    return nodes;
-  };
+  const pkg=plan.packageName;
+  const readActivity=(ms,signal)=>activity(serial,pkg,ms,signal);
+  const launch={},probed=[];
+  let reader,session;
+  async function connect(){
+    reader=await chooseReader(serial,kind);
+    probed.push(...reader.probes);
+    session=deviceSession(reader,pkg,opts.out);
+  }
+  // A probe is read-only. Cold runs first launch under the Logcat observer,
+  // so the unrelated screen present before launch cannot veto a backend.
+  if(opts.command==='probe'||plan.launchMode==='current')await connect();
   const runner={
-    device:serial, crashSerial:serial, kind:reader.kind, close:reader.close, elements, stats, launch,
-    start:()=>launchApp(serial,plan,launch),
-    activity:ms=>activity(serial,plan.packageName,ms),
+    device:serial, crashSerial:serial, launch,
+    get kind(){return reader?.kind??kind;},
+    get stats(){return session?.stats;},
+    close:()=>reader?.close(),
+    elements:async()=>requireAppFrame(await reader.read(10000),pkg),
+    async start(){
+      await launchApp(serial,plan,launch);
+      if(!reader)await connect();
+    },
     screenshot:async file=>{
       const png=await adb(['-s',serial,'exec-out','screencap','-p'],10000,true);
       if(png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a') throw Error('Invalid screenshot');
       await writeFile(file,png);
     },
-    evidence:async file=>writeFile(file,JSON.stringify(await elements(),(k,v)=>['children','parent'].includes(k)?undefined:v)),
-    async execute(step,index,timeout,dispatch){
-      if(['tapIfPresent','type','back','swipe','longPress','tap'].includes(step.action)||step.absent)
-        await activity(serial,plan.packageName,timeout);
-      let result;
-      try { result=await execute(command(step,timeout),dispatch); }
-      catch(error){
-        if(error.code==='TARGET_NOT_FOUND'&&['expect','waitAll'].includes(step.action)) error.code='EXPECT_FAILED';
-        throw error;
-      }
-      // Flat MCP observations lack package IDs. Recheck the foreground before
-      // accepting an outcome, especially when the target must be absent.
-      if(step.absent || (reader.mobile && ['waitAll','expect'].includes(step.action)))
-        await activity(serial,plan.packageName,timeout);
-      if(step.action==='dump'){
-        const file='dump-'+index+'.json';
-        await writeFile(join(opts.out,file),JSON.stringify(result.elements),{mode:0o600});
-        return {observation:{file,count:result.matchedCount}};
-      }
-      if(result.skipped) return {observation:{skipped:true}};
-      if(result.tap) return {tap:result.tap};
-      if(result.element||result.elements||result.absent){
-        return {observation:{...result.observation,matched:result.absent?0:result.elements?.length??1}};
-      }
-      return {};
+    async evidence(file){
+      if(!reader)throw Error('No UI backend selected');
+      const nodes=await reader.read(10000);
+      await writeFile(file,JSON.stringify(nodes,(k,v)=>['children','parent'].includes(k)?undefined:v));
+    },
+    execute(step,index,timeout,dispatch){
+      return session.record(step.action,async perform=>{
+        const deadline=performance.now()+timeout;
+        const remaining=()=>{
+          const ms=Math.ceil(deadline-performance.now());
+          if(ms<=0)throw Object.assign(Error('Step observation timed out'),{code:'UI_OBSERVATION_UNAVAILABLE'});
+          return ms;
+        };
+        if(step.action==='expectActivity'){
+          const expected=step.activity.startsWith('.')?pkg+step.activity:step.activity;
+          await waitForForeground(readActivity,remaining(),expected);
+          return {observation:{activity:expected}};
+        }
+        if(isMutation(step.action)||step.absent)await waitForForeground(readActivity,remaining());
+        let result;
+        try { result=await perform(command(step,remaining()),dispatch); }
+        catch(error){
+          if(error.code==='TARGET_NOT_FOUND'&&['expect','waitAll'].includes(step.action))error.code='EXPECT_FAILED';
+          throw error;
+        }
+        if(step.absent || (reader.mobile && ['waitAll','expect'].includes(step.action)))
+          await waitForForeground(readActivity,remaining());
+        if(step.action==='dump'){
+          const file='dump-'+index+'.json';
+          await writeFile(join(opts.out,file),JSON.stringify(result.elements),{mode:0o600});
+          return {observation:{file,count:result.matchedCount}};
+        }
+        if(result.skipped)return {skipped:true,observation:{skipped:true}};
+        if(result.tap)return {tap:result.tap};
+        if(result.element||result.elements||result.absent){
+          return {observation:{...result.observation,matched:result.absent?0:result.elements?.length??1}};
+        }
+        return {};
+      });
     }
   };
-  return {runner,probed:reader.probes};
+  return {runner,probed};
 }

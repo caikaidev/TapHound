@@ -112,3 +112,21 @@ export function stepFailureStatus(code) {
   return ['CRASH_CHECK_UNAVAILABLE','UI_OBSERVATION_UNAVAILABLE','TARGET_AMBIGUOUS','TAP_POINT_AMBIGUOUS','TAP_DISPATCH_UNCONFIRMED','EXPECT_HOLD_UNVERIFIED','STALE_EXPECTATION','FRESHNESS_UNVERIFIED'].includes(code)
     ? 'inconclusive' : 'failed';
 }
+
+// Retry only observations. A confirmed foreign foreground must abort input.
+export async function waitForForeground(read,timeout,expected){
+  try{
+    await waitForTarget(async(ms,signal)=>{
+      let actual;
+      try { actual=await read(ms,signal); }
+      catch(error){
+        if(error.code==='LEFT_APP')throw error;
+        throw Object.assign(new Error(error.message,{cause:error}),{code:'UI_OBSERVATION_UNAVAILABLE'});
+      }
+      return expected && actual!==expected ? [] : [actual];
+    },expected??'app foreground',false,timeout);
+  }catch(error){
+    if(error.code==='TARGET_NOT_FOUND')error.code='ACTIVITY_MISMATCH';
+    throw error;
+  }
+}

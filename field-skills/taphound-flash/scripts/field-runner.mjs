@@ -48,15 +48,15 @@ function parseOptions(argv) {
   if (opts.out) opts.out = resolve(opts.out);
   return opts;
 }
-function adbCommand(args, timeoutMs = 5000) {
-  return execFileAsync(process.env.ADB || 'adb', args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
+function adbCommand(args, timeoutMs = 5000, signal) {
+  return execFileAsync(process.env.ADB || 'adb', args, { timeout: timeoutMs, signal, maxBuffer: 4 * 1024 * 1024 });
 }
 async function adbDeviceList() {
   try {const {stdout}=await adbCommand(['devices'],2000);return stdout.split(/\r?\n/).filter(l=>/\sdevice\s*$/.test(l)).map(l=>l.trim().split(/\s+/)[0]);}
   catch {return [];}
 }
-async function adbActivity(serial, packageName, ms=5000) {
-  const { stdout } = await adbCommand(['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], Math.min(ms,5000));
+async function adbActivity(serial, packageName, ms=5000, signal) {
+  const { stdout } = await adbCommand(['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], Math.min(ms,5000),signal);
   return defaultDisplayActivity(stdout, packageName);
 }
 function expectedActivity(activity, packageName) { return activity.startsWith('.') ? packageName + activity : activity; }
@@ -198,7 +198,7 @@ async function runUi(runner, opts, plan, probed) {
       try {
         const timeoutMs = step.timeoutMs ?? plan.timeoutMs ?? 10000;
         const dispatch = (send,nodes) => freshness.dispatch(index,send,nodes,time=>{dispatchedAtMs=time;});
-        if (runner.execute && step.action !== 'expectActivity') {
+        if (runner.execute) {
           proof = freshness.evidenceFor(index);
           ({tap, observation} = await runner.execute(step,index,timeoutMs,dispatch));
         }
@@ -277,7 +277,7 @@ async function runUi(runner, opts, plan, probed) {
     } catch (error) { evidence.crashError = message(error); }
   }
   const status = failure
-    ? (failure.stepIndex === null ? 'error' : steps.at(-1).status)
+    ? (failure.stepIndex === null ? (failure.code==='UI_OBSERVATION_UNAVAILABLE'?'inconclusive':'error') : steps.at(-1).status)
     : (evidence.screenshot ? 'passed' : 'error');
   return {
     schemaVersion: 1, status, backend: runner.kind,

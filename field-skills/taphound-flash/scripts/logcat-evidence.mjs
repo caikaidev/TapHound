@@ -1,3 +1,4 @@
+import {isMutation} from './action-freshness.mjs';
 /** Android logcat evidence, independent of an application's logging wrapper/tag convention.
  *  Scope a capture to this run using an injected ADB log marker and host-side step windows.
  *  This is NOT an app log assertion library: the agent must derive predicates from source.
@@ -145,7 +146,7 @@ export function evaluateLogChecks(checks, steps, observer, uiFinishedAtMs) {
   let failing = false, inconclusive = !!observer.fault || observer.overflow;
   for (const check of checks) {
     const step=steps[check.fromStep];
-    const action=['tap','type','back'].includes(step?.action);
+    const action=isMutation(step?.action);
     const begin=action?step.dispatchedAtMs:step?.startedAtMs;
     const end = logCheckDeadline(check, steps, uiFinishedAtMs);
     if (begin === undefined || end === undefined) {

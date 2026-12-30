@@ -88,3 +88,5 @@ th-ui wait-all --targets '[{"id":"title"},{"text":"已保存"}]' --timeout 10000
 ## 可选条件与断言
 
 新流程优先使用 [Plan v2](plan-v2.md)。脚本可用 `th-ui exists --id hint` 查询，未命中也返回成功，读取 JSON 的 found 和 count。不要用退出码判断是否存在。单次可选点击用 `th-ui tap-if-present --id dismiss_hint`。强制断言用 `th-ui assert-absent --id error --hold 1200`。读取失败、歧义点击和断言失败都会保留失败记录。
+
+3.23 起，Android CLI 的 th-ui tap 和 tap-if-present 与 Plan v2 一样，要求节点或祖先具有可点击标记。遇到 NOT_CLICKABLE 时，检查布局中的 clickable 或 interactions 以及上层控件。exists 和 tap-if-present 共用一次读取的超时预算，清理设备临时文件可能需要额外时间。

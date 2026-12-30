@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {appProcessState} from './adb-process.mjs';
 import {defaultDisplayActivity} from './adb-activity.mjs';
-import {readBeforeDeadline} from './ui-observation.mjs';
+import {readBeforeDeadline,waitForForeground} from './ui-observation.mjs';
 const execAsync = promisify(execFile);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -74,7 +74,8 @@ export async function waitActivity(serial,pkg,expect,timeoutMs) {
 export async function launchApp(serial,plan,evidence){
     if(plan.launchMode==='current'){
       await requireAppProcess(serial,plan.packageName);
-      await currentActivity(serial,plan.packageName);
+      await waitForForeground((_ms,signal)=>currentActivity(serial,plan.packageName,signal),
+        plan.launchTimeoutMs??plan.timeoutMs??10000);
       return;
     }
     const path=await adb(['-s',serial,'shell','pm','path',plan.packageName]);
@@ -91,5 +92,11 @@ export async function launchApp(serial,plan,evidence){
       }
     }
     if(!startupActivity)await adb(['-s',serial,'shell','monkey','-p',plan.packageName,'-c','android.intent.category.LAUNCHER','1'],15000);
-    await waitActivity(serial,plan.packageName,startupActivity,plan.launchTimeoutMs??30000);
+    try{
+      await waitActivity(serial,plan.packageName,startupActivity,plan.launchTimeoutMs??30000);
+    }catch(error){
+      if(plan.version===2&&['ACTIVITY_UNAVAILABLE','ADB_FAILED'].includes(error.code))
+        error.code='UI_OBSERVATION_UNAVAILABLE';
+      throw error;
+    }
 }

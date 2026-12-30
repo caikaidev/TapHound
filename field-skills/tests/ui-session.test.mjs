@@ -340,3 +340,156 @@ test('Plan v2 refuses to combine two different screens or tap ambiguous hints',a
     assert.doesNotMatch(await read('trace'),/mobile_click/);
   }
 });
+
+const resumed='topResumedActivity: dev.taphound.demo/.MainActivity';
+const otherApp='topResumedActivity: org.example.other/.Home';
+const title={action:'expect',target:{id:'title'}};
+const pressTitle={action:'tap',target:{id:'title'},timeoutMs:1800};
+async function runPlan(ctx,backend='android-cli',mode='run'){
+  return ctx.run('field-runner.mjs',mode,'plan.json','--device','FAKE123','--backend',backend,'--out','out');
+}
+
+test('Plan v2 waits out empty foreground samples but never dispatches on missing or foreign foreground',async t=>{
+  for(const [frames,status,code] of [
+    [[resumed,'',resumed],'passed',undefined],
+    [[resumed,''],'inconclusive','UI_OBSERVATION_UNAVAILABLE'],
+    [[resumed,otherApp],'failed','LEFT_APP']
+  ]){
+    const ctx=await planCase(t,[pressTitle,title]);
+    ctx.env.FAKE_ACTIVITIES=JSON.stringify(frames);
+    const r=await runPlan(ctx);
+    assert.equal(r.status,status,JSON.stringify(r.failure));
+    assert.equal(r.failure?.code,code);
+    assert.equal((await ctx.read('adb.log')).match(/"input","tap"/g)?.length??0,code?0:1);
+  }
+});
+
+test('Plan v2 rejects an optional freshness anchor before allocating an attempt',async t=>{
+  const ctx=await planCase(t,[pressTitle,{action:'tapIfPresent',target:{id:'hint'}},{...title,newSinceAction:true}]);
+  assert.equal((await ctx.launch()).code,'PLAN_INVALID');
+  await assert.rejects(ctx.read('adb.log'),{code:'ENOENT'});
+});
+
+test('Plan v2 refuses foreign-only frames for both positive assertions and pre-input freshness',async t=>{
+  for(const steps of [
+    [{...title,timeoutMs:700}],
+    [{action:'waitAll',targets:[{id:'title'},{text:'Hello'}],timeoutMs:700}],
+    [{action:'type',text:'x'},{...title,newSinceAction:true}]
+  ]){
+    const ctx=await planCase(t,steps);
+    ctx.env.FAKE_UI_XML='<hierarchy><node package="com.android.systemui" text="Locked"/></hierarchy>';
+    const r=await runPlan(ctx,'adb');
+    assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+    assert.equal(r.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+    assert.doesNotMatch(await ctx.read('adb.log'),/"input"/);
+  }
+});
+
+test('Plan v2 probe does not launch and a cold run probes only after launcher or activity startup',async t=>{
+  const probe=await planCase(t,[title],{launchMode:'launcher'});
+  assert.equal((await runPlan(probe,'android-cli','probe')).status,'ready');
+  assert.doesNotMatch(await probe.read('adb.log'),/force-stop|monkey/);
+  probe.env.TAPHOUND_ANDROID_COMMAND=probe.path('missing');
+  assert.equal((await runPlan(probe,'android-cli','probe')).code,'NO_BACKEND');
+
+  for(const mode of ['launcher','activity','fallback']){
+    const ctx=await planCase(t,[title],mode==='launcher'?{launchMode:undefined}:{launchMode:'activity',activity:'.MainActivity'});
+    const original=await ctx.read('android');
+    await writeFile(ctx.path('android'),original.replace('#!/bin/sh','#!/bin/sh\ngrep -qE \'"monkey"|"start"\' adb.log || exit 8'));
+    if(mode==='fallback')ctx.env.FAKE_NONEXPORTED='1';
+    const r=await runPlan(ctx);
+    assert.equal(r.status,'passed',JSON.stringify(r.failure));
+    const trace=await ctx.read('adb.log');
+    assert.equal(trace.includes('"monkey"'),mode!=='activity');
+    assert.equal(trace.includes('"start"'),mode!=='launcher');
+    assert.equal(!!r.evidence.launchFallback,mode==='fallback');
+  }
+});
+
+test('current mode stops before input when the app is missing or behind another app',async t=>{
+  for(const code of ['APP_CRASHED','LEFT_APP']){
+    const ctx=await planCase(t,[pressTitle,title]);
+    if(code==='APP_CRASHED')ctx.env.FAKE_PID_STATE='missing';
+    else ctx.env.FAKE_ACTIVITIES=JSON.stringify([otherApp]);
+    const r=await runPlan(ctx);
+    assert.equal(r.failure.code,code);
+    assert.doesNotMatch(await ctx.read('adb.log'),/"input"|force-stop|monkey/);
+  }
+});
+
+test('Plan v2 records optional taps, activity checks and dumps at the same indices',async t=>{
+  const ctx=await planCase(t,[
+    {action:'tapIfPresent',target:{id:'title'}},
+    {action:'expectActivity',activity:'.MainActivity'},
+    {action:'dump'},
+    {action:'waitAll',targets:[{id:'title'},{text:'Hello'}],holdMs:80}
+  ]);
+  const r=await runPlan(ctx);
+  assert.equal(r.status,'passed',JSON.stringify(r.failure));
+  assert.ok(r.steps[0].dispatchedAtMs);
+  assert.equal(r.steps[2].observation.file,'dump-2.json');
+  assert.ok(r.steps[3].observation.consecutiveSamples>=2);
+  const rows=(await ctx.read('out/ui-steps.jsonl')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map(({index,action})=>[index,action]),r.steps.map(({index,action})=>[index,action]));
+});
+
+test('Plan v2 Logcat cannot count a skipped tap even when the next swipe emits the event',async t=>{
+  const ctx=await planCase(t,[
+    {action:'tapIfPresent',target:{id:'notThere'}},
+    {action:'swipe',from:[10,20],to:[40,60]},title
+  ],{logChecks:[{id:'optional',fromStep:0,messageContains:'swipe performed'},
+    {id:'swiped',fromStep:1,messageContains:'swipe performed'}]});
+  ctx.env.FAKE_LOG_FILE=ctx.path('device.log');
+  ctx.env.FAKE_LOG_ON_SWIPE='1';
+  const r=await runPlan(ctx);
+  assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+  assert.deepEqual(r.logcat.checks.map(c=>c.status),['notRun','passed']);
+  assert.equal(r.logcat.checks[1].windowStartMs,r.steps[1].dispatchedAtMs);
+});
+
+test('managed scripts record parse errors and enforce Android CLI clickable ancestry',async t=>{
+  const ctx=await setup(t);
+  await writeFile(ctx.path('android'),(await ctx.read('android')).replace('CLICKABLE','FOCUSABLE'));
+  const result=await ctx.exec('android-cli','th-ui tap --bad-flag || true; th-ui tap --id title || true');
+  assert.equal(result.ui.failed,2);
+  const rows=(await ctx.read('journal/attempts/001/evidence/ui-steps.jsonl')).trim().split('\n').map(JSON.parse);
+  assert.equal(rows[0].error,'ERR_PARSE_ARGS_UNKNOWN_OPTION');
+  assert.equal(rows[1].error,'NOT_CLICKABLE');
+});
+
+test('Plan v2 retries transient ADB failures but an unavailable post-check stays inconclusive',async t=>{
+  const ctx=await planCase(t,[{action:'expect',target:{text:'Hello'},timeoutMs:1500}]);
+  const original=ctx.env.ADB;
+  ctx.env.ADB=ctx.path('adb-wrapper');
+  await writeFile(ctx.env.ADB,`#!/bin/sh
+if [ "$4" = dumpsys ]; then
+  if [ ! -e first ]; then touch first; exit 1; fi
+  if [ -e resumed ]; then exit 1; fi
+  touch resumed
+fi
+exec "${original}" "$@"`,{mode:0o700});
+  const r=await runPlan(ctx,'mobile-mcp');
+  assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+  assert.equal(r.failure.stepIndex,0);
+  assert.equal(r.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+});
+
+test('optional queries abort an over-budget read and never dispatch a late tap',async t=>{
+  const {deviceSession}=await import('../taphound-flash/scripts/device-session.mjs');
+  const {path}=await setup(t);
+  let cancelled=0;
+  const reader={kind:'mobile-mcp',read:(_ms,signal)=>new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>resolve([]),500);
+    signal?.addEventListener('abort',()=>{
+      clearTimeout(timer);
+      cancelled++;
+      reject(Error('aborted'));
+    });
+  })};
+  const {record}=deviceSession(reader,'dev.taphound.demo',path('.'));
+  for(const action of ['exists','tap-if-present']){
+    await assert.rejects(record(action,perform=>perform({action,values:{id:'title',timeout:40}})),
+      {code:'UI_OBSERVATION_UNAVAILABLE'});
+  }
+  assert.equal(cancelled,2);
+});

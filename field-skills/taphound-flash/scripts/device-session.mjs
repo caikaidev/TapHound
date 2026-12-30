@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {adb} from './ui-backends.mjs';
 import {coordinateMatches,coordinateTap,validateTarget,dispatchTap} from './ui-locator.mjs';
-import {observeUi,waitForTarget} from './ui-observation.mjs';
+import {observeUi,readBeforeDeadline,waitForTarget} from './ui-observation.mjs';
 
 export const compact=({parent,children,...node})=>node;
 const integer=(value,min,max)=>{
@@ -19,6 +19,16 @@ const point=value=>{
   if(parts?.length!==2||!parts.every(s=>/^\d+$/.test(s)))throw Error('Expected x,y');
   return parts.map(s=>String(integer(s,0,65535)));
 };
+
+// Flat MCP lists may not expose package IDs. Once a hierarchy exposes
+// packages, an anonymous wrapper cannot establish that our app is visible.
+export function requireAppFrame(nodes,pkg){
+  const scoped=pkg && nodes.some(node=>node.pkg);
+  if(!nodes.some(node=>node.visible!==false && (!scoped||node.pkg===pkg) && (node.id||node.text||node.desc))){
+    throw Object.assign(Error('No visible app nodes'),{code:'UI_OBSERVATION_UNAVAILABLE'});
+  }
+  return nodes;
+}
 
 export function parseCommand(argv){
   const [action,...args]=argv;
@@ -87,15 +97,11 @@ async function perform(reader,pkg,action,v,stats,read,dispatch){
   const hold=v.hold===undefined?0:integer(v.hold,1,timeout-1);
   const matches=async(ms,signal)=>{
     const nodes=await observeUi(()=>read(ms,signal));
-    if(['exists','tap-if-present','assert-absent'].includes(action) &&
-       !nodes.some(node=>node.visible!==false && (!node.pkg||node.pkg===pkg))){
-      throw Object.assign(Error('No visible app nodes'),{code:'UI_OBSERVATION_UNAVAILABLE'});
-    }
     return coordinateMatches(nodes,target,pkg);
   };
   let match;
   if(action==='exists'||action==='tap-if-present'){
-    const hits=await matches(timeout);
+    const hits=await readBeforeDeadline(matches,performance.now()+timeout);
     if(action==='exists')return {found:hits.length>0,count:hits.length};
     if(hits.length>1)throw Object.assign(Error('Optional target ambiguous'),{code:'TARGET_AMBIGUOUS'});
     if(!hits.length)return {skipped:true};
@@ -116,7 +122,7 @@ async function perform(reader,pkg,action,v,stats,read,dispatch){
 
 export function deviceSession(reader,pkg,evidenceDir){
     const stats={backend:reader.kind,probes:reader.probes,preference:reader.preference,steps:0,failed:0,reads:0,readMs:0};
-    async function execute({action,values},dispatch=send=>send()){
+    async function record(action,work){
       const step={index:stats.steps++,backend:reader.kind,startedAt:Date.now(),reads:0,readMs:0};
       let pending;
       const read=(ms,signal)=>{
@@ -124,13 +130,15 @@ export function deviceSession(reader,pkg,evidenceDir){
         step.reads++;
         pending=reader.read(ms,signal).then(nodes=>{
           if(!nodes.length)throw Error('Empty UI snapshot');
-          return nodes;
+          return action==='dump'?nodes:requireAppFrame(nodes,pkg);
         }).finally(()=>{step.readMs+=Math.round(performance.now()-start);});
         return pending;
       };
       try{
         step.action=action;
-        const data=await perform(reader,pkg,action,values,step,read,dispatch);
+        const performCommand=({action:name,values},dispatch=send=>send())=>
+          perform(reader,pkg,name,values,step,read,dispatch);
+        const data=await work(performCommand);
         if(data.skipped)step.skipped=true;
         return data;
       }catch(e){
@@ -147,5 +155,5 @@ export function deviceSession(reader,pkg,evidenceDir){
         await appendFile(join(evidenceDir,'ui-steps.jsonl'),JSON.stringify(step)+'\n',{mode:0o600});
       }
     }
-    return {execute,stats};
+    return {record,stats};
 }

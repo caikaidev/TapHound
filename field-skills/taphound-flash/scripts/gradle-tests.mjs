@@ -45,19 +45,29 @@ export async function reportStamp(file){
 export function protectPipeline(command){
   const shell=basename(command[0]??'');
   if(!['bash','sh','zsh','dash'].includes(shell))return;
-  let index=1;
+  // -c selects command mode. Its body is the first operand after all options.
+  let cIndex=-1,index=1;
   for(;index<command.length;index++){
     const arg=command[index];
-    if(arg==='--'||arg==='-'||!/^[-+]/.test(arg))return;
-    if(['--rcfile','--init-file','-o','+o','-O','+O'].includes(arg)){index++;continue;}
+    if(arg==='--'||arg==='-'){index++;break;}
+    if(!/^[-+]/.test(arg))break;
+    if(arg==='--rcfile'||arg==='--init-file'){index++;continue;}
     if(arg.startsWith('--'))continue;
-    if(/^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg))break;
-    if(/^[-+][a-zA-Z]+[oO]$/.test(arg))index++;
+    const optionIndex=index;
+    for(let i=1;i<arg.length;i++){
+      if(cIndex<0&&arg.startsWith('-')&&arg[i]==='c')cIndex=optionIndex;
+      if(arg[i]==='o'||(shell==='bash'&&arg[i]==='O')){
+        // zsh accepts attached option names (-oerrexit). Bash consumes a
+        // separate operand for each o/O, even in the middle of a cluster.
+        if(shell==='zsh'&&i+1<arg.length)break;
+        index++;
+      }
+    }
   }
-  if(index>=command.length)return;
+  if(cIndex<0||index>=command.length)return;
   // Ignore quoted alternation (e.g. th-ui dump --filter 'Saved|Done') and shell OR.
-  const body=(command[index+1]??'').replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"|\|\|/gs,'');
+  const body=(command[index]??'').replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"|\|\|/gs,'');
   if(!body.includes('|'))return;
   if(shell==='sh'||shell==='dash')throw Object.assign(Error('Use bash -o pipefail -c for a pipeline, or execute ./gradlew directly'),{code:'UNSAFE_PIPELINE'});
-  command.splice(index,0,'-o','pipefail');
+  command.splice(cIndex,0,'-o','pipefail');
 }

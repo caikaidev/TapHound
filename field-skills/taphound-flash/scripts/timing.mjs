@@ -88,7 +88,7 @@ async function readJournal(dir){
   return timingReport(manifest,runs,(log??'').split('\n').filter(Boolean).map(line=>JSON.parse(line)));
 }
 
-if(existsSync(process.argv[1])&&realpathSync(resolve(process.argv[1]))===import.meta.filename){
+if(process.argv[1] && existsSync(process.argv[1])&&realpathSync(resolve(process.argv[1]))===import.meta.filename){
   const dir=process.argv[2];
   if(!dir)throw Error('Usage: node timing.mjs <feedback-directory>');
   console.log(JSON.stringify(await readJournal(dir),null,2));

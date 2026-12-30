@@ -524,3 +524,44 @@ test('shell pipeline protection respects long options and script arguments', asy
     }
   }
 });
+
+test('pipeline checks follow -c through option clusters and end-of-options markers',async()=>{
+  const {protectPipeline}=await import('../taphound-flash/scripts/gradle-tests.mjs');
+  const common=[['-c','--'],['-c','-e'],['-co','errexit']];
+  for(const options of [...common,['-oc','errexit'],['-oe','errexit','-c'],['-Oc','extglob'],['-oo','errexit','nounset','-c']]){
+    const cmd=['bash',...options,'false | true'];
+    protectPipeline(cmd);
+    assert.equal(spawnSync('bash',cmd.slice(1)).status,1,cmd.join(' '));
+  }
+  for(const options of [...common,['-oerrexit','-c']]){
+    const cmd=['zsh',...options,'false | true'];
+    protectPipeline(cmd);
+    assert.ok(cmd.includes('pipefail'));
+  }
+  for(const shell of ['sh','dash']){
+    for(const options of common){
+      assert.throws(()=>protectPipeline([shell,...options,'false | true']),{code:'UNSAFE_PIPELINE'});
+    }
+  }
+  const cmd=['bash','-c','--','echo ok','Saved|Done'];
+  protectPipeline(cmd);
+  assert.equal(cmd.includes('pipefail'),false);
+});
+
+test('a symlinked workspace excludes only its journal from untracked source',()=>sandbox(async base=>{
+  const {symlink}=await import('node:fs/promises');
+  const {captureGit}=await import('../taphound-flash/scripts/source-snapshot.mjs');
+  const repo=join(base,'repo'),alias=join(base,'alias');
+  await mkdir(repo);
+  await symlink(repo,alias,'dir');
+  const git=(...args)=>assert.equal(spawnSync('git',args,{cwd:repo}).status,0);
+  git('init','-q');
+  git('-c','user.email=test@example.com','-c','user.name=Test','commit','--allow-empty','-qm','baseline');
+  const journal=join(alias,'feedback');
+  await mkdir(journal);
+  await writeFile(join(journal,'log.txt'),'evidence');
+  await writeFile(join(repo,'app.kt'),'class App');
+  const snapshot=await captureGit(repo,journal);
+  assert.equal(snapshot.sourceSnapshotComplete,true);
+  assert.equal(snapshot.status,'?? app.kt');
+}));

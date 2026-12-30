@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {execFile, spawn} from 'node:child_process';
 import {promisify} from 'node:util';
-import {readFile, stat} from 'node:fs/promises';
+import {readFile, realpath, stat} from 'node:fs/promises';
 import {relative, resolve, sep} from 'node:path';
 
 const exec = promisify(execFile);
@@ -47,7 +47,8 @@ export async function captureGit(cwd, excludePath) {
     if(scope.kind==='unversioned')return {...scope,available:false,capturedAt};
     const {root}=scope;
     const head=(await git(root,'rev-parse','HEAD')).trim();
-    const own=relative(root,excludePath).split(sep).join('/')+'/';
+    // Git reports the physical root even when the journal uses a symlinked TMPDIR.
+    const own=relative(await realpath(root),await realpath(excludePath)).split(sep).join('/')+'/';
     const raw=await git(root,'status','--porcelain=v1','-z','--no-renames','--untracked-files=all');
     const lines=raw.split('\0').filter(line=>{
       const path=line.slice(3);

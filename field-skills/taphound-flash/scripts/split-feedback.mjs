@@ -106,7 +106,7 @@ export async function prepareUploads(zip, dir) {
   return parts;
 }
 
-if (existsSync(process.argv[1]) && import.meta.filename===realpathSync(resolve(process.argv[1]))) {
+if (process.argv[1] && existsSync(process.argv[1]) && import.meta.filename===realpathSync(resolve(process.argv[1]))) {
   try {
     const [zip,output] = process.argv.slice(2);
     if (!zip || !output) throw Error('Usage: node split-feedback.mjs feedback.zip NEW_OUTPUT_DIR');

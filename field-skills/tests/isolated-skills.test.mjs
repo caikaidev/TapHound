@@ -45,7 +45,7 @@ test('separate hash roots bind the requested workflow and recheck it after start
 for(const skill of ['tap-check','tap-fix']){
   test(skill+' standalone ZIP runs in an arbitrary hash directory with no sibling skills',async t=>{
     const dir=await sandbox(t);
-    execFileSync(process.execPath,[join(root,'pack-standalone.mjs'),dir],{cwd:dir});
+    execFileSync(process.execPath,[join(root,'..','scripts','pack-standalone.mjs'),dir],{cwd:dir});
     const hash=join(dir,'1a5eff');
     const zip=join(dir,skill+'.zip');
     const files=execFileSync('unzip',['-Z1',zip],{encoding:'utf8'}).trim().split('\n');
@@ -81,4 +81,13 @@ test('symlinked timing and split CLIs produce JSON',async t=>{
   const run=(name,...args)=>JSON.parse(execFileSync(process.execPath,[join(flash,'scripts',name),...args],{cwd:dir,encoding:'utf8'}));
   assert.equal(run('timing.mjs','case').attemptCount,0);
   assert.equal(run('split-feedback.mjs','case/feedback.zip','parts').uploadFiles.length,1);
+});
+
+test('importing CLI helpers without an entry script emits no deprecations',()=>{
+  const code="import './timing.mjs'; import './split-feedback.mjs';";
+  const result=spawnSync(process.execPath,['--throw-deprecation','--input-type=module','-e',code],
+    {cwd:join(root,'taphound-flash','scripts'),encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(result.stderr,'');
+  assert.equal(result.stdout,'');
 });

@@ -8,7 +8,7 @@
     { "id": "switch-chat", "description": "Changing chat does not show another conversation's banner", "intent": "preserve", "risk": "high", "required": true }
   ],
   "existingTests": [
-    { "id": "banner-unit", "command": "./gradlew :app:testDebugUnitTest --rerun-tasks", "required": true }
+    { "id": "banner-unit", "command": "./gradlew :app:testDebugUnitTest --rerun", "required": true }
   ],
   "risks": []
 }

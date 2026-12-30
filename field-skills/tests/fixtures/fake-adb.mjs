@@ -13,6 +13,7 @@ if (process.env.FAKE_UI_XML || process.env.FAKE_UI_DUMP_ERROR || process.env.FAK
     process.exit(0);
   }
   if (cmd[0] === 'exec-out' && cmd[1] === 'cat') {
+    if (process.env.FAKE_UI_CAT_DELAY_MS) await new Promise(resolve=>setTimeout(resolve,Number(process.env.FAKE_UI_CAT_DELAY_MS)));
     if (process.env.FAKE_UI_FRAMES) {
       const frames = JSON.parse(process.env.FAKE_UI_FRAMES);
       const reads = readFileSync(process.env.FAKE_ADB_TRACE,'utf8').trim().split('\n')

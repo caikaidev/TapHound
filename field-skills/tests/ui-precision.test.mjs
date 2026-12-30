@@ -1,3 +1,4 @@
+import './fixtures/history-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -343,8 +344,11 @@ test('unreadable ADB hierarchies produce a journal gap and a readable mismatch c
   assert.ok(detail.failure.observations.unavailable>=1);
   const refused = await cli(dir,'feedback.mjs',event('001'));
   assert.equal(refused.body.code,'INVALID_REPRO');
-  const missing = await cli(dir,'feedback.mjs',args,{FAKE_UI_XML:hierarchy(189)});
-  assert.equal(missing.exit,1);
+  // Spend over half the budget on one readable sample so a second poll
+  // cannot race the deadline when CI process startup times vary.
+  await planFile(dir,[{...expectSaved,timeoutMs:4000}]);
+  const missing = await cli(dir,'feedback.mjs',args,{FAKE_UI_XML:hierarchy(189),FAKE_UI_CAT_DELAY_MS:'2050'});
+  assert.equal(missing.exit,1,JSON.stringify(missing.body.failure));
   assert.equal(missing.body.failure.code,'EXPECT_FAILED');
   assert.equal((await cli(dir,'feedback.mjs',event('002'))).exit,0);
   await planFile(dir,[{action:'tap',target:{id:'icon'}},{action:'expect',target:{text:'OTP'},newSinceAction:true}]);

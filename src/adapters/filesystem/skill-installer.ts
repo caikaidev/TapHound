@@ -38,11 +38,17 @@ async function installedSkill(path: string): Promise<string | undefined> {
  * Otherwise require an explicit backup/move to avoid silently overwriting customizations
  * or leaving removed scripts from previous versions in place.
  */
-async function samePayloadTree(source: string, destination: string): Promise<boolean> {
+async function samePayloadTree(source: string, destination: string, bundle = false): Promise<boolean> {
+  if (!(await lstat(destination)).isDirectory()) return false;
   const [sourceEntries, destinationEntries] = await Promise.all([
     readdir(source, { withFileTypes: true }),
     readdir(destination, { withFileTypes: true })
   ]);
+  if (bundle) {
+    const index = destinationEntries.findIndex(entry => entry.name === "taphound-flash" && entry.isDirectory());
+    if (index === -1 || !await samePayloadTree(join(FIELD_SKILLS_DIR, "taphound-flash"), join(destination, "taphound-flash"))) return false;
+    destinationEntries.splice(index, 1);
+  }
   if (sourceEntries.length !== destinationEntries.length) return false;
   const byName = new Map(destinationEntries.map(entry => [entry.name, entry]));
   for (const entry of sourceEntries) {
@@ -104,16 +110,18 @@ export class FileSystemSkillInstaller implements SkillInstallerPort {
         const file = join(root, name, "SKILL.md");
         if (await installedSkill(file) !== undefined) conflicts.push(file);
       }
+      const runtimePath = join(root, "taphound-flash", "FLASH.md");
+      if (await hasExistingPath(runtimePath)) conflicts.push(runtimePath);
       const flashPath = join(root, "taphound-flash", "SKILL.md");
       const flash = await installedSkill(flashPath);
-      if (flash !== undefined && FIELD_VERSION.test(flash) !== (profile === "field")) {
+      if (flash !== undefined && (profile === "field" || FIELD_VERSION.test(flash))) {
         conflicts.push(flashPath);
       }
       if (profile === "field") {
         for (const targetDir of targetDirs.filter(dir => dirname(resolve(dir)) === root)) {
           const target = resolve(targetDir);
           const source = join(FIELD_SKILLS_DIR, basename(target));
-          if (await hasExistingPath(target) && !await samePayloadTree(source, target)) {
+          if (await hasExistingPath(target) && !await samePayloadTree(source, target, true)) {
             conflicts.push(target + " (different files: move the existing directory aside before reinstalling)");
           }
         }
@@ -152,6 +160,7 @@ export class FileSystemSkillInstaller implements SkillInstallerPort {
     if (!/^[a-z0-9-]+$/.test(skillName)) throw new SkillPayloadMissingError(skillName);
     const payloadPath = resolve(skillRoot(profile), skillName);
     try {
+      if (profile === "field" && !FIELD_ONLY.some(name => name === skillName)) throw new SkillPayloadMissingError(payloadPath);
       await access(payloadPath, constants.R_OK);
       const stats = await stat(payloadPath);
       if (!stats.isDirectory()) {
@@ -167,7 +176,7 @@ export class FileSystemSkillInstaller implements SkillInstallerPort {
       return { targetPath: resolvedTarget, skipped: true };
     }
     if (profile === "field" && await hasExistingPath(resolvedTarget) &&
-        !await samePayloadTree(payloadPath, resolvedTarget)) {
+        !await samePayloadTree(payloadPath, resolvedTarget, true)) {
       throw new SkillProfileConflictError(profile, [resolvedTarget + " (existing payload differs)"]);
     }
 
@@ -177,6 +186,9 @@ export class FileSystemSkillInstaller implements SkillInstallerPort {
       force: true
     });
 
+    if (profile === "field") {
+      await cp(join(FIELD_SKILLS_DIR, "taphound-flash"), join(resolvedTarget, "taphound-flash"), { recursive: true });
+    }
     return { targetPath: resolvedTarget, skipped: false };
   }
 }

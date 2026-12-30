@@ -1,5 +1,16 @@
 ## Unreleased
 
+- Group Gradle class filters by task, rerun only tests, validate fresh JUnit copies during exec, guard shell pipelines and preview gates. Include gate recovery intervals and sanitized benchmark metrics in feedback.
+
+- Read Android CLI window `content` and uppercase interaction flags. Ignore cached backend recommendations from the previous parser.
+
+- Persist device benchmarks and per-run timings outside worktrees. Managed auto sessions prefer recent device recommendations. Finish prints the performance summary and saved path.
+
+- Batch simultaneous checks with `th-ui wait-all`, overlap device evidence collection and report attempt gaps with `timing.mjs`.
+
+- Field Skills `3.22-copy-ready` (feedback revision `3.22`) support isolated installations. Run `node scripts/pack-standalone.mjs` to generate independent `tap-check.zip` and `tap-fix.zip` uploads in `artifacts/standalone/` with the Flash runtime included. Default init bundles the runtime separately inside each workflow. Move prior Field directories aside before upgrading.
+- Add managed UI sessions, Android CLI layout reads, early custom evidence validation and standalone upload parts for large feedback archives.
+
 ## 0.2.0-dev.23 — 2026-12-25
 
 - Field Skills `3.17-copy-ready` (feedback revision `3.17`) check the default display for ADB launch readiness and Activity assertions, including Mobile MCP's auxiliary ADB reads. A secondary display cannot satisfy these checks. Unreadable foreground evidence during `expectActivity` is inconclusive, not a reproduced mismatch.

@@ -60,6 +60,7 @@ describe("TapHound package metadata", () => {
     });
     expect(document.files).toEqual([
       "dist",
+      "!dist/standalone/**",
       "assets/brand/taphound-mark.svg",
       "assets/skills",
       "field-skills/tap-check",

@@ -25,7 +25,7 @@ TapHound Journey 是本项目自研的 JSON 协议，拥有独立的 Recorder、
                                  feedback.zip
 ```
 
-通过 `taphound init --agent codex` 安装，或直接复制 [field-skills/](./field-skills/README.md) 的三个目录。Journey/Contract Core 仍保留，按需用于长期回归、CI 与跨版本等价性验证。
+通过 `taphound init --agent codex` 安装，或按 [打包指南](./field-skills/README.md) 上传独立 ZIP。Journey/Contract Core 仍保留，按需用于长期回归、CI 与跨版本等价性验证。
 TapHound Core 不调用 AI 模型。外部 Agent 可以分析源码并提出操作，但状态绑定、风险确认、设备执行、最终 Replay 与断言均由 TapHound 确定性完成。
 
 高级 Journey/Contract Core 本身只负责验证；默认 Field Skills 可由编码 Agent 调用项目的构建和安装命令。以下是可选的**旧版**流程示意：
@@ -78,7 +78,7 @@ tarball 与真机验证步骤见[本地测试指南](https://github.com/caikaide
 
 ```bash
 taphound init --agent claude,codex,cursor,droid
-# 或直接复制 field-skills/ 下的 tap-check、tap-fix、taphound-flash 三个目录。
+# 或在仓库中运行 node scripts/pack-standalone.mjs，分别上传 artifacts/standalone/ 下的 ZIP。
 ```
 
 然后告诉 Agent“验收这次修改”或者“复现并修复这个 Bug”。反馈位于 `.taphound/feedback/<case-id>/feedback.zip`。此默认流程无需 `.taphound/config.json`。

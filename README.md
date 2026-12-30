@@ -25,7 +25,7 @@ The default workflow requires **no Journey, Contract, Project Context, or routin
                                   feedback.zip
 ```
 
-Use `taphound init --agent codex` or directly copy the three folders from [field-skills/](./field-skills/README.md). The original Journey/Contract CLI and replay Core remain available **on demand** for durable CI and cross-version comparison.
+Use `taphound init --agent codex` or upload the two independent ZIPs built from [field-skills/](./field-skills/README.md). The original Journey/Contract CLI and replay Core remain available **on demand** for durable CI and cross-version comparison.
 TapHound Core never invokes AI models. Agents may analyze source and propose actions, but state binding, risk confirmation, device execution, final replay, and assertions are all handled deterministically by TapHound.
 
 The advanced Journey/Contract Core only handles verification. The default Field Skills can orchestrate Android project build/install through the external coding Agent. The following sequence describes the optional **legacy** workflow:
@@ -78,7 +78,7 @@ See the [local testing guide](https://github.com/caikaidev/TapHound/blob/main/do
 
 ```bash
 taphound init --agent claude,codex,cursor,droid
-# Or directly copy field-skills/{tap-check,tap-fix,taphound-flash} into your Agent's Skills directory.
+# Build upload ZIPs in artifacts/standalone/ with node scripts/pack-standalone.mjs
 ```
 
 Tell the Agent **“验收这次修改”** or **“复现并修复这个 Bug”**. Its result and evidence are saved under `.taphound/feedback/<case-id>/feedback.zip`. No `.taphound/config.json` is required for this default workflow.

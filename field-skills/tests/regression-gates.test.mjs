@@ -1,3 +1,4 @@
+import './fixtures/history-home.mjs';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -181,7 +182,9 @@ test('freshly copied JUnit report with an old suite timestamp is stale',()=>sand
   assert.equal(call(base,['exec','--dir',fb,'--',process.execPath,'-e','']).exit,0);
   const xml=join(base,'cached.xml');
   await writeFile(xml,'<testsuite tests="1" failures="0" errors="0" timestamp="2000-01-01T00:00:00Z"><testcase name="cached"/></testsuite>');
-  assert.equal(gate(base,fb,'existing-tests',['--attempt','001','--test','unit1','--test-report',xml]).code,'TEST_REPORT_STALE');
+  const stale=gate(base,fb,'existing-tests',['--attempt','001','--test','unit1','--test-report',xml]);
+  assert.equal(stale.code,'TEST_REPORT_STALE');
+  assert.match(stale.message,/\.\/gradlew .*--rerun-tasks --no-build-cache/);
 }));
 test('Gradle-backed regression cannot use a green command without test reports',()=>sandbox(async base=>{
   const {fb}=await fixture(base);
@@ -413,4 +416,152 @@ test('gate rejects oversized required evidence before hashing and can be retried
   await truncate(join(fb,path),33*1024*1024);
   assert.equal(gate(base,fb,'target',['--attempt','001','--evidence',path]).code,'FEEDBACK_CORE_OMITTED');
   assert.equal(gate(base,fb,'target',['--attempt','001']).exit,0);
+}));
+
+test('impact explains one regression gate across separate exec attempts',()=>sandbox(async base=>{
+  const {fb,impactFile}=await fixture(base);
+  const result=call(base,['impact','--dir',fb,'--file',impactFile]);
+  assert.match(result.regressionHint,/2 required.*--scenario B --scenario C.*--attempt/);
+  const args=[];
+  for(const id of ['B','C']){
+    const run=call(base,['exec','--dir',fb,'--test-report',id+'.xml','--',process.execPath,'-e',`
+      const fs=require('node:fs'),dir=process.env.TAPHOUND_EVIDENCE_DIR;
+      fs.writeFileSync('${id}.xml','<testsuite tests="1"/>');
+      console.log('> Task :app:testDebugUnitTest');
+      const evidence='attempts/'+process.env.TAPHOUND_ATTEMPT+'/evidence/observed.json';
+      fs.writeFileSync(dir+'/observed.json',JSON.stringify({measurements:{seen:true}}));
+      fs.writeFileSync(dir+'/scenario-results.json',JSON.stringify({version:2,scenarios:[{
+        id:'${id}',status:'passed',assertions:[{id:'seen',operator:'equals',expected:true,actual:true,evidence}]
+      }]}));`]);
+    assert.equal(run.exit,0,JSON.stringify(run));
+    const prefix='attempts/'+run.attempt+'/evidence/';
+    args.push('--scenario',id,'--attempt',run.attempt,'--evidence',prefix+'scenario-results.json','--evidence',prefix+'observed.json');
+  }
+  const pass=gate(base,fb,'regression',args);
+  assert.equal(pass.exit,0,JSON.stringify(pass));
+  assert.deepEqual(pass.attempts,['001','002']);
+  assert.equal(pass.reports.length,2);
+}));
+
+test('exec rejects invalid assertion shapes, missing files and mismatched observations early',()=>sandbox(async base=>{
+  const {fb}=await fixture(base);
+  for(const kind of ['null','missing','mismatch','escape']){
+    const run=call(base,['exec','--dir',fb,'--',process.execPath,'-e',`
+      const fs=require('node:fs'),dir=process.env.TAPHOUND_EVIDENCE_DIR;
+      const evidence='attempts/'+process.env.TAPHOUND_ATTEMPT+'/evidence/'+('${kind}'==='escape'?'../':'')+'observed.json';
+      if('${kind}'!=='missing')fs.writeFileSync(dir+'/observed.json','{}');
+      fs.writeFileSync(dir+'/scenario-results.json',JSON.stringify({version:2,scenarios:[{
+        id:'C',status:'passed',assertions:['${kind}'==='null'?null:{id:'seen',operator:'equals',expected:true,actual:true,evidence}]
+      }]}));`]);
+    assert.equal(run.exit,4,JSON.stringify(run));
+    assert.equal(run.failure.code,kind==='mismatch'?'CUSTOM_OBSERVATION_MISMATCH':'CUSTOM_ASSERTION_UNVERIFIED');
+    if(kind==='mismatch')assert.match(run.failure.message,/measurements/);
+  }
+}));
+
+test('task-scoped Gradle batches check all reports before PASS and gate consumes saved copies',()=>sandbox(async base=>{
+  const {fb,impactFile}=await fixture(base);
+  const preview=call(base,['impact','--dir',fb,'--file',impactFile,'--check-only']);
+  assert.equal(preview.status,'valid');
+  const rows=['a','b','a'].map(task=>({task:':'+task+':test',classes:['demo.'+task]}));
+  await writeFile(join(base,'tasks.json'),JSON.stringify(rows));
+  await writeFile(join(base,'gradlew'),`#!/bin/sh
+set -e
+for m in a b; do
+  mkdir -p "$m/build/test-results/test"
+  echo "<testsuite name='demo.$m' tests='1'/>" > "$m/build/test-results/test/TEST-demo.$m.xml"
+done
+`,{mode:0o700});
+  const args=['exec','--dir',fb,'--gradle-tests','tasks.json'];
+  const check=call(base,[...args,'--check-only']);
+  assert.equal(check.exit,0);
+  assert.deepEqual(check.command,['./gradlew',':a:test','--rerun','--tests','demo.a',':b:test','--rerun','--tests','demo.b']);
+  const r=call(base,args);
+  assert.equal(r.testTotals?.passed,2,JSON.stringify(r));
+  assert.equal(r.attempt,'001');
+  await rm(join(base,'a','build'),{recursive:true});
+  const selected=['--attempt','001','--test','unit1'];
+  assert.equal(gate(base,fb,'existing-tests',[...selected,'--check-only']).status,'valid');
+  await assert.rejects(readFile(join(fb,'gates','existing-tests.json')),{code:'ENOENT'});
+  assert.equal(gate(base,fb,'existing-tests',selected).reports.length,2);
+  await writeFile(join(base,'gradlew'),'#!/bin/sh\nexit 0\n');
+  assert.equal(call(base,args).failure.code,'TEST_REPORT_MISSING');
+  const xml='b/build/test-results/test/TEST-demo.b.xml';
+  const stale=call(base,['exec','--dir',fb,'--test-report',xml,'--',process.execPath,'--version']);
+  assert.equal(stale.failure.code,'TEST_REPORT_STALE');
+}));
+
+test('pipeline failure and missing declared observations cannot silently pass',()=>sandbox(async base=>{
+  const {fb}=await fixture(base);
+  const exec=(...args)=>call(base,['exec','--dir',fb,...args]);
+  assert.equal(exec('--','bash','-c','exit 9 | tail -4').exitCode,9);
+  assert.equal(exec('--','sh','-c','false | tail -4').code,'UNSAFE_PIPELINE');
+  assert.equal(exec('--','sh','-c',`echo 'Hello|World' || false`).exit,0);
+  assert.equal(exec('--scenario','B','--',process.execPath,'--version').failure.code,'GATE_SCENARIO_EVIDENCE');
+  const before=await readFile(join(fb,'timeline.jsonl'),'utf8');
+  assert.equal(gate(base,fb,'target',['--attempt','001','--check-only']).code,'GATE_ATTEMPT_FAILED');
+  assert.equal(await readFile(join(fb,'timeline.jsonl'),'utf8'),before);
+  gate(base,fb,'target',['--attempt','001']);
+  const metrics=JSON.parse(await readFile(join(fb,'metrics.json')));
+  assert.equal(metrics.gateFailures.count,1);
+  assert.equal(metrics.gateFailures.byCode.GATE_ATTEMPT_FAILED,1);
+}));
+
+test('shell pipeline protection respects long options and script arguments', async()=>{
+  const {protectPipeline}=await import('../taphound-flash/scripts/gradle-tests.mjs');
+  for(const options of [['--norc'],['--noprofile','--norc','-o','errexit'],['--rcfile','/dev/null']]){
+    const cmd=['bash',...options,'-c','false | true'];
+    protectPipeline(cmd);
+    assert.deepEqual(cmd,['bash',...options,'-o','pipefail','-c','false | true']);
+    assert.equal(spawnSync(cmd[0],cmd.slice(1)).status,1);
+  }
+  for(const shell of ['sh','bash','dash','zsh']){
+    for(const prefix of [['verify.sh'],['--','verify.sh'],['-o','errexit','verify.sh']]){
+      const cmd=[shell,...prefix,'-c','Saved|Done'];
+      const original=[...cmd];
+      protectPipeline(cmd);
+      assert.deepEqual(cmd,original);
+    }
+  }
+});
+
+test('pipeline checks follow -c through option clusters and end-of-options markers',async()=>{
+  const {protectPipeline}=await import('../taphound-flash/scripts/gradle-tests.mjs');
+  const common=[['-c','--'],['-c','-e'],['-co','errexit']];
+  for(const options of [...common,['-oc','errexit'],['-oe','errexit','-c'],['-Oc','extglob'],['-oo','errexit','nounset','-c']]){
+    const cmd=['bash',...options,'false | true'];
+    protectPipeline(cmd);
+    assert.equal(spawnSync('bash',cmd.slice(1)).status,1,cmd.join(' '));
+  }
+  for(const options of [...common,['-oerrexit','-c']]){
+    const cmd=['zsh',...options,'false | true'];
+    protectPipeline(cmd);
+    assert.ok(cmd.includes('pipefail'));
+  }
+  for(const shell of ['sh','dash']){
+    for(const options of common){
+      assert.throws(()=>protectPipeline([shell,...options,'false | true']),{code:'UNSAFE_PIPELINE'});
+    }
+  }
+  const cmd=['bash','-c','--','echo ok','Saved|Done'];
+  protectPipeline(cmd);
+  assert.equal(cmd.includes('pipefail'),false);
+});
+
+test('a symlinked workspace excludes only its journal from untracked source',()=>sandbox(async base=>{
+  const {symlink}=await import('node:fs/promises');
+  const {captureGit}=await import('../taphound-flash/scripts/source-snapshot.mjs');
+  const repo=join(base,'repo'),alias=join(base,'alias');
+  await mkdir(repo);
+  await symlink(repo,alias,'dir');
+  const git=(...args)=>assert.equal(spawnSync('git',args,{cwd:repo}).status,0);
+  git('init','-q');
+  git('-c','user.email=test@example.com','-c','user.name=Test','commit','--allow-empty','-qm','baseline');
+  const journal=join(alias,'feedback');
+  await mkdir(journal);
+  await writeFile(join(journal,'log.txt'),'evidence');
+  await writeFile(join(repo,'app.kt'),'class App');
+  const snapshot=await captureGit(repo,journal);
+  assert.equal(snapshot.sourceSnapshotComplete,true);
+  assert.equal(snapshot.status,'?? app.kt');
 }));

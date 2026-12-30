@@ -1,18 +1,21 @@
 ---
 name: taphound-flash
-description: >-
-  Android 快速冒烟测试：“冒烟一下”“快速检查页面能否打开”时使用。Lightweight UI runner and shared test utility for tap-check/tap-fix; NOT a substitute for full change acceptance or bug repair.
-compatibility: Node.js 22+, Android device/emulator; Mobile MCP/Appium/ADB for UI and ADB for optional Logcat checks. No TapHound CLI/install script.
 metadata:
   author: TapHound
-  version: "3.17-copy-ready"
+  version: "3.22-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.17
+# TapHound Flash — copy-ready UI + Logcat runner v3.22
 
-This is a standard Skill folder with `SKILL.md`, `scripts/` and optional `references/`, `templates/`. Copy **all three** TapHound Skill folders side by side to your Agent's skills directory. No installer; invoking a test runs the bundled Node script.
+Internal runtime for tap-check and tap-fix. Always use the copy inside the active workflow.
 
 The runner is `scripts/field-runner.mjs`, invoked via the **required** feedback wrapper `scripts/feedback.mjs` for business verification. Every test attempt produces a separate preserved evidence directory. Read `references/v36-oracle-evidence.md`, `references/v35-reliability.md`, `references/feedback-workflow.md` and `references/impact-regression.md` before using this Skill to verify a change or bug fix. ADB-only UI operations are delegated to the bundled `scripts/flash.mjs`. Node 22+; no mandatory npm dependencies for these scripts. Mobile MCP requires `mcp-server-mobile`; Appium requires a working UiAutomator2 server. `auto` tries **Mobile MCP → Appium → ADB**; after a test begins, a failed assertion does not cause a backend switch.
+
+## Device sessions for scripts
+
+Label attempts with --phase build, install, target-validation, regression or existing-tests. For a genuine retry retain its original phase and add --label retry. In the final answer summarize the finish response's performance totals, UI reads, retry time, unassigned gaps and report path or warning. Do not attribute gaps to the agent without evidence.
+
+For new multi-step device scripts, read [the session guide](references/ui-session.md). Prefer `feedback.mjs exec --device SERIAL --package APP --ui-backend auto -- bash scenario.sh`. Use `th-ui wait`, `tap`, `long-press` and filtered JSON dumps inside the script. Avoid fixed sleeps, repeated host calls, raw UIAutomator and restarting DeviceServer. Keep ADB for business logs, injections and scoped system checks. Use auto for cached device preferences. Run th-ui.mjs benchmark once on a representative screen for a new device, then use --refresh only when conditions change. For an existing XML-based script, migrate its selectors first or keep legacy exec. For a frozen Flash plan, `run --backend android-cli` reads Android layout with `--no-idle`. Do not feed the impact file to run.
 
 ## Test plan
 
@@ -31,11 +34,11 @@ Logcat comes from the **same device via ADB** even when Mobile MCP or Appium exe
 ## Commands (journal first; no installer needed)
 
 ```bash
-JOURNAL="<absolute-path-to-this-skill>/scripts/feedback.mjs"
+JOURNAL="<absolute directory containing this SKILL.md>/taphound-flash/scripts/feedback.mjs"
 FB=".taphound/feedback/<unique-case-id>"
 PLAN=".taphound/build/field-tests/<case>/plan.json"
 node "$JOURNAL" start --dir "$FB" --skill tap-check --task "User requirement"
-node "<absolute-path-to-this-skill>/scripts/field-runner.mjs" probe "$PLAN" --device SERIAL
+node "<absolute directory containing this SKILL.md>/taphound-flash/scripts/field-runner.mjs" probe "$PLAN" --device SERIAL
 node "$JOURNAL" run --dir "$FB" --plan "$PLAN" --device SERIAL --backend auto
 # Register impact plan, discover existing tests, record source-backed Oracle review, execute unit tests and B..N regression.
 # Record THREE independent gates with real evidence before finish PASS/FIXED.
@@ -45,7 +48,7 @@ node "$JOURNAL" finish --dir "$FB" --status PASS --summary "What was proven"
 
 Use `--skill tap-fix` and a suitable outcome when troubleshooting bugs. **Always use the journal for test runs in either business Skill.** `start`, `finish` and explicit `export` produce a local ZIP; tests are executable commands but copying/installing the Skill never requires running a setup script. See `references/feedback-workflow.md` for events, preserved attempts, focused unit tests, and verdict constraints.
 
-Use `--backend mobile-mcp|appium|adb` to pin UI backend; default is `auto`. **Mobile MCP remains first priority**. When several Android devices are connected, always explicitly use `--device SERIAL`; bind the same serial in `feedback.mjs start --device SERIAL` and all tests. The runner refuses an arbitrary Appium session without a verified device UDID. Different connected devices are never valid fallback choices. ADB may remain a same-device Logcat/Crash/Activity sidecar when UI runs through MCP or Appium. `--require-crash-check` insists on an auxiliary ADB process/Crash check. `TAPHOUND_MCP_COMMAND` overrides the MCP executable, `TAPHOUND_APPIUM_URL` the local Appium endpoint, and `ADB` the ADB executable.
+Use `--backend mobile-mcp|appium|adb|android-cli` to pin UI backend; default is `auto`. **Mobile MCP remains first priority**. When several Android devices are connected, always explicitly use `--device SERIAL`; bind the same serial in `feedback.mjs start --device SERIAL` and all tests. The runner refuses an arbitrary Appium session without a verified device UDID. Different connected devices are never valid fallback choices. ADB may remain a same-device Logcat/Crash/Activity sidecar when UI runs through MCP or Appium. `--require-crash-check` insists on an auxiliary ADB process/Crash check. `TAPHOUND_ANDROID_COMMAND` selects the Android CLI executable for the pinned android-cli backend. `TAPHOUND_MCP_COMMAND` overrides the MCP executable, `TAPHOUND_APPIUM_URL` the local Appium endpoint, and `ADB` the ADB executable.
 
 The Mobile MCP probe reads the JSON element list before launching the app. If MCP and ADB report conflicting device identities, specify the intended serial. A UI-only smoke run can use an explicitly selected MCP device without ADB.
 
@@ -61,6 +64,8 @@ A final host-triggered verification can deliver its sealed verdict beside the at
 - Local synthetic tests are not real-device assurance. Verify Mobile MCP/Appium/ADB operation on your own device and report actual backend/build identity.
 
 ## v3.3 additional evidence for custom commands
+
+Before the first `exec`, read [custom output, multiple attempts and overlay checks](references/feedback-workflow.md#plan-separate-runs-before-the-first-exec). Include all required scenarios in a single regression gate with repeated `--attempt` and `--evidence` flags as needed. Save v2 `scenario-results.json` plus separate observations like `{"measurements":{"dialogVisible":true}}`. UIAutomator can omit overlay windows. Inspect device-scoped `before-windows.txt` and `after-windows.txt`, and sample transient dialogs during the action.
 
 For an external repro shell script, use `scripts/feedback.mjs exec --dir FB --device SERIAL --package PACKAGE --apk APK --oracle-file verify_repro.sh -- env SERIAL=SERIAL bash verify_repro.sh`. This snapshots executed scripts and test oracles; the custom script can write transient evidence to `$TAPHOUND_EVIDENCE_DIR`. The wrapper captures before/after screenshot/hierarchy, Logcat (no buffer clearing) and APK metadata when possible. `FIXED` requires a linked RED evidence file (`event --type reproduction-confirmed --attempt NNN --evidence attempts/NNN/<file>`), identical oracle hashes and a passing GREEN. An unavailable digest is reported as unverified, not verified. See `references/feedback-workflow.md`.
 
@@ -85,3 +90,5 @@ Both business Skills record `feedback.mjs oracle --dir FB --file <oracle-review.
 Opt-in `expect.newSinceAction:true` checks the baseline after the control is ready. A result already visible at dispatch stops tap/type/back as `inconclusive`; reset the case state or use a request-specific target, not a blind retry. Use this for output that must be newly produced, not every basic existence check. `plan.launchMode:"launcher"` explicitly starts through the exported public launcher even when an internal Activity appears elsewhere in the plan; ADB Flash also tries Launcher on known non-exported Activity startup errors. Appium retries without `appActivity` when it detects an equivalent export denial, keeping the same verified UDID.
 
 `feedback.mjs exec` refuses a spurious PASS for a structured nonterminal task status such as `state:running, exit_code:null`. `feedback.zip` always selects `summary.md`, Gate JSON, timeline, oracle/impact plans and attempt metadata ahead of large logs. Read `zip-manifest.json` for completeness and `zip-omissions.txt` for skipped large raw evidence. An incomplete archive is not independently auditable; raw files remain available on disk.
+
+For ChatGPT uploads, provide every path in `uploadFiles` from the current export or finish. When split, upload all numbered ZIPs together and keep the full `feedback.zip` locally. Each upload stays below 40 MB.

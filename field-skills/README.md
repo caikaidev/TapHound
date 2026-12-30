@@ -1,29 +1,11 @@
-# TapHound Skills v3.17 · Copy Ready
+# TapHound Skills v3.22 · Copy Ready
 
-This is the **default** TapHound workflow. Run `taphound init --agent codex`
-(or another supported Agent) to install the three Field Skills. They also
-remain **direct-copy**: no installer, CLI or extra npm dependency is required
-to run them after copying the three sibling directories into an Agent's
-Skills directory:
+[真机测速与自定义脚本迁移指南](taphound-flash/references/ui-session.md) covers Mobile MCP session reuse, Android CLI layout and per-step measurements. Finish or export open work before upgrading.
 
-```text
-.agents/skills/                  # Codex (project-scoped)
-├── tap-check/                   # Verify new requirement + preserve related behavior
-├── tap-fix/                     # Reproduce bug, fix, RED/GREEN, regressions
-└── taphound-flash/              # Mobile MCP → Appium → ADB; evidence & feedback
-    ├── SKILL.md
-    ├── scripts/
-    │   ├── feedback.mjs
-    │   ├── field-runner.mjs
-    │   ├── flash.mjs
-    │   ├── oracle-review.mjs
-    │   ├── feedback-pack-policy.mjs
-    │   └── ...
-    ├── references/
-    │   └── v36-oracle-evidence.md
-    └── templates/
-        └── oracle-review.example.json
-```
+Run `taphound init --agent codex` to install **tap-check** and **tap-fix**.
+Each has one SKILL.md and a private taphound-flash/ runtime. Use the installer or the ZIPs below.
+The source directories alone do not include the runtime. Move older Field installations,
+including standalone taphound-flash, outside the Skills directory before upgrading.
 
 Use `.claude/skills/`, `.cursor/skills/`, or `.factory/skills/` for other supported Agents. Back up local customizations before replacing same-named directories, then
 reload the Agent. If the agent directory already contains the original
@@ -33,6 +15,12 @@ closed on incompatible profiles and rejects existing Field directories whose byt
 from the selected release (including user customizations or older payloads). Exact reinstallation
 is idempotent; to upgrade, back up and move the old directory outside the Skills root. Legacy installation remains available via
 `taphound init --agent codex --profile legacy`. The `tests/` directory and this README are optional and need not be copied into the Agent's skill root.
+
+## Independent installations
+
+Hosts that isolate skills in separate hash directories can use one self-contained ZIP per workflow. Run `node scripts/pack-standalone.mjs` from the repository to write both ZIPs to `artifacts/standalone/`. Upload `tap-fix.zip` and/or `tap-check.zip` individually without repacking. Keep the enclosing skill folder so the uploader finds `tap-fix/SKILL.md` or `tap-check/SKILL.md`. Each folder has one `SKILL.md`, its own journal under `taphound-flash/scripts/`, and bundled references and templates. Flash metadata lives in `taphound-flash/FLASH.md`. No cross-skill access or global runtime installation is needed.
+
+Finish or export an open case using its original runtime before switching packages. Start a fresh case after upgrading.
 
 ## Evidence assurance and known limits
 
@@ -54,7 +42,7 @@ Read `evidence.screenshot` in runner results, or `before.screenshot` and `after.
 
 - **“验收一下本次修改”** or **“用 tap-check 验收”** → target behavior + existing tests + impacted B…N regressions.
 - **“复现并修复这个 Bug”** or **“用 tap-fix 修复”** → confirmed RED, same-oracle GREEN, existing tests + B…N regressions.
-- **“快速冒烟一下”** → `taphound-flash` only.
+- **“快速冒烟一下”** → use the bundled runner inside `tap-check`.
 
 Auto-trigger is decided by the coding Agent; explicitly naming the Skill is more reliable.
 
@@ -77,7 +65,7 @@ Auto-trigger is decided by the coding Agent; explicitly naming the Skill is more
 ## Minimal journal example
 
 ```bash
-JOURNAL='<absolute skill-root>/taphound-flash/scripts/feedback.mjs'
+JOURNAL='<absolute directory containing this SKILL.md>/taphound-flash/scripts/feedback.mjs'
 FB='.taphound/feedback/<unique-case-id>'
 node "$JOURNAL" start --dir "$FB" --skill tap-check --task '验收本次修改' --device SERIAL
 node "$JOURNAL" impact --dir "$FB" --file .taphound/build/field-tests/<case>/impact-plan.json

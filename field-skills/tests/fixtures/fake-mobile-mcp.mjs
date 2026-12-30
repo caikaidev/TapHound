@@ -16,6 +16,7 @@ function call(name, args) {
       return 'ok';
     case 'mobile_list_elements_on_screen': {
       if (args.format !== 'json' || config.textOnly) return '[100,100] Hello';
+      if (config.sessionFrames) return 'Found these elements on screen: ' + JSON.stringify(config.sessionFrames[Math.min(screenReads++,config.sessionFrames.length-1)]);
       if (launched && config.frames) {
         return 'Found these elements on screen: ' + JSON.stringify(config.frames[Math.min(screenReads++,config.frames.length-1)]);
       }

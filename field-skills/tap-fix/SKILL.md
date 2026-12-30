@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.19-copy-ready"
+  version: "3.20-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior
@@ -20,6 +20,7 @@ Read shared `../taphound-flash/references/v36-oracle-evidence.md`, `../taphound-
 ## Device sessions for scripts
 
 For new multi-step device scripts, read [the session guide](../taphound-flash/references/ui-session.md). Prefer `feedback.mjs exec --device SERIAL --package APP --ui-backend auto -- bash scenario.sh`. Use `th-ui wait`, `tap`, `long-press` and filtered JSON dumps inside the script. Avoid fixed sleeps, repeated host calls, raw UIAutomator and restarting DeviceServer. Keep ADB for business logs, injections and scoped system checks. Use a same-device benchmark profile when available. For an existing XML-based script, migrate its selectors first or keep legacy exec. For a frozen Flash plan, `run --backend android-cli` reads Android layout with `--no-idle`. Do not feed the impact file to run.
+Prefer one managed exec per required scenario chain. For simultaneous, independent positive checks use `th-ui wait-all --targets '[{"id":"title"},{"text":"Saved"}]'` once per screen. Keep transitions, holds and before/after evidence fresh. Avoid a redundant wait before a tap that already waits for its target. On slow runs use `node <absolute skill-root>/taphound-flash/scripts/timing.mjs <feedback-directory>` to inspect gaps.
 
 ## v3.6 automatic expectation check (no new user approval Gate)
 

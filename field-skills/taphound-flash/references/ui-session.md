@@ -1,4 +1,4 @@
-# 真机操作与测速 · Field Skills 3.19
+# 真机操作与测速 · Field Skills 3.20
 
 独立包请替换相应业务 Skill，共享目录安装请同时替换三个 Skill。请先用旧版完成或导出正在进行的任务，再为新版创建新的反馈目录。需要 Node.js 22+、ADB 以及一台已授权的测试设备。Mobile MCP 和 Android CLI 都是可选项。支持 macOS 和 Linux 上的 Bash 脚本。
 
@@ -65,3 +65,15 @@ th-ui back
 - `--no-idle` 可能读取到动画中间帧，关键状态用 `--hold` 确认。普通快照无法保证枚举所有弹窗。窗口记录只能辅助判断，仍需可见内容、截图或业务观测。定向读取优先于整屏返回。
 - 检查 `attempt.json` 中的 `ui`、`timingsMs.uiPreflight` 和 `evidence/ui-steps.jsonl`。每条会话请求记录动作、耗时、读取次数和读取耗时。读取耗时包含在步骤时间内，步骤时间包含在命令时间内。截图由子进程直接写文件，不计入会话步骤。会话请求失败后即使脚本吞掉错误也不能获得 PASS。
 - 对于 Flash v1 计划，可直接用 `feedback.mjs run --backend android-cli --plan plan.json`，同时指定反馈目录和设备。它用 ADB 启动、输入和检查进程，用 Android CLI 读取 UI。原有 run auto 顺序不变。多设备协作仍需明确分开各设备的操作，单个会话只绑定一台设备。
+
+## 同屏断言与耗时分析
+
+同一界面需要同时满足多个条件时，把多次 wait 合并为一次。每轮只读一次新界面，每个选择器必须唯一命中。缺少任一目标就整组重试，匹配歧义直接失败。支持 2 到 64 个选择器。输出 elements 按传入顺序排列。保留原有业务断言、证据和场景结果。
+
+```bash
+th-ui wait-all --targets '[{"id":"title"},{"text":"已保存"}]' --timeout 10000
+```
+
+按顺序出现的状态请分开等待。需要持续成立时加 --hold，至少两次独立采样，中途不满足会重新计时。超时预算应覆盖多次读取。每个新命令重新采样，禁止跨输入复用。tap 自带等待，若业务无需单独验证点击前状态，可直接 tap。已有脚本需主动合并同屏条件才能获得这部分收益。
+
+用 `node "$S/timing.mjs" "$FB" > timing.json` 读取已完成任务的反馈目录（兼容 3.19）。totalMs 从创建到结束，insideMs 合并重叠的 attempt 区间，outsideMs 包含区间之间和首尾的时间。gapBeforeMs 表示该次开始前的空档，tailMs 表示末尾时间。unmeasured 列出缺失有效时间的目录。空档无法直接归因为工具或模型。readMs 已包含在 command 里，仅统计托管命令内的界面读取，首尾采集另计。请在同一设备、相同覆盖范围和构建缓存条件下比较。

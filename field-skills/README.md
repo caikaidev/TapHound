@@ -1,4 +1,4 @@
-# TapHound Skills v3.19 · Copy Ready
+# TapHound Skills v3.20 · Copy Ready
 
 [真机测速与自定义脚本迁移指南](taphound-flash/references/ui-session.md) covers Mobile MCP session reuse, Android CLI layout and per-step measurements. Finish or export any open v3.18 or earlier case before replacing the three sibling directories.
 

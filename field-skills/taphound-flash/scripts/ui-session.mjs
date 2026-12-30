@@ -14,7 +14,7 @@ const integer=(value,min,max)=>{
   if(!Number.isSafeInteger(n)||n<min||n>max)throw Error('Expected integer '+min+'..'+max);
   return n;
 };
-const optionNames=['id','text','desc','match','timeout','hold','filter','id-prefix','duration','from','to','value'];
+const optionNames=['id','text','desc','match','timeout','hold','filter','id-prefix','targets','duration','from','to','value'];
 const options=Object.fromEntries(optionNames.map(name=>[name,{type:'string'}]));
 const point=value=>{
   const parts=value?.split(',');
@@ -26,6 +26,7 @@ async function perform(reader,pkg,argv,stats){
   const [action,...args]=argv;
   const {values:v}=parseArgs({args,options});
   const timeout=integer(v.timeout??10000,1,120000);
+  if(v.targets!==undefined&&action!=='wait-all')throw Error('--targets requires wait-all');
   const input=(...a)=>adb(reader.device,['shell','input',...a]);
   const read=async(ms,signal)=>{
     const start=performance.now();
@@ -35,6 +36,24 @@ async function perform(reader,pkg,argv,stats){
       return nodes;
     }finally{stats.reads++;stats.readMs+=Math.round(performance.now()-start);}
   };
+  if(action==='wait-all'){
+    if(Object.keys(v).some(k=>!['targets','timeout','hold'].includes(k)))throw Error('Unexpected wait-all option');
+    const targets=JSON.parse(v.targets??'null');
+    if(!Array.isArray(targets)||targets.length<2||targets.length>64)throw Error('Expected 2..64 selectors');
+    targets.forEach(validateTarget);
+    stats.targetCount=targets.length;
+    const hold=v.hold===undefined?0:integer(v.hold,1,timeout-1);
+    // Only a complete, unique match in one fresh frame counts as a sample.
+    const {match,observation}=await waitForTarget(async(ms,signal)=>{
+      const nodes=await observeUi(()=>read(ms,signal));
+      const groups=targets.map(target=>coordinateMatches(nodes,target,pkg));
+      const ambiguous=groups.findIndex(group=>group.length>1);
+      if(ambiguous>=0)throw Object.assign(Error('Ambiguous target at index '+ambiguous),{code:'TARGET_AMBIGUOUS'});
+      if(groups.some(group=>!group.length))return [];
+      return [groups.map(group=>compact(group[0].element))];
+    },targets,false,timeout,hold);
+    return {elements:match,observation};
+  }
   if(action==='dump'||action==='windows'){
     if(v.filter!==undefined)validateTarget({text:v.filter,match:'regex'});
     const filter=v.filter?new RegExp(v.filter):null;

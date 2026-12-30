@@ -144,44 +144,56 @@ async function writeCaptured(path, bytes) { await writeFile(path,bytes,{flag:'wx
 async function deviceEvidence(serial,packageName,out,phase,caseDir,ui) {
   if (!serial || !packageName) return {status:'notRequested'};
   const evidence={phase,serial,packageName};
-  try {
-    const png=join(out,`${phase}-screenshot.png`);
-    await writeCaptured(png,await commandBytes(process.env.ADB||'adb',['-s',serial,'exec-out','screencap','-p']));
-    evidence.screenshot=basename(png);
-    evidence.screenshotAtMs=Date.now();
-  }
-  catch(e) { evidence.screenshotError=errText(e); }
-  try {
-    const windows=await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','dumpsys','window','windows']);
-    if(!/Window #\d+|Window\{/.test(windows.toString()))throw Error('No window entries returned by dumpsys window windows');
-    evidence.windows=await writeCaptured(join(out,`${phase}-windows.txt`),windows);
-    evidence.windowsAtMs=Date.now();
-  } catch(e) { evidence.windowsError=errText(e); }
-  if(ui){
-    evidence.uiBackend=ui.stats.backend;
+  async function screenshot(){
     try {
-      const nodes=await ui.capture(phase);
-      if(!nodes.length)throw Error('Empty UI capture');
-      evidence.hierarchy=await writeCaptured(join(out,`${phase}-hierarchy.json`),JSON.stringify(nodes));
-      evidence.hierarchyAtMs=Date.now();
-    }catch(e){evidence.hierarchyError=errText(e);}
-  }else{
-    const remote=`/sdcard/taphound-feedback-${randomUUID()}.xml`;
+      const png=join(out,`${phase}-screenshot.png`);
+      await writeCaptured(png,await commandBytes(process.env.ADB||'adb',['-s',serial,'exec-out','screencap','-p']));
+      evidence.screenshot=basename(png);
+      evidence.screenshotAtMs=Date.now();
+    }
+    catch(e) { evidence.screenshotError=errText(e); }
+    if(evidence.screenshot){
+      const saved=await optimizeScreenshot(join(out,evidence.screenshot),caseDir);
+      evidence.screenshot=basename(saved.path);
+      if(saved.compression)evidence.screenshotCompression=saved.compression;
+    }
+  }
+  async function windows(){
     try {
-      const dump=await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','uiautomator','dump',remote]);
-      if(/ERROR:|null root node|FAILED/i.test(dump.toString()))throw Error(dump.toString().trim());
-      evidence.hierarchy=await writeCaptured(join(out,`${phase}-hierarchy.xml`),await commandBytes(process.env.ADB||'adb',['-s',serial,'exec-out','cat',remote]));
-      evidence.hierarchyAtMs=Date.now();
-    } catch(e) { evidence.hierarchyError=errText(e); }
-    finally { await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','rm','-f',remote],{timeoutMs:3000}).catch(()=>{}); }
+      const windows=await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','dumpsys','window','windows']);
+      if(!/Window #\d+|Window\{/.test(windows.toString()))throw Error('No window entries returned by dumpsys window windows');
+      evidence.windows=await writeCaptured(join(out,`${phase}-windows.txt`),windows);
+      evidence.windowsAtMs=Date.now();
+    } catch(e) { evidence.windowsError=errText(e); }
   }
-  try { evidence.activity=(await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','dumpsys','activity','activities'],{maxBuffer:1024*1024})).toString('utf8').split('\n').filter(x=>/mResumedActivity|topResumedActivity/.test(x)).slice(0,3); }
-  catch(e) { evidence.activityError=errText(e); }
-  if(evidence.screenshot){
-    const saved=await optimizeScreenshot(join(out,evidence.screenshot),caseDir);
-    evidence.screenshot=basename(saved.path);
-    if(saved.compression)evidence.screenshotCompression=saved.compression;
+  async function hierarchy(){
+    if(ui){
+      evidence.uiBackend=ui.stats.backend;
+      try {
+        const nodes=await ui.capture(phase);
+        if(!nodes.length)throw Error('Empty UI capture');
+        evidence.hierarchy=await writeCaptured(join(out,`${phase}-hierarchy.json`),JSON.stringify(nodes));
+        evidence.hierarchyAtMs=Date.now();
+      }catch(e){evidence.hierarchyError=errText(e);}
+    }else{
+      const remote=`/sdcard/taphound-feedback-${randomUUID()}.xml`;
+      try {
+        const dump=await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','uiautomator','dump',remote]);
+        if(/ERROR:|null root node|FAILED/i.test(dump.toString()))throw Error(dump.toString().trim());
+        evidence.hierarchy=await writeCaptured(join(out,`${phase}-hierarchy.xml`),await commandBytes(process.env.ADB||'adb',['-s',serial,'exec-out','cat',remote]));
+        evidence.hierarchyAtMs=Date.now();
+      } catch(e) { evidence.hierarchyError=errText(e); }
+      finally { await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','rm','-f',remote],{timeoutMs:3000}).catch(()=>{}); }
+    }
   }
+  async function activity(){
+    try { evidence.activity=(await commandBytes(process.env.ADB||'adb',['-s',serial,'shell','dumpsys','activity','activities'],{maxBuffer:1024*1024})).toString('utf8').split('\n').filter(x=>/mResumedActivity|topResumedActivity/.test(x)).slice(0,3); }
+    catch(e) { evidence.activityError=errText(e); }
+  }
+  // Finish all reads before the next mutation, even on an unexpected codec error.
+  const captures=await Promise.allSettled([screenshot(),windows(),hierarchy(),activity()]);
+  const failed=captures.find(result=>result.status==='rejected');
+  if(failed)throw failed.reason;
   evidence.status=evidence.screenshot && evidence.hierarchy && evidence.windows?'complete':'partial';
   return evidence;
 }

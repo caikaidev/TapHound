@@ -110,3 +110,40 @@ test('Android layout preserves ancestors and omits hidden nodes',()=>{
   assert.throws(()=>parseAndroidLayout('[]'));
   assert.throws(()=>parseAndroidLayout('{"text":"bad","bounds":"broken"}'));
 });
+
+test('wait-all shares only one frame per poll and reads again after a tap',async t=>{
+  const {exec,path,read,run}=await setup(t);
+  await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],appearance:true}));
+  const r=await exec('mobile-mcp',`
+    th-ui wait-all --targets '[{"id":"open"},{"text":"Open"}]'
+    th-ui tap --id open
+    th-ui wait-all --targets '[{"id":"result"},{"text":"Hello"}]'
+  `);
+  assert.equal(r.status,'passed',JSON.stringify(r));
+  assert.equal(r.ui.reads,3);
+  const report=await run('timing.mjs','journal');
+  assert.equal(report.attempts[0].reads,3);
+  assert.equal(report.insideMs,report.attempts[0].durationMs);
+  assert.equal(report.totalMs,report.insideMs+report.outsideMs);
+  assert.doesNotMatch(JSON.stringify(report),/FAKE123|Hello/);
+  assert.equal((await read('trace')).match(/mobile_list_elements_on_screen/g).length,5);
+});
+
+test('wait-all rejects mixed frames, ambiguous targets and incomplete checks',async t=>{
+  const {exec,path,read}=await setup(t);
+  const item=identifier=>({identifier,coordinates:{x:1,y:1,width:5,height:5}});
+  await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],sessionFrames:[
+    [item('a')],[item('a')],[item('b')],[item('b')]
+  ]}));
+  const result=await exec('mobile-mcp',`
+    th-ui wait-all --targets '[{"id":"a"},{"id":"b"}]' --timeout 850 || true
+    th-ui wait-all --targets '[]' || true
+  `);
+  assert.equal(result.ui.failed,2);
+  assert.ok(result.ui.reads>=2);
+  assert.match(await read('journal/attempts/001/evidence/ui-steps.jsonl'),/TARGET_NOT_FOUND/);
+  await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],elements:[item('a'),item('a')]}));
+  const ambiguous=await exec('mobile-mcp',`th-ui wait-all --targets '[{"id":"a"},{"id":"b"}]'`);
+  assert.equal(ambiguous.ui.failed,1);
+  assert.match(await read('journal/attempts/002/evidence/ui-steps.jsonl'),/TARGET_AMBIGUOUS/);
+});

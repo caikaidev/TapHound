@@ -4,7 +4,9 @@
 
 `taphound init --agent codex` (or another supported agent) defaults to the
 two independent Field Skills, **tap-check** and **tap-fix**.
-Each includes its own runtime. For uploads run `node field-skills/pack-standalone.mjs`. Normal tasks begin from natural language:
+Each includes its own runtime. Run `node scripts/pack-standalone.mjs` to write both upload ZIPs to `artifacts/standalone/`.
+
+Start either workflow with a natural-language request.
 
 - `tap-check` verifies a completed change with requirement/source-backed
   oracles, impacted regressions, existing related tests, and device evidence.

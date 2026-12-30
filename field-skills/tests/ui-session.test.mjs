@@ -47,6 +47,7 @@ test('managed exec shares one MCP, captures both snapshots and rejects competing
     th-ui back
     th-ui windows --filter UrgentDialog
     th-ui screenshot --output "$TAPHOUND_EVIDENCE_DIR/mid.png"
+    if adb exec-out uiautomator dump /dev/tty; then exit 8; fi
     if adb shell uiautomator dump; then exit 9; fi`);
   assert.equal(r.status,'passed',JSON.stringify(r));
   assert.equal(r.ui.backend,'mobile-mcp');
@@ -112,6 +113,8 @@ test('Android CLI runner launches via ADB and uses JSON for all layout reads',as
   assert.equal(r.backend,'android-cli');
   assert.doesNotMatch(await read('adb.log'),/uiautomator/);
   assert.match(await read('out/hierarchy.json'),/Hello/);
+  assert.ok(JSON.parse(await read('out/result.json')).startedAt);
+  assert.equal(JSON.parse(await read('out/field-result.json')).flashExit,0);
 });
 
 test('Android layout preserves ancestors and omits hidden nodes',()=>{
@@ -187,11 +190,16 @@ test('history write errors never reject a sealed verdict',async t=>{
 });
 
 test('expired benchmarks and wrong serials fall back to fresh detection',async t=>{
-  const {run,exec,path,read}=await setup(t);
+  const {run,exec,path,read,journal}=await setup(t);
   const args=['benchmark','--device','FAKE123','--samples','1','--id','title'];
   await run('th-ui.mjs',...args);
   const file='home/benchmarks/FAKE123.json';
   const saved=JSON.parse(await read(file));
+  for(const patch of [{createdAt:'2000-01-01'}, {createdAt:'2100-01-01'}, {results:[]}]){
+    await writeFile(path(file),JSON.stringify({...saved,...patch}));
+    await journal('export');
+    assert.equal(JSON.parse(await read('journal/metrics.json')).benchmark,null);
+  }
   await writeFile(path(file),JSON.stringify({...saved,readerRevision:1}));
   assert.equal((await run('th-ui.mjs',...args)).reused,false);
   await writeFile(path(file),JSON.stringify({...saved,createdAt:'2000-01-01T00:00:00Z'}));
@@ -208,7 +216,7 @@ test('Android CLI window content inherits package and handles uppercase interact
   const raw=JSON.stringify([{'window-title':'',package:'com.sec.android.app.launcher',type:'SYSTEM',
     layer:1,bounds:'[1033,454][1080,796]',content:[{class:'android.view.ViewGroup',
       'resource-id':'com.sec.android.app.launcher:id/trigger_container','content-desc':'侧屏幕面板',
-      interactions:['CLICKABLE','FOCUSABLE'],children:[{text:'child',state:['DISABLED'],interactions:['LONG_CLICKABLE']}]}]}]);
+      interactions:['CLICKABLE','FOCUSABLE'],children:[{text:'child',package:'',packageName:'',state:['DISABLED'],interactions:['LONG_CLICKABLE']}]}]}]);
   const nodes=parseAndroidLayout(raw);
   assert.equal(nodes.length,3);
   assert.equal(nodes[1].desc,'侧屏幕面板');
@@ -217,4 +225,27 @@ test('Android CLI window content inherits package and handles uppercase interact
   assert.equal(nodes[2].clickable,false);
   assert.equal(nodes[2].pkg,'com.sec.android.app.launcher');
   assert.equal(nodes[2].parent,nodes[1]);
+});
+
+test('timed-out ADB reads finish remote cleanup before the next command and metrics flush',async t=>{
+  const {exec,env,path,read}=await setup(t);
+  const fallback=env.ADB;
+  env.ADB=path('adb-test');
+  await writeFile(env.ADB,`#!/bin/sh
+case "$3 $4" in
+  "shell uiautomator")
+    if [ -e ready ] && [ ! -e delayed ]; then touch delayed; exec sleep 5; fi
+    touch ready; echo dumped;;
+  "shell rm")
+    if [ -e delayed ]; then sleep 0.3; echo cleaned >> order; fi;;
+  "shell input") echo input >> order;;
+  *) exec "${fallback}" "$@";;
+esac`,{mode:0o700});
+  const r=await exec('adb','th-ui wait --text Missing --timeout 500 || true; th-ui back');
+  assert.equal(r.ui.failed,1,JSON.stringify(r));
+  assert.equal(r.ui.reads,1);
+  assert.deepEqual((await read('order')).trim().split('\n').slice(0,2),['cleaned','input']);
+  const first=JSON.parse((await read('journal/attempts/001/evidence/ui-steps.jsonl')).split('\n')[0]);
+  assert.equal(first.reads,1);
+  assert.ok(first.readMs>=700);
 });

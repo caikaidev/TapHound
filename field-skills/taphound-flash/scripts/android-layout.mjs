@@ -25,7 +25,7 @@ export function parseAndroidLayout(raw,pkg){
     const node={
       id:item.resourceId??item['resource-id']??'',text:item.text??'',
       desc:item.contentDescription??item['content-desc']??'',
-      pkg:item.packageName??item.package??parent?.pkg??'',
+      pkg:item.packageName||item.package||parent?.pkg||'',
       enabled:!no(item.enabled)&&!hasFlag(item.state,'disabled'),visible:true,
       clickable:yes(item.clickable)||(item.clickable==null&&hasFlag(item.interactions,'clickable')),
       bounds,parent,children:[]

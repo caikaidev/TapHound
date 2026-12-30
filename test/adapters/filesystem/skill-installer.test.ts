@@ -230,6 +230,33 @@ describe("FileSystemSkillInstaller", () => {
 });
 
 describe("Field Skills installer integration", () => {
+  it("refuses stray Flash runtime metadata in either profile and non-directory Field roots", async () => {
+    const fs = await import("node:fs/promises");
+    const installer = new FileSystemSkillInstaller();
+    const root = await mkdtemp(join(tmpdir(), "th-conflicts-"));
+    try {
+      const flash = join(root, "taphound-flash");
+      await fs.mkdir(flash);
+      await fs.writeFile(join(flash, "FLASH.md"), "runtime");
+      for (const profile of ["field", "legacy"] as const) {
+        await expect(installer.checkConflicts(profile, [join(root, "tap-check")])).rejects.toThrow("FLASH.md");
+      }
+      const target = join(root, "other", "tap-check");
+      const installed = join(root, "original");
+      await installer.installTo("tap-check", installed, "field");
+      await fs.mkdir(dirname(target));
+      for (const linked of [installed, join(root, "missing"), undefined]) {
+        if (linked) await fs.symlink(linked, target, "dir");
+        else await fs.writeFile(target, "user file");
+        await expect(installer.checkConflicts("field", [target])).rejects.toThrow("different files");
+        await expect(installer.installTo("tap-check", target, "field")).rejects.toThrow("existing payload differs");
+        await fs.unlink(target);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("discovers only two default Field Skills", async () => {
     const installer = new FileSystemSkillInstaller();
     expect(await installer.listSkillNames("field")).toEqual([

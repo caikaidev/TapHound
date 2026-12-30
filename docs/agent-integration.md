@@ -1,8 +1,8 @@
 # Agent Integration (V1.0)
 
 The **default** Coding-Agent interface is now `tap-check` / `tap-fix`,
-installed by `taphound init --agent codex` or directly copied from
-`field-skills/`. It ends with three evidence-backed gates (Target, Existing
+installed by `taphound init --agent codex` or uploaded individually from
+`artifacts/standalone/` after running `node scripts/pack-standalone.mjs`. It ends with three evidence-backed gates (Target, Existing
 Tests, Regression) and a `feedback.zip`; it does not require a Journey or
 Contract, and it never upgrades an uncertain outcome to PASS.
 

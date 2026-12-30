@@ -18,7 +18,7 @@ is idempotent; to upgrade, back up and move the old directory outside the Skills
 
 ## Independent installations
 
-Hosts that isolate skills in separate hash directories can use one self-contained ZIP per workflow. Run `node field-skills/pack-standalone.mjs /tmp/field-uploads` from the repository. Upload `tap-fix.zip` and/or `tap-check.zip` individually without repacking. Keep the enclosing skill folder so the uploader finds `tap-fix/SKILL.md` or `tap-check/SKILL.md`. Each folder has one `SKILL.md`, its own journal under `taphound-flash/scripts/`, and bundled references and templates. Flash metadata lives in `taphound-flash/FLASH.md`. No cross-skill access or global runtime installation is needed.
+Hosts that isolate skills in separate hash directories can use one self-contained ZIP per workflow. Run `node scripts/pack-standalone.mjs` from the repository to write both ZIPs to `artifacts/standalone/`. Upload `tap-fix.zip` and/or `tap-check.zip` individually without repacking. Keep the enclosing skill folder so the uploader finds `tap-fix/SKILL.md` or `tap-check/SKILL.md`. Each folder has one `SKILL.md`, its own journal under `taphound-flash/scripts/`, and bundled references and templates. Flash metadata lives in `taphound-flash/FLASH.md`. No cross-skill access or global runtime installation is needed.
 
 Finish or export an open case using its original runtime before switching packages. Start a fresh case after upgrading.
 
@@ -65,7 +65,7 @@ Auto-trigger is decided by the coding Agent; explicitly naming the Skill is more
 ## Minimal journal example
 
 ```bash
-JOURNAL='<absolute skill-root>/taphound-flash/scripts/feedback.mjs'
+JOURNAL='<absolute directory containing this SKILL.md>/taphound-flash/scripts/feedback.mjs'
 FB='.taphound/feedback/<unique-case-id>'
 node "$JOURNAL" start --dir "$FB" --skill tap-check --task '验收本次修改' --device SERIAL
 node "$JOURNAL" impact --dir "$FB" --file .taphound/build/field-tests/<case>/impact-plan.json

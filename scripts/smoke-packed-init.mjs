@@ -11,7 +11,7 @@ import process from "node:process";
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const temp = await mkdtemp(join(root, ".field-pack-smoke-"));
 function run(file, args, cwd, expected = 0) {
-  const r = spawnSync(file, args, { cwd, encoding: "utf8", timeout: 60000 });
+  const r = spawnSync(file, args, { cwd, env: { ...process.env, TAPHOUND_HOME: join(temp, "home") }, encoding: "utf8", timeout: 60000 });
   if (r.error || r.status !== expected) {
     throw new Error(file + " " + args.join(" ") + "\n" + (r.error?.message ?? "") +
       "\nexit: " + r.status + "\nstdout:\n" + r.stdout + "\nstderr:\n" + r.stderr);

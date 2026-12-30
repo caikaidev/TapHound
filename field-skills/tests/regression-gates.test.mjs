@@ -1,3 +1,4 @@
+import './fixtures/history-home.mjs';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -423,8 +424,10 @@ test('impact explains one regression gate across separate exec attempts',()=>san
   assert.match(result.regressionHint,/2 required.*--scenario B --scenario C.*--attempt/);
   const args=[];
   for(const id of ['B','C']){
-    const run=call(base,['exec','--dir',fb,'--',process.execPath,'-e',`
+    const run=call(base,['exec','--dir',fb,'--test-report',id+'.xml','--',process.execPath,'-e',`
       const fs=require('node:fs'),dir=process.env.TAPHOUND_EVIDENCE_DIR;
+      fs.writeFileSync('${id}.xml','<testsuite tests="1"/>');
+      console.log('> Task :app:testDebugUnitTest');
       const evidence='attempts/'+process.env.TAPHOUND_ATTEMPT+'/evidence/observed.json';
       fs.writeFileSync(dir+'/observed.json',JSON.stringify({measurements:{seen:true}}));
       fs.writeFileSync(dir+'/scenario-results.json',JSON.stringify({version:2,scenarios:[{
@@ -437,6 +440,7 @@ test('impact explains one regression gate across separate exec attempts',()=>san
   const pass=gate(base,fb,'regression',args);
   assert.equal(pass.exit,0,JSON.stringify(pass));
   assert.deepEqual(pass.attempts,['001','002']);
+  assert.equal(pass.reports.length,2);
 }));
 
 test('exec rejects invalid assertion shapes, missing files and mismatched observations early',()=>sandbox(async base=>{
@@ -502,3 +506,21 @@ test('pipeline failure and missing declared observations cannot silently pass',(
   assert.equal(metrics.gateFailures.count,1);
   assert.equal(metrics.gateFailures.byCode.GATE_ATTEMPT_FAILED,1);
 }));
+
+test('shell pipeline protection respects long options and script arguments', async()=>{
+  const {protectPipeline}=await import('../taphound-flash/scripts/gradle-tests.mjs');
+  for(const options of [['--norc'],['--noprofile','--norc','-o','errexit'],['--rcfile','/dev/null']]){
+    const cmd=['bash',...options,'-c','false | true'];
+    protectPipeline(cmd);
+    assert.deepEqual(cmd,['bash',...options,'-o','pipefail','-c','false | true']);
+    assert.equal(spawnSync(cmd[0],cmd.slice(1)).status,1);
+  }
+  for(const shell of ['sh','bash','dash','zsh']){
+    for(const prefix of [['verify.sh'],['--','verify.sh'],['-o','errexit','verify.sh']]){
+      const cmd=[shell,...prefix,'-c','Saved|Done'];
+      const original=[...cmd];
+      protectPipeline(cmd);
+      assert.deepEqual(cmd,original);
+    }
+  }
+});

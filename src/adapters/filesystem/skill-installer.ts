@@ -39,6 +39,7 @@ async function installedSkill(path: string): Promise<string | undefined> {
  * or leaving removed scripts from previous versions in place.
  */
 async function samePayloadTree(source: string, destination: string, bundle = false): Promise<boolean> {
+  if (!(await lstat(destination)).isDirectory()) return false;
   const [sourceEntries, destinationEntries] = await Promise.all([
     readdir(source, { withFileTypes: true }),
     readdir(destination, { withFileTypes: true })
@@ -109,6 +110,8 @@ export class FileSystemSkillInstaller implements SkillInstallerPort {
         const file = join(root, name, "SKILL.md");
         if (await installedSkill(file) !== undefined) conflicts.push(file);
       }
+      const runtimePath = join(root, "taphound-flash", "FLASH.md");
+      if (await hasExistingPath(runtimePath)) conflicts.push(runtimePath);
       const flashPath = join(root, "taphound-flash", "SKILL.md");
       const flash = await installedSkill(flashPath);
       if (flash !== undefined && (profile === "field" || FIELD_VERSION.test(flash))) {

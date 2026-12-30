@@ -78,7 +78,7 @@ tarball 与真机验证步骤见[本地测试指南](https://github.com/caikaide
 
 ```bash
 taphound init --agent claude,codex,cursor,droid
-# 或在仓库中运行 node field-skills/pack-standalone.mjs，分别上传生成的 ZIP。
+# 或在仓库中运行 node scripts/pack-standalone.mjs，分别上传 artifacts/standalone/ 下的 ZIP。
 ```
 
 然后告诉 Agent“验收这次修改”或者“复现并修复这个 Bug”。反馈位于 `.taphound/feedback/<case-id>/feedback.zip`。此默认流程无需 `.taphound/config.json`。

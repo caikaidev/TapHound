@@ -34,11 +34,11 @@ Logcat comes from the **same device via ADB** even when Mobile MCP or Appium exe
 ## Commands (journal first; no installer needed)
 
 ```bash
-JOURNAL="<absolute-path-to-this-skill>/scripts/feedback.mjs"
+JOURNAL="<absolute directory containing this SKILL.md>/taphound-flash/scripts/feedback.mjs"
 FB=".taphound/feedback/<unique-case-id>"
 PLAN=".taphound/build/field-tests/<case>/plan.json"
 node "$JOURNAL" start --dir "$FB" --skill tap-check --task "User requirement"
-node "<absolute-path-to-this-skill>/scripts/field-runner.mjs" probe "$PLAN" --device SERIAL
+node "<absolute directory containing this SKILL.md>/taphound-flash/scripts/field-runner.mjs" probe "$PLAN" --device SERIAL
 node "$JOURNAL" run --dir "$FB" --plan "$PLAN" --device SERIAL --backend auto
 # Register impact plan, discover existing tests, record source-backed Oracle review, execute unit tests and B..N regression.
 # Record THREE independent gates with real evidence before finish PASS/FIXED.
@@ -48,7 +48,7 @@ node "$JOURNAL" finish --dir "$FB" --status PASS --summary "What was proven"
 
 Use `--skill tap-fix` and a suitable outcome when troubleshooting bugs. **Always use the journal for test runs in either business Skill.** `start`, `finish` and explicit `export` produce a local ZIP; tests are executable commands but copying/installing the Skill never requires running a setup script. See `references/feedback-workflow.md` for events, preserved attempts, focused unit tests, and verdict constraints.
 
-Use `--backend mobile-mcp|appium|adb` to pin UI backend; default is `auto`. **Mobile MCP remains first priority**. When several Android devices are connected, always explicitly use `--device SERIAL`; bind the same serial in `feedback.mjs start --device SERIAL` and all tests. The runner refuses an arbitrary Appium session without a verified device UDID. Different connected devices are never valid fallback choices. ADB may remain a same-device Logcat/Crash/Activity sidecar when UI runs through MCP or Appium. `--require-crash-check` insists on an auxiliary ADB process/Crash check. `TAPHOUND_MCP_COMMAND` overrides the MCP executable, `TAPHOUND_APPIUM_URL` the local Appium endpoint, and `ADB` the ADB executable.
+Use `--backend mobile-mcp|appium|adb|android-cli` to pin UI backend; default is `auto`. **Mobile MCP remains first priority**. When several Android devices are connected, always explicitly use `--device SERIAL`; bind the same serial in `feedback.mjs start --device SERIAL` and all tests. The runner refuses an arbitrary Appium session without a verified device UDID. Different connected devices are never valid fallback choices. ADB may remain a same-device Logcat/Crash/Activity sidecar when UI runs through MCP or Appium. `--require-crash-check` insists on an auxiliary ADB process/Crash check. `TAPHOUND_ANDROID_COMMAND` selects the Android CLI executable for the pinned android-cli backend. `TAPHOUND_MCP_COMMAND` overrides the MCP executable, `TAPHOUND_APPIUM_URL` the local Appium endpoint, and `ADB` the ADB executable.
 
 The Mobile MCP probe reads the JSON element list before launching the app. If MCP and ADB report conflicting device identities, specify the intended serial. A UI-only smoke run can use an explicitly selected MCP device without ADB.
 

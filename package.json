@@ -29,6 +29,7 @@
   },
   "files": [
     "dist",
+    "!dist/standalone/**",
     "assets/brand/taphound-mark.svg",
     "assets/skills",
     "field-skills/tap-check",

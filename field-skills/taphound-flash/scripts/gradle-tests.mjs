@@ -45,11 +45,19 @@ export async function reportStamp(file){
 export function protectPipeline(command){
   const shell=basename(command[0]??'');
   if(!['bash','sh','zsh','dash'].includes(shell))return;
-  const index=command.findIndex((arg,i)=>i>0&&/^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg));
-  if(index<0)return;
+  let index=1;
+  for(;index<command.length;index++){
+    const arg=command[index];
+    if(arg==='--'||arg==='-'||!/^[-+]/.test(arg))return;
+    if(['--rcfile','--init-file','-o','+o','-O','+O'].includes(arg)){index++;continue;}
+    if(arg.startsWith('--'))continue;
+    if(/^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg))break;
+    if(/^[-+][a-zA-Z]+[oO]$/.test(arg))index++;
+  }
+  if(index>=command.length)return;
   // Ignore quoted alternation (e.g. th-ui dump --filter 'Saved|Done') and shell OR.
   const body=(command[index+1]??'').replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"|\|\|/gs,'');
   if(!body.includes('|'))return;
   if(shell==='sh'||shell==='dash')throw Object.assign(Error('Use bash -o pipefail -c for a pipeline, or execute ./gradlew directly'),{code:'UNSAFE_PIPELINE'});
-  command.splice(1,0,'-o','pipefail');
+  command.splice(index,0,'-o','pipefail');
 }

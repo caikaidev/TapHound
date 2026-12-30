@@ -240,7 +240,7 @@ export async function gate(dir,input,git,deviceBinding,scope){
   let reports=[];
   const verificationSources=[];
   // One validator for machine test evidence regardless of the logical gate.
-  if(isPass&&(input.gate==='existing-tests'||(input.reports??[]).length)){
+  if(isPass&&(input.gate==='existing-tests'||input.reports?.length||attempts.some(a=>a.testReports?.length))){
     const saved=attempts.flatMap(a=>a.testReports??[]);
     for(const report of saved){
       const path=resolve(dir,report.saved);

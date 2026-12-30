@@ -1,3 +1,4 @@
+import './fixtures/history-home.mjs';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -499,11 +500,13 @@ test('setup targets only the bound device and explicitly requested processes',()
   await writeFile(adb,`#!/bin/sh
 echo "$@" >> "$TRACE"
 case "$4" in
-  ps) printf '431 app_process / com.mobilecli.DeviceServer\\n432 echo mobilecli.DeviceServer\\n';;
+  ps) printf '429 mobilecli.DeviceServer\\n430 mobilecli.DeviceServer\\n431 app_process / com.mobilecli.DeviceServer\\n432 echo mobilecli.DeviceServer\\n';;
   cat) case "$5" in
-    /proc/431/*) printf 'app_process\\0/\\0com.mobilecli.DeviceServer\\0';;
+    /proc/429/*) echo 'No such file or directory' >&2; exit 1;;
+    /proc/430/*|/proc/431/*) printf 'app_process\\0/\\0com.mobilecli.DeviceServer\\0';;
     *) printf 'echo\\0mobilecli.DeviceServer\\0';;
   esac;;
+  kill) if [ "$6" = 430 ]; then echo 'No such process' >&2; exit 1; fi;;
   dumpsys) echo 'Window #0 Window{abc Home}';;
 esac`,{mode:0o700});
   const reset=(...args)=>spawnSync(process.execPath,[join(dirname(feedback),'reset-device-state.mjs'),...args],
@@ -514,6 +517,7 @@ esac`,{mode:0o700});
   const result=reset('--device','D','--stop-device-server','--overlay-package','dev.example');
   assert.equal(result.status,0,result.stdout);
   const log=await readFile(trace,'utf8');
+  assert.match(log,/-s D shell kill -TERM 430/);
   assert.match(log,/-s D shell kill -TERM 431/);
   assert.doesNotMatch(log,/kill -TERM 432/);
   assert.match(log,/-s D shell am force-stop dev.example/);

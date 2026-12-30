@@ -3,6 +3,7 @@ import {homedir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 
+export const backends=Object.freeze(['mobile-mcp','android-cli','adb']);
 const home=resolve(process.env.TAPHOUND_HOME||join(homedir(),'.taphound'));
 export const digest=value=>createHash('sha256').update(value).digest('hex');
 const serialKey=device=>/^[a-zA-Z0-9_-]{1,128}$/.test(device)?device:'serial-'+digest(device);
@@ -24,7 +25,7 @@ export async function cachedProfile(device){
   try{
     const profile=JSON.parse(await readFile(profilePath(device),'utf8'));
     const age=Date.now()-Date.parse(profile.createdAt);
-    if(profile.readerRevision===readerRevision&&profile.device===device&&age>=0&&age<7*86400000&&profile.recommended&&
+    if(profile.readerRevision===readerRevision&&profile.device===device&&age>=0&&age<7*86400000&&backends.includes(profile.recommended)&&
        profile.results.some(r=>r.backend===profile.recommended&&r.eligible===true))return profile;
   }catch{/* A broken or missing preference must not block real device probes. */}
 }
@@ -40,11 +41,10 @@ export function savePerformance(id,report){
 export async function benchmarkSummary(device){
   if(!device)return;
   try{
-    const data=JSON.parse(await readFile(profilePath(device),'utf8'));
-    if(data.device!==device||data.readerRevision!==readerRevision)return;
-    const backends=['adb','android-cli','mobile-mcp'];
+    const data=await cachedProfile(device);
+    if(!data)return;
     const ms=value=>Number.isSafeInteger(value)&&value>=0?value:null;
-    return {recommended:backends.includes(data.recommended)?data.recommended:null,
+    return {recommended:data.recommended,
       results:backends.flatMap(backend=>{
         const row=data.results.find(x=>x.backend===backend);
         return row?[{backend,eligible:row.eligible===true,coldMs:ms(row.coldMs),medianMs:ms(row.medianMs),

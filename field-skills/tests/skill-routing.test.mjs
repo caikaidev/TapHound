@@ -1,3 +1,4 @@
+import './fixtures/history-home.mjs';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { readFile, access, mkdtemp, rm } from 'node:fs/promises';

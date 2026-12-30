@@ -8,7 +8,7 @@
 
 - Batch simultaneous checks with `th-ui wait-all`, overlap device evidence collection and report attempt gaps with `timing.mjs`.
 
-- Field Skills `3.22-copy-ready` (feedback revision `3.22`) support isolated installations. Run `node field-skills/pack-standalone.mjs` to generate independent `tap-check.zip` and `tap-fix.zip` uploads with the Flash runtime included. Default init bundles the runtime separately inside each workflow. Move prior Field directories aside before upgrading.
+- Field Skills `3.22-copy-ready` (feedback revision `3.22`) support isolated installations. Run `node scripts/pack-standalone.mjs` to generate independent `tap-check.zip` and `tap-fix.zip` uploads in `artifacts/standalone/` with the Flash runtime included. Default init bundles the runtime separately inside each workflow. Move prior Field directories aside before upgrading.
 - Add managed UI sessions, Android CLI layout reads, early custom evidence validation and standalone upload parts for large feedback archives.
 
 ## 0.2.0-dev.23 — 2026-12-25

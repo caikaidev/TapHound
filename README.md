@@ -78,7 +78,7 @@ See the [local testing guide](https://github.com/caikaidev/TapHound/blob/main/do
 
 ```bash
 taphound init --agent claude,codex,cursor,droid
-# From the repository, build standalone ZIPs with node field-skills/pack-standalone.mjs
+# Build upload ZIPs in artifacts/standalone/ with node scripts/pack-standalone.mjs
 ```
 
 Tell the Agent **“验收这次修改”** or **“复现并修复这个 Bug”**. Its result and evidence are saved under `.taphound/feedback/<case-id>/feedback.zip`. No `.taphound/config.json` is required for this default workflow.

@@ -2,13 +2,13 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {cachedProfile} from './local-history.mjs';
+import {backends,cachedProfile} from './local-history.mjs';
 import {openMobile} from './mobile-session.mjs';
 import {androidLayout} from './android-layout.mjs';
 import {parseUiXml,selectMatches} from './ui-locator.mjs';
 
 const execute=promisify(execFile);
-export const backends=['mobile-mcp','android-cli','adb'];
+export {backends};
 export async function adb(serial,args,timeout=10000,signal){
   const {stdout}=await execute(process.env.ADB||'adb',['-s',serial,...args],
     {timeout,signal,maxBuffer:16*1024*1024});
@@ -70,7 +70,7 @@ export async function chooseReader(device,kind,profile){
 // Sample Mobile MCP last. Its on-device service may outlive the host client.
 export async function benchmark(device,count,target){
   const results=[];
-  for(const kind of ['adb','android-cli','mobile-mcp']){
+  for(const kind of [...backends].reverse()){
     const result={backend:kind,samplesMs:[],visibleCounts:[],targetMatches:[]};
     results.push(result);
     let reader;

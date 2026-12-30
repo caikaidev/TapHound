@@ -21,11 +21,19 @@ try {
     for (const line of processes.split('\n')) {
       const pid = line.match(/^\s*([1-9]\d*)\s+.*\bmobilecli\.DeviceServer(?:\s|$)/)?.[1];
       if (!pid) continue;
-      const argv = (await shell('cat',`/proc/${pid}/cmdline`)).split('\0');
-      if (!/(^|\/)app_process(32|64)?$/.test(argv[0]) ||
-          !argv.some(arg=>/^(?:\w+\.)*mobilecli\.DeviceServer$/.test(arg))) continue;
-      await shell('kill','-TERM',pid);
-      actions.push({terminated:pid});
+      try{
+        const argv = (await shell('cat',`/proc/${pid}/cmdline`)).split('\0');
+        if (!/(^|\/)app_process(32|64)?$/.test(argv[0]) ||
+            !argv.some(arg=>/^(?:\w+\.)*mobilecli\.DeviceServer$/.test(arg))) continue;
+        await shell('kill','-TERM',pid);
+        actions.push({terminated:pid});
+      }catch(error){
+        // Never signal a PID whose identity could not be verified.
+        if(!/no such (file|process)|not found|ESRCH|ENOENT/i.test(error.stderr??'')){
+          actions.push({skipped:pid,error:'DeviceServer cleanup failed'});
+          process.exitCode=1;
+        }
+      }
     }
   }
   if (pkg) {

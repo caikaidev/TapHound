@@ -22,20 +22,13 @@ const point=value=>{
   return parts.map(s=>String(integer(s,0,65535)));
 };
 
-async function perform(reader,pkg,argv,stats){
+async function perform(reader,pkg,argv,stats,read){
   const [action,...args]=argv;
   const {values:v}=parseArgs({args,options});
   const timeout=integer(v.timeout??10000,1,120000);
   if(v.targets!==undefined&&action!=='wait-all')throw Error('--targets requires wait-all');
-  const input=(...a)=>adb(reader.device,['shell','input',...a]);
-  const read=async(ms,signal)=>{
-    const start=performance.now();
-    try{
-      const nodes=await reader.read(ms,signal);
-      if(!nodes.length)throw Error('Empty UI snapshot');
-      return nodes;
-    }finally{stats.reads++;stats.readMs+=Math.round(performance.now()-start);}
-  };
+  const input=(...a)=>adb(reader.device,['shell','input',...a],
+    a[0]==='swipe'?Math.max(timeout,Number(a.at(-1))+5000):undefined);
   if(action==='wait-all'){
     if(Object.keys(v).some(k=>!['targets','timeout','hold'].includes(k)))throw Error('Unexpected wait-all option');
     const targets=JSON.parse(v.targets??'null');
@@ -117,17 +110,30 @@ export async function startSession(device,pkg,kind,profile,evidenceDir){
     const stats={backend:reader.kind,probes:reader.probes,preference:reader.preference,steps:0,failed:0,reads:0,readMs:0};
     async function request(line){
       const step={index:stats.steps++,backend:reader.kind,startedAt:Date.now(),reads:0,readMs:0};
+      let pending;
+      const read=(ms,signal)=>{
+        const start=performance.now();
+        step.reads++;
+        pending=reader.read(ms,signal).then(nodes=>{
+          if(!nodes.length)throw Error('Empty UI snapshot');
+          return nodes;
+        }).finally(()=>{step.readMs+=Math.round(performance.now()-start);});
+        return pending;
+      };
       try{
         const argv=JSON.parse(line);
         if(!Array.isArray(argv)||!argv.every(x=>typeof x==='string'))throw Error('Invalid command');
         step.action=argv[0];
-        const data=await perform(reader,pkg,argv,step);
+        const data=await perform(reader,pkg,argv,step,read);
         return {status:'ok',backend:reader.kind,...data};
       }catch(e){
         stats.failed++;
         step.error=e.code??'UI_COMMAND_FAILED';
         return {status:'error',code:step.error,message:e.message};
       }finally{
+        // A deadline can win the observation race before the bounded backend
+        // finishes cancellation (including adbNodes' two-second remote cleanup).
+        await pending?.catch(()=>{});
         step.durationMs=Date.now()-step.startedAt;
         stats.reads+=step.reads;
         stats.readMs+=step.readMs;

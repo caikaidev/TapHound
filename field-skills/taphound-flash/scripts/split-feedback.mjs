@@ -3,10 +3,10 @@
 import {mkdir, open, readdir, rename, rm, stat} from 'node:fs/promises';
 import {createHash, randomUUID} from 'node:crypto';
 import {join, resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {existsSync,realpathSync} from 'node:fs';
 import {archivePriority} from './feedback-pack-policy.mjs';
 
-export const UPLOAD_LIMIT = 39_900_000;
+const UPLOAD_LIMIT = 39_900_000;
 export const isUploadPart = name => /^feedback\.part-\d{3,}\.zip$/.test(name);
 
 async function readRange(fd, start, length) {
@@ -106,7 +106,7 @@ export async function prepareUploads(zip, dir) {
   return parts;
 }
 
-if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+if (existsSync(process.argv[1]) && import.meta.filename===realpathSync(resolve(process.argv[1]))) {
   try {
     const [zip,output] = process.argv.slice(2);
     if (!zip || !output) throw Error('Usage: node split-feedback.mjs feedback.zip NEW_OUTPUT_DIR');

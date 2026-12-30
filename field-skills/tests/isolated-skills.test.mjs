@@ -14,7 +14,7 @@ async function sandbox(t){
 function journal(cwd,flash){
   return (op,...args)=>{
     const run=spawnSync(process.execPath,[join(flash,'scripts','feedback.mjs'),op,'--dir','case',...args],
-      {cwd,encoding:'utf8',timeout:20000});
+      {cwd,env:{...process.env,TAPHOUND_HOME:join(cwd,'history')},encoding:'utf8',timeout:20000});
     assert.ok(run.stdout,run.stderr);
     return JSON.parse(run.stdout);
   };
@@ -70,3 +70,15 @@ for(const skill of ['tap-check','tap-fix']){
     assert.equal(call('finish','--status','INCONCLUSIVE','--summary','smoke').status,'INCONCLUSIVE');
   });
 }
+
+test('symlinked timing and split CLIs produce JSON',async t=>{
+  const dir=await sandbox(t);
+  const {symlink}=await import('node:fs/promises');
+  const flash=join(dir,'runtime');
+  await symlink(join(root,'taphound-flash'),flash,'dir');
+  const call=journal(dir,flash);
+  assert.equal(call('start','--skill','tap-check','--task','linked').status,'started');
+  const run=(name,...args)=>JSON.parse(execFileSync(process.execPath,[join(flash,'scripts',name),...args],{cwd:dir,encoding:'utf8'}));
+  assert.equal(run('timing.mjs','case').attemptCount,0);
+  assert.equal(run('split-feedback.mjs','case/feedback.zip','parts').uploadFiles.length,1);
+});

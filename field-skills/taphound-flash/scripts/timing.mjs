@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Standalone reader and journal projection. Never export commands, labels or UI content.
+import {existsSync,realpathSync} from 'node:fs';
 import {readFile,readdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 
+const tagsOf=run=>[run.phase,run.label].map(x=>String(x??'').trim().toLowerCase());
 function category(run){
-  const tags=[run.phase,run.label].map(x=>String(x??'').trim().toLowerCase());
+  const tags=tagsOf(run);
   for(const key of ['build','install','target-validation','regression','existing-tests','retry']){
     if(tags.includes(key))return key;
   }
@@ -49,7 +51,7 @@ export function timingReport(manifest,runs,events=[]){
     const key=run.planSha256??run.commandSha256;
     const prior=last.get(key);
     if(key)last.set(key,run);
-    if(run.phase==='retry'||run.label==='retry'){
+    if(tagsOf(run).includes('retry')){
       summary.retryCount++;
       summary.retryMs+=a.durationMs;
     }else if(prior&&['failed','inconclusive'].includes(prior.status)){
@@ -86,7 +88,7 @@ async function readJournal(dir){
   return timingReport(manifest,runs,(log??'').split('\n').filter(Boolean).map(line=>JSON.parse(line)));
 }
 
-if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
+if(existsSync(process.argv[1])&&realpathSync(resolve(process.argv[1]))===import.meta.filename){
   const dir=process.argv[2];
   if(!dir)throw Error('Usage: node timing.mjs <feedback-directory>');
   console.log(JSON.stringify(await readJournal(dir),null,2));
@@ -103,7 +105,7 @@ export function gateFailures(events){
       byCode[code]=(byCode[code]??0)+1;
       count++;
       if(Number.isFinite(event.durationMs))rejectedMs+=event.durationMs;
-      if(gate&&!open.has(gate))open.set(gate,Date.parse(event.at));
+      if(['target','existing-tests','regression'].includes(gate)&&!open.has(gate))open.set(gate,Date.parse(event.at));
     }
     if(event.type==='gate-recorded'&&open.has(gate)){
       const delta=Date.parse(event.at)-open.get(gate);

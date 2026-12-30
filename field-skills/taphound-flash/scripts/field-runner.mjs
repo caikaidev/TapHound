@@ -394,7 +394,8 @@ async function main() {
         console.log(JSON.stringify(result,null,2));process.exitCode=4;return;
       }
     }
-    const result = ['adb','android-cli'].includes(runner.kind)
+    const usesFlash = ['adb','android-cli'].includes(runner.kind);
+    const result = usesFlash
       ? await runAdb(opts,plan,probed,runner.device)
       : await runUi(runner,opts,plan,probed);
     if (observer !== undefined) {
@@ -430,10 +431,10 @@ async function main() {
     }
     const report = JSON.stringify(result,null,2)+'\n';
     await writeFile(join(opts.out,'field-result.json'),report);
-    if (runner.kind !== 'adb') await writeFile(join(opts.out,'result.json'),report);
+    if (!usesFlash) await writeFile(join(opts.out,'result.json'),report);
     console.log(JSON.stringify(result,null,2));
     if (result.status !== 'passed') process.exitCode = result.status === 'inconclusive' ? 4
-      : result.status === 'error' ? (runner.kind === 'adb' && result.flashExit >= 2 ? result.flashExit : 3) : 1;
+      : result.status === 'error' ? (usesFlash && result.flashExit >= 2 ? result.flashExit : 3) : 1;
   } finally { await observer?.finish(opts.out).catch(()=>undefined); await runner.close?.(); }
 }
 try { await main(); }

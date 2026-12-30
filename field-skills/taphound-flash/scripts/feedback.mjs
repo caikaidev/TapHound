@@ -763,8 +763,7 @@ async function commandRun(o) {
     const launcher=join(bin,'th-ui');
     await writeFile(launcher,'#!/bin/sh\nexec "$TAPHOUND_NODE" "$TAPHOUND_UI" "$@"\n',{mode:0o700,flag:'wx'});
     executionEnv={...executionEnv,TAPHOUND_UI_SOCKET:ui.path,TAPHOUND_UI:join(SELF,'th-ui.mjs'),
-      TAPHOUND_NODE:process.execPath,TAPHOUND_UI_BACKEND:ui.stats.backend,PATH:bin+':'+executionEnv.PATH};
-    if(isolation==='path-guarded-not-sandboxed')executionEnv.TAPHOUND_UI_ACTIVE='1';
+      TAPHOUND_NODE:process.execPath,PATH:bin+':'+executionEnv.PATH};
   }
   const logcat=captureDevice?await timed('logcatStart',()=>startExecLogcat(serial,evidenceDir)):undefined;
   const commandStart=performance.now();

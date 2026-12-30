@@ -33,7 +33,7 @@ while(index < args.length){
   break;
 }
 const command=args[index];
-if(process.env.TAPHOUND_UI_ACTIVE&&command==='shell'&&/\buiautomator\s+dump\b/.test(args.slice(index+1).join(' ')))
+if(process.env.TAPHOUND_UI_SOCKET&&['shell','exec-out'].includes(command)&&/\buiautomator\s+dump\b/.test(args.slice(index+1).join(' ')))
   reject('Use th-ui dump during a managed UI session to avoid UiAutomation contention');
 if(!command)reject('ADB subcommand missing');
 if(forbiddenCommands.has(command))reject(`Global ADB command ${command} is forbidden`);

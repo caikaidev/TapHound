@@ -5,10 +5,10 @@ description: >-
 compatibility: Node.js 22+, Android device/emulator; Mobile MCP/Appium/ADB for UI and ADB for optional Logcat checks. No TapHound CLI/install script.
 metadata:
   author: TapHound
-  version: "3.20-copy-ready"
+  version: "3.21-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.20
+# TapHound Flash — copy-ready UI + Logcat runner v3.21
 
 This is a standard Skill folder with `SKILL.md`, `scripts/` and optional `references/`, `templates/`. Use sibling folders for a shared installation. For isolated hosts, use a standalone workflow ZIP containing its own Flash files. For separate readable roots, pass the actual workflow directory via `start --skill-dir PATH`. No installer; invoking a test runs the bundled Node script.
 
@@ -16,7 +16,9 @@ The runner is `scripts/field-runner.mjs`, invoked via the **required** feedback 
 
 ## Device sessions for scripts
 
-For new multi-step device scripts, read [the session guide](references/ui-session.md). Prefer `feedback.mjs exec --device SERIAL --package APP --ui-backend auto -- bash scenario.sh`. Use `th-ui wait`, `tap`, `long-press` and filtered JSON dumps inside the script. Avoid fixed sleeps, repeated host calls, raw UIAutomator and restarting DeviceServer. Keep ADB for business logs, injections and scoped system checks. Use a same-device benchmark profile when available. For an existing XML-based script, migrate its selectors first or keep legacy exec. For a frozen Flash plan, `run --backend android-cli` reads Android layout with `--no-idle`. Do not feed the impact file to run.
+Label attempts with --phase build, install, target-validation, regression or existing-tests. For a genuine retry retain its original phase and add --label retry. In the final answer summarize the finish response's performance totals, UI reads, retry time, unassigned gaps and report path or warning. Do not attribute gaps to the agent without evidence.
+
+For new multi-step device scripts, read [the session guide](references/ui-session.md). Prefer `feedback.mjs exec --device SERIAL --package APP --ui-backend auto -- bash scenario.sh`. Use `th-ui wait`, `tap`, `long-press` and filtered JSON dumps inside the script. Avoid fixed sleeps, repeated host calls, raw UIAutomator and restarting DeviceServer. Keep ADB for business logs, injections and scoped system checks. Use auto for cached device preferences. Run th-ui.mjs benchmark once on a representative screen for a new device, then use --refresh only when conditions change. For an existing XML-based script, migrate its selectors first or keep legacy exec. For a frozen Flash plan, `run --backend android-cli` reads Android layout with `--no-idle`. Do not feed the impact file to run.
 
 ## Test plan
 

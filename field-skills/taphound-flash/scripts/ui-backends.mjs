@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
+import {cachedProfile} from './local-history.mjs';
 import {openMobile} from './mobile-session.mjs';
 import {androidLayout} from './android-layout.mjs';
 import {parseUiXml,selectMatches} from './ui-locator.mjs';
@@ -43,9 +44,9 @@ function usable(nodes){
 
 export async function chooseReader(device,kind,profile){
   let order=kind==='auto'?[...backends]:[kind];
-  if(profile){
-    const saved=JSON.parse(await readFile(profile,'utf8'));
-    if(saved.device!==device || !backends.includes(saved.recommended))
+  const saved=profile?JSON.parse(await readFile(profile,'utf8')):kind==='auto'?await cachedProfile(device):null;
+  if(profile||backends.includes(saved?.recommended)){
+    if(saved?.device!==device || !backends.includes(saved.recommended))
       throw Error('UI benchmark profile has no recommendation for this device');
     order=[saved.recommended,...order.filter(x=>x!==saved.recommended)];
   }
@@ -55,7 +56,8 @@ export async function chooseReader(device,kind,profile){
     try{
       reader=await openReader(candidate,device);
       usable(reader.initial);
-      return {...reader,probes};
+      return {...reader,probes,preference:profile?'explicit':kind!=='auto'?'pinned':
+        backends.includes(saved?.recommended)?'cached':'default'};
     }catch(error){
       await reader?.close();
       if(error.code==='DEVICE_CONFLICT')throw error;

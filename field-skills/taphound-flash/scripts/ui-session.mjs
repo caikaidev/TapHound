@@ -114,7 +114,7 @@ export async function startSession(device,pkg,kind,profile,evidenceDir){
   try{
     dir=await mkdtemp(join(tmpdir(),'th-'));
     const path=join(dir,'ui.sock');
-    const stats={backend:reader.kind,probes:reader.probes,steps:0,failed:0,reads:0,readMs:0};
+    const stats={backend:reader.kind,probes:reader.probes,preference:reader.preference,steps:0,failed:0,reads:0,readMs:0};
     async function request(line){
       const step={index:stats.steps++,backend:reader.kind,startedAt:Date.now(),reads:0,readMs:0};
       try{

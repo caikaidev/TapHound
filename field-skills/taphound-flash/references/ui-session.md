@@ -1,6 +1,14 @@
-# 真机操作与测速 · Field Skills 3.20
+# 真机操作与测速 · Field Skills 3.21
 
 独立包请替换相应业务 Skill，共享目录安装请同时替换三个 Skill。请先用旧版完成或导出正在进行的任务，再为新版创建新的反馈目录。需要 Node.js 22+、ADB 以及一台已授权的测试设备。Mobile MCP 和 Android CLI 都是可选项。支持 macOS 和 Linux 上的 Bash 脚本。
+
+## 本地性能记录
+
+默认保存在 `~/.taphound/`，可将 `TAPHOUND_HOME` 设为工作树外的固定绝对路径。两个目录都只存本地。删除相应 JSON 即可清理。
+
+- `benchmarks/` 按设备序列号保存最新测速结果，特殊字符使用哈希文件名。相同设备、采样数及选择器在 7 天内复用成功结果，返回 reused。可用 --output 另存一份。exec --ui-backend auto 优先实测推荐后端，失败时在操作前探测其他后端。显式 --ui-profile 或固定后端优先。这里只复用后端偏好，每次仍读取当前界面。
+- `performance/<runId>.json` 在每次 exec 或 run 返回后更新。finish 成功后返回 performance 摘要和 path，final 为 true。写入失败会给出警告，不改变验收结论。报告只保留数值、预定义分类和尝试编号，不能替代原始证据包。
+- 通过 --phase build、install、target-validation、regression、existing-tests 标记阶段。真正重试的执行保留阶段并加 --label retry。retryMs 是明确标记的执行耗时，retryDecisions 是事件数量。repeatedAfterFailureMs 单列未标记、上次同一命令或计划失败或无结论的重复耗时，可能包含必要验证。UI 读取、重试、取证均与阶段耗时重叠。totalMs 截止最终判定，不含其后打包耗时。
 
 ## 1. 在稳定页面测速
 
@@ -9,11 +17,10 @@
 ```bash
 S="$PWD/taphound-flash/scripts"
 SERIAL=YOUR_SERIAL
-node "$S/th-ui.mjs" benchmark --device "$SERIAL" --samples 3 \
-  --output "$HOME/taphound-$SERIAL.json"
+node "$S/th-ui.mjs" benchmark --device "$SERIAL" --samples 3
 ```
 
-推荐加上页面上唯一、稳定的 `--id et_input` 或 `--text '发送'`。只有每次读取都恰好匹配一个目标的后端才参与推荐。不加选择器时只检查能否读到可识别的节点。报告包含首次启动耗时、后续读取样本、中位数、可见节点数量和目标命中次数。按后续读取中位数推荐，不能据此推断整条链的提速比例。切换设备、App、客户端版本或页面类型后重新测。报告留在本地，可重复使用。
+推荐加上页面上唯一、稳定的 `--id et_input` 或 `--text '发送'`。只有每次读取都恰好匹配一个目标的后端才参与推荐。不加选择器时只检查能否读到可识别的节点。报告包含首次启动耗时、后续读取样本、中位数、可见节点数量和目标命中次数。按后续读取中位数推荐，不能据此推断整条链的提速比例。切换 App、客户端版本或页面类型后加 `--refresh` 强制重测。
 
 - Mobile MCP 默认查找 `mcp-server-mobile`。如仅在 IDE 配置过 MCP，请设置 `TAPHOUND_MCP_COMMAND` 为可执行文件的绝对路径。需要参数时使用独立启动脚本。
 - Android CLI 需要 `android layout --device=SERIAL --no-idle`，可通过 `TAPHOUND_ANDROID_COMMAND` 指定程序路径。旧版 SDK 里的同名工具可能不支持该命令。
@@ -28,7 +35,7 @@ PKG=dev.example.app
 FB=$(mktemp -d)
 node "$S/feedback.mjs" start --dir "$FB" --device "$SERIAL" --skill tap-check --task 'UI session smoke'
 node "$S/feedback.mjs" exec --dir "$FB" --package "$PKG" \
-  --ui-profile "$HOME/taphound-$SERIAL.json" -- bash -ec '
+  --ui-backend auto -- bash -ec '
   th-ui dump --filter "发送|回复"
   th-ui windows --filter "UrgentDialog|2038"
 '

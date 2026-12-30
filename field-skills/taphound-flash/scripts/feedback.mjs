@@ -2,6 +2,8 @@
 /** TapHound append-only local feedback journal and evidence packager.
  * No npm dependencies. Does not transmit any data; ZIP is local and may contain secrets.
  */
+import {timingReport} from './timing.mjs';
+import {savePerformance} from './local-history.mjs';
 import {startSession} from './ui-session.mjs';
 import {backends} from './ui-backends.mjs';
 import {appProcessState} from './adb-process.mjs';
@@ -276,7 +278,7 @@ async function loadAttempts(dir) {
   return Promise.all(names.map(async name=>({name,...await readJson(join(folder,name,'attempt.json')).catch(()=>({status:'interrupted',type:'unknown'}))})));
 }
 function mdEsc(value) { return String(value??'').replaceAll('|','\\|').replaceAll('\n',' ').slice(0,500); }
-async function summary(dir,output=dir) {
+async function summary(dir,output=dir,checkpoint=false) {
   const manifest = await loaded(output);
   const runs = await loadAttempts(dir);
   const ev = await takeLog(output);
@@ -351,6 +353,10 @@ async function summary(dir,output=dir) {
   ];
   await atomicJson(join(output,'index.json'),{schemaVersion:1,final:manifest.final??null,attempts:runs.map(({name,type,status,classification,exitCode,backend,planSha256,commandSha256,oracleSha256,deviceEvidence,apkAgreement})=>({name,type,status,classification,exitCode,backend,planSha256,commandSha256,oracleSha256,deviceEvidence,apkAgreement})),events:ev.length,deviceBinding:manifest.deviceBinding??null,gates:gateState,impact:impact?{target:impact.target,scenarios:impact.scenarios,existingTests:impact.existingTests,risks:impact.risks}:null});
   await writeFile(join(output,'summary.md'),report.join('\n')+'\n', {mode:0o600});
+  if(checkpoint){
+    const {warning}=await publishTiming(manifest,runs,ev);
+    return warning?{performanceWarning:warning}:{};
+  }
 }
 async function listFiles(dir, relativeDir='') {
   const entries=await readdir(join(dir,relativeDir),{withFileTypes:true});let files=[];
@@ -680,8 +686,8 @@ async function commandRun(o) {
       });
       await timeline(o.dir,{type:'verification-gap',attempt:number,summary:message,evidence:`attempts/${number}/apk-identity.json`});
       await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:basis+' inconclusive; verification did not start'});
-      await refresh(o.dir);
-      return {status:'inconclusive',attempt:number,exitCode:4,failure,evidenceDir,zip:join(o.dir,'feedback.zip')};
+      const checkpoint=await summary(o.dir,o.dir,true);
+      return {...checkpoint,status:'inconclusive',attempt:number,exitCode:4,failure,evidenceDir,zip:join(o.dir,'feedback.zip')};
   }
   const gitPatch=await timed('git',()=>snapshotPatch(attempt));
   const startedAt=now();const before=await timed('git',()=>captureGit(process.cwd(),o.dir));await atomicJson(join(attempt,'git-before.json'),before);
@@ -838,8 +844,8 @@ async function commandRun(o) {
   await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:`${status} (exit ${code})`,...(detail.failure?{details:detail.failure.code??errText(detail.failure)}:{})});
   if(classification==='UNDETERMINED_FAILURE'||classification==='INCONCLUSIVE'||classification==='LOGCAT_EVIDENCE_UNAVAILABLE')
     await timeline(o.dir,{type:'verification-gap',attempt:number,summary:`Attempt ${number}: ${classification}; failure cause or required evidence not established`,details:'Inspect saved stdout/stderr and device artifacts before attributing a product defect'});
-  await refresh(o.dir);
-  return {status,attempt:number,exitCode:code,...(ui?{ui:ui.stats}:{}),...(spawnError?{spawnError}:{}),...(detail.failure?{failure:detail.failure}:{}),evidenceDir:join(attempt,'evidence'),zip:join(o.dir,'feedback.zip')};
+  const checkpoint=await summary(o.dir,o.dir,true);
+  return {...checkpoint,status,attempt:number,exitCode:code,...(ui?{ui:ui.stats}:{}),...(spawnError?{spawnError}:{}),...(detail.failure?{failure:detail.failure}:{}),evidenceDir:join(attempt,'evidence'),zip:join(o.dir,'feedback.zip')};
   }finally{await ui?.close();}
 }
 async function recordImpactPlan(o) {
@@ -891,6 +897,14 @@ async function recordVerificationGate(o) {
   await refresh(o.dir);
   return {status:'recorded',...result,zip:join(o.dir,'feedback.zip')};
 }
+async function publishTiming(manifest,runs,history){
+  try{
+    const report=timingReport(manifest,runs,history);
+    const {attempts,...summary}=report;
+    try{return {...summary,path:await savePerformance(manifest.runId,report)};}
+    catch(error){return {...summary,warning:'Performance report unavailable: '+(error.code??'write error')};}
+  }catch{return {warning:'Invalid performance timestamps'};}
+}
 async function finish(o) {
   const m=await loaded(o.dir);
   if(m.final)throw fault('ALREADY_FINISHED','Feedback already finalized; history is immutable');
@@ -941,7 +955,8 @@ async function finish(o) {
     await summary(o.dir,stage);
     return zipFeedback(o.dir,o.flags.mode??'review',stage);
   });
-  return {status,testTotals:totals,attempts:attempts.length,zip:join(o.dir,'feedback.zip'),zipCurrent:true,exportMetrics:exported};
+  const performance=await publishTiming(m,attempts,existingEvents);
+  return {status,performance,testTotals:totals,attempts:attempts.length,zip:join(o.dir,'feedback.zip'),zipCurrent:true,exportMetrics:exported};
 }
 async function main(){
   const o=parse(process.argv.slice(2));

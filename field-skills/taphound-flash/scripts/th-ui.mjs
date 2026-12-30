@@ -3,6 +3,7 @@ import {createConnection} from 'node:net';
 import {parseArgs,promisify} from 'node:util';
 import {writeFile} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
+import {cachedProfile,digest,saveProfile} from './local-history.mjs';
 import {benchmark} from './ui-backends.mjs';
 import {validateTarget} from './ui-locator.mjs';
 
@@ -11,16 +12,24 @@ async function main(args){
   if(args[0]==='benchmark'){
     if(path)throw Error('Run benchmark outside an active UI session');
     const options=Object.fromEntries(['device','samples','id','text','desc','match','output'].map(k=>[k,{type:'string'}]));
+    options.refresh={type:'boolean'};
     const {values:v}=parseArgs({args:args.slice(1),options});
     const count=Number(v.samples??3);
     if(!v.device||![1,3,5,7,9].includes(count))throw Error('benchmark --device SERIAL [--samples 1|3|5|7|9]');
     if(process.env.TAPHOUND_DEVICE_SERIAL&&v.device!==process.env.TAPHOUND_DEVICE_SERIAL)throw Error('Device conflict');
     const keys=['id','text','desc','match'].filter(k=>v[k]!==undefined);
     const target=keys.length?validateTarget(Object.fromEntries(keys.map(k=>[k,v[k]]))):null;
-    const result=await benchmark(v.device,count,target);
+    const sampleKey=digest(JSON.stringify([count,target]));
+    const cached=v.refresh?null:await cachedProfile(v.device);
+    const reused=cached?.sampleKey===sampleKey;
+    const result=reused?cached:{...await benchmark(v.device,count,target),sampleKey};
+    if(!reused){
+      try{await saveProfile(result);}
+      catch(e){console.error('Could not save benchmark: '+e.code);}
+    }
     if(v.output)await writeFile(v.output,JSON.stringify(result,null,2)+'\n',{mode:0o600});
     if(!result.recommended)process.exitCode=4;
-    return result;
+    return {...result,reused};
   }
   if(!path)throw Error('Use feedback.mjs exec --ui-backend auto --device SERIAL --package APP -- bash script.sh');
   if(args[0]==='screenshot'){

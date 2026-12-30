@@ -13,7 +13,7 @@ async function setup(t){
   const cwd=await mkdtemp(join(tmpdir(),'th-session-'));
   t.after(()=>rm(cwd,{recursive:true,force:true}));
   const path=name=>join(cwd,name);
-  const env={...process.env,ADB:fixture('fake-feedback-adb.mjs'),TAPHOUND_MCP_COMMAND:path('mcp.mjs'),
+  const env={...process.env,TAPHOUND_HOME:path('home'),ADB:fixture('fake-feedback-adb.mjs'),TAPHOUND_MCP_COMMAND:path('mcp.mjs'),
     TAPHOUND_ANDROID_COMMAND:path('android'),FAKE_MCP_TRACE:path('trace')};
   await copyFile(fixture('fake-mobile-mcp.mjs'),env.TAPHOUND_MCP_COMMAND);
   await chmod(env.TAPHOUND_MCP_COMMAND,0o700);
@@ -32,7 +32,7 @@ echo '[{"text":"Hello","resourceId":"dev.taphound.demo:id/title","clickable":tru
   const exec=(backend,command,...args)=>journal('exec','--package','dev.taphound.demo','--ui-backend',backend,...args,'--','sh','-ec',command);
   const read=name=>readFile(path(name),'utf8');
   assert.equal((await journal('start','--device','FAKE123','--skill','tap-check','--task','session')).status,'started');
-  return {path,env,run,read,exec};
+  return {path,env,run,read,exec,journal};
 }
 
 test('managed exec shares one MCP, captures both snapshots and rejects competing dumps',async t=>{
@@ -67,6 +67,14 @@ test('benchmark checks a required selector and binds the profile to the serial',
   const result=await run('th-ui.mjs','benchmark','--device','FAKE123','--id','title','--samples','1','--output','profile.json');
   assert.equal(result.recommended,'android-cli',JSON.stringify(result));
   assert.equal(result.results.length,3);
+  const cached=await run('th-ui.mjs','benchmark','--device','FAKE123','--id','title','--samples','1');
+  assert.equal(cached.reused,true);
+  assert.equal(cached.createdAt,result.createdAt);
+  const automatic=await exec('auto','th-ui wait --id title');
+  assert.equal(automatic.ui.backend,'android-cli');
+  assert.equal(automatic.ui.preference,'cached');
+  const pinned=await exec('mobile-mcp','th-ui wait --id result');
+  assert.equal(pinned.ui.backend,'mobile-mcp');
   const selected=await exec('auto','th-ui wait --id title; th-ui tap --text Hello','--ui-profile','profile.json');
   assert.equal(selected.status,'passed',JSON.stringify(selected));
   assert.equal(selected.ui.backend,'android-cli');
@@ -146,4 +154,45 @@ test('wait-all rejects mixed frames, ambiguous targets and incomplete checks',as
   const ambiguous=await exec('mobile-mcp',`th-ui wait-all --targets '[{"id":"a"},{"id":"b"}]'`);
   assert.equal(ambiguous.ui.failed,1);
   assert.match(await read('journal/attempts/002/evidence/ui-steps.jsonl'),/TARGET_AMBIGUOUS/);
+});
+
+test('performance checkpoint and final report survive journal removal without command or UI content',async t=>{
+  const {path,read,journal}=await setup(t);
+  const {runId}=JSON.parse(await read('journal/manifest.json'));
+  const file='home/performance/'+runId+'.json';
+  const result=await journal('exec','--phase','build','--',process.execPath,'-e','console.log("secret")');
+  assert.equal(result.status,'passed');
+  assert.equal(JSON.parse(await read(file)).final,false);
+  const done=await journal('finish','--status','INCONCLUSIVE','--summary','private summary');
+  assert.equal(done.performance.path,path(file));
+  await rm(path('journal'),{recursive:true});
+  const report=await read(file);
+  assert.doesNotMatch(report,/secret|private summary|FAKE123/);
+  const data=JSON.parse(report);
+  assert.equal(data.final,true);
+  assert.equal(data.phaseMs.build,data.attempts[0].durationMs);
+  assert.equal(data.totalMs,done.performance.totalMs);
+});
+
+test('history write errors never reject a sealed verdict',async t=>{
+  const {env,path,journal}=await setup(t);
+  env.TAPHOUND_HOME=path('mcp-config.json');
+  const done=await journal('finish','--status','BLOCKED','--summary','no device');
+  assert.equal(done.status,'BLOCKED');
+  assert.match(done.performance.warning,/unavailable/);
+});
+
+test('expired benchmarks and wrong serials fall back to fresh detection',async t=>{
+  const {run,exec,path,read}=await setup(t);
+  const args=['benchmark','--device','FAKE123','--samples','1','--id','title'];
+  const first=await run('th-ui.mjs',...args);
+  const file='home/benchmarks/FAKE123.json';
+  await writeFile(path(file),JSON.stringify({...first,createdAt:'2000-01-01T00:00:00Z'}));
+  assert.equal((await run('th-ui.mjs',...args)).reused,false);
+  assert.equal((await run('th-ui.mjs',...args,'--refresh')).reused,false);
+  await writeFile(path(file),JSON.stringify({...first,device:'OTHER'}));
+  assert.equal((await exec('auto','th-ui wait --id result')).ui.preference,'default');
+  await writeFile(path(file),'broken');
+  assert.equal((await exec('auto','th-ui wait --id result')).ui.preference,'default');
+  assert.equal(await read(file),'broken');
 });

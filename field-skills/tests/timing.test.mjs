@@ -20,3 +20,11 @@ test('reports gaps, explicit retries and repeated failures without double-counti
   assert.equal(report.repeatedAfterFailureMs,4000);
   assert.deepEqual(report.unmeasured,['004']);
 });
+
+test('gate rejection windows stop at registration and do not count overlapping retries twice',()=>{
+  const report=timingReport({createdAt:'2026-01-01',final:{finishedAt:'2026-01-02'}},[],[
+    ...[1,2].map(n=>({type:'operation-rejected',gate:'target',command:'gate',code:'INVALID',durationMs:9,at:'2026-01-01T00:00:0'+n+'Z'})),
+    {type:'gate-recorded',gate:'target',at:'2026-01-01T00:00:06Z'}
+  ]);
+  assert.deepEqual(report.gateFailures,{count:2,byCode:{INVALID:2},rejectedMs:18,recoveryMs:5000,unresolved:0});
+});

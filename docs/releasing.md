@@ -22,8 +22,8 @@ pushed. The tag must equal `package.json`'s version (`v0.2.0-dev.11` for
    bump `package.json`/`package-lock.json` with
    `npm version <version> --no-git-tag-version`. `npm test` fails when the
    package version has no CHANGELOG section.
-   For a Field Skills release, also bump `metadata.version` in the three
-   `field-skills/*/SKILL.md` files together. Verify the shared journal's
+   For a Field Skills release, also bump `metadata.version` in both
+   `field-skills/*/SKILL.md` files and `field-skills/taphound-flash/FLASH.md` together. Verify the shared journal's
    `feedbackRevision` and the installed `skillVersion` in a new feedback case.
 2. Run the local quality gate, then `npm run check:field` after building. This runs the Field regression suite and checks the packed files and installation. Run the opt-in real-device acceptance
    (`docs/local-testing.md`); GitHub runners have no device.

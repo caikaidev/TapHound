@@ -3,15 +3,15 @@
 ## Default Agent-first workflow
 
 `taphound init --agent codex` (or another supported agent) defaults to the
-three Field Skills from `field-skills/`: **tap-check**, **tap-fix**, and
-**taphound-flash**. They also work as three directly copied sibling directories
-without the TapHound CLI. Normal tasks begin from natural language:
+two independent Field Skills, **tap-check** and **tap-fix**.
+Each includes its own runtime. For uploads run `node field-skills/pack-standalone.mjs`. Normal tasks begin from natural language:
 
 - `tap-check` verifies a completed change with requirement/source-backed
   oracles, impacted regressions, existing related tests, and device evidence.
 - `tap-fix` confirms the reported RED before a minimal fix, replays the
   identical GREEN oracle, and checks related existing tests and regressions.
-- `taphound-flash` supplies shared Mobile MCP → Appium → ADB execution and
+
+The embedded runtime supplies Mobile MCP → Appium → ADB execution and
   a versioned feedback journal.
 
 The **Target / Existing Tests / Regression** gates decide default completion.

@@ -1,6 +1,6 @@
 # 真机操作与测速 · Field Skills 3.22
 
-独立包请替换相应业务 Skill，共享目录安装请同时替换三个 Skill。请先用旧版完成或导出正在进行的任务，再为新版创建新的反馈目录。需要 Node.js 22+、ADB 以及一台已授权的测试设备。Mobile MCP 和 Android CLI 都是可选项。支持 macOS 和 Linux 上的 Bash 脚本。
+每个业务 Skill 已内置脚本，升级时替换使用中的独立包。请先用旧版完成或导出正在进行的任务，再为新版创建新的反馈目录。需要 Node.js 22+、ADB 以及一台已授权的测试设备。Mobile MCP 和 Android CLI 都是可选项。支持 macOS 和 Linux 上的 Bash 脚本。
 
 ## 本地性能记录
 

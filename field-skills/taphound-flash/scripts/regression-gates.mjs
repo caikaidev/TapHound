@@ -9,6 +9,7 @@ import {readOracleReview} from './oracle-review.mjs';
 import {MAX_FILE_BYTES} from './feedback-pack-policy.mjs';
 import {fileDigest} from './archive-writer.mjs';
 import {requireSource} from './source-snapshot.mjs';
+import {reportStamp} from './gradle-tests.mjs';
 import {junitCounts} from './junit-counts.mjs';
 import {requirePassingAttempt,requireSeparateAttempts,confirmedReproductions,bindReleaseArtifact} from './attempt-policy.mjs';
 import {validateArtifactAttempt} from './artifact-binding.mjs';
@@ -102,28 +103,29 @@ export async function checkScenarioFiles(dir,attempt,attached){
   }
   return verifyCustomScenarioReport(data,attempt,attached??Object.keys(observations).map(path=>({path})),observations);
 }
-const gradleHint=' For Gradle, remove only the affected task’s old test-results directory and run ./gradlew <testTask> --rerun-tasks --no-build-cache via exec.';
+const gradleHint=' For Gradle, use exec --gradle-tests PLAN.json or ./gradlew <testTask> --rerun (Gradle 7.6+). For older Gradle only, use ./gradlew <testTask> --rerun-tasks --no-build-cache.';
 export function regressionHint(ids){
   return `Include all ${ids.length} required scenarios in ONE regression gate: ${ids.map(id=>'--scenario '+id).join(' ')}. Repeat --attempt and --evidence for separate passing runs with unchanged source, Oracle and APK, or use one chained run.`;
 }
 function uniq(arr){return [...new Set(arr)];}
-export async function saveImpact(dir, file, git) {
+export async function saveImpact(dir, file, git, checkOnly=false) {
   const plan=await readJson(resolve(file));
-  if(plan.version!==1||typeof plan.changeIntent!=='string'||!plan.changeIntent.trim()||typeof plan.target?.id!=='string'||!safeName(plan.target.id)||typeof plan.target?.expected!=='string'||!plan.target.expected.trim()||!Array.isArray(plan.scenarios)||!Array.isArray(plan.existingTests)||!Array.isArray(plan.risks)) throw error('IMPACT_INVALID','Impact plan requires version=1, changeIntent, target{id,expected}, scenarios[], existingTests[], risks[]');
+  if(plan?.version!==1||typeof plan.changeIntent!=='string'||!plan.changeIntent.trim()||typeof plan.target?.id!=='string'||!safeName(plan.target.id)||typeof plan.target?.expected!=='string'||!plan.target.expected.trim()||!Array.isArray(plan.scenarios)||!Array.isArray(plan.existingTests)||!Array.isArray(plan.risks)) throw error('IMPACT_INVALID','Impact plan requires version=1, changeIntent, target{id,expected}, scenarios[], existingTests[], risks[]');
   const ids=new Set();
   for(const s of plan.scenarios){
-    if(!safeName(s.id)||ids.has(s.id)||!['preserve','changed'].includes(s.intent)||!risks.has(s.risk)||typeof s.description!=='string'||!s.description.trim()||typeof s.required!=='boolean') throw error('IMPACT_INVALID','Scenario needs unique id, intent, risk, description and explicit required boolean');
+    if(!safeName(s?.id)||ids.has(s.id)||!['preserve','changed'].includes(s.intent)||!risks.has(s.risk)||typeof s.description!=='string'||!s.description.trim()||typeof s.required!=='boolean') throw error('IMPACT_INVALID','Scenario needs unique id, intent, risk, description and explicit required boolean');
     ids.add(s.id);
   }
   if(ids.has(plan.target.id))throw error('IMPACT_INVALID','target must be separate from regression scenarios');
   const testIds=new Set();
   for(const t of plan.existingTests){
-    if(!safeName(t.id)||testIds.has(t.id)||typeof t.command!=='string'||!t.command.trim()||typeof t.required!=='boolean')throw error('IMPACT_INVALID','Existing test needs unique id, command and required boolean');
+    if(!safeName(t?.id)||testIds.has(t.id)||typeof t.command!=='string'||!t.command.trim()||typeof t.required!=='boolean')throw error('IMPACT_INVALID','Existing test needs unique id, command and required boolean');
     testIds.add(t.id);
   }
   for(const r of plan.risks){
-    if(!safeName(r.id)||!risks.has(r.severity)||typeof r.reason!=='string'||typeof r.blocking!=='boolean')throw error('IMPACT_INVALID','Risk needs id, severity, reason, blocking');
+    if(!safeName(r?.id)||!risks.has(r.severity)||typeof r.reason!=='string'||typeof r.blocking!=='boolean')throw error('IMPACT_INVALID','Risk needs id, severity, reason, blocking');
   }
+  if(checkOnly)return {status:'valid',requiredScenarios:plan.scenarios.filter(x=>x.required).map(x=>x.id),requiredTests:plan.existingTests.filter(x=>x.required).map(x=>x.id)};
   const raw=Buffer.from(JSON.stringify(plan,null,2)+'\n');
   const digest=sha(raw);
   const dirPath=join(dir,'impact'); await mkdir(join(dirPath,'versions'),{recursive:true});
@@ -156,12 +158,14 @@ export function parseTestReport(text, path){
   }
   throw error('TEST_REPORT_UNRECOGNIZED',`Cannot parse actual test counts from ${path}; supply JUnit XML or Node TAP output`);
 }
-async function captureTestReports(dir, list, firstAttemptAt){
+export async function captureTestReports(dir, list, firstAttemptAt, {checkOnly,stamps,expected}={}){
   const results=[];
-  await mkdir(join(dir,'tests','reports'),{recursive:true});
+  if(!checkOnly)await mkdir(join(dir,'tests','reports'),{recursive:true});
   for(const path of list){
     const source=resolve(path), info=await stat(source).catch(()=>undefined);
     if(!info?.isFile()||info.size>4*1024*1024)throw error('TEST_REPORT_MISSING',`Test report missing or too large: ${source}`);
+    if(stamps&&stamps.get(source)===await reportStamp(source))
+      throw error('TEST_REPORT_STALE','Report unchanged during execution: '+source+gradleHint);
     if(firstAttemptAt && info.mtimeMs < firstAttemptAt-1500)throw error('TEST_REPORT_STALE',`Test report predates the recorded test attempt: ${source}`+gradleHint);
     const bytes=await readFile(source), digest=sha(bytes);
     const text=bytes.toString('utf8');
@@ -175,6 +179,13 @@ async function captureTestReports(dir, list, firstAttemptAt){
           throw error('TEST_REPORT_STALE', 'JUnit suite timestamp predates the recorded test attempt: '+source+gradleHint);
       }
     }
+    if(expected){
+      const name=expected.get(source);
+      const suite=text.replace(/<!--[\s\S]*?-->/g,'').match(/<testsuite\b[^>]*\sname=["']([^"']+)["']/)?.[1];
+      if(parsed.format!=='junit'||suite!==name)
+        throw error('TEST_REPORT_MISMATCH','Expected JUnit class '+name+' in '+source);
+    }
+    if(checkOnly){results.push({...parsed,sha256:digest});continue;}
     const file=join(dir,'tests','reports',`${Date.now()}-${randomUUID().slice(0,8)}-${basename(path).replace(/[^\w.-]/g,'_')}`);
     await writeFile(file,bytes,{flag:'wx',mode:0o600});
     results.push({...parsed,sha256:digest,saved:requireInside(dir,file)});
@@ -196,6 +207,10 @@ export async function gate(dir,input,git,deviceBinding,scope){
   if(!gates.has(input.gate)||!statuses.has(input.status))throw error('GATE_INVALID','gate needs --gate target|existing-tests|regression and --status PASS|FAIL|INCONCLUSIVE|BLOCKED|NOT_APPLICABLE');
   const {index,plan}=await currentImpact(dir);
   const selected=uniq(input.attempts??[]);
+  if(input.status==='PASS'&&['target','regression'].includes(input.gate)){
+    const next={...await readGates(dir),[input.gate]:{status:'PASS',attempts:selected}};
+    requireSeparateAttempts(next.target,next.regression);
+  }
   const attached=await evidencePaths(dir,input.evidence??[]);
   if(!input.summary?.trim())throw error('GATE_INVALID','Each gate requires --summary');
   if(!attached.length)throw error('GATE_EVIDENCE_MISSING','Each gate needs evidence files saved inside the feedback directory');
@@ -226,7 +241,15 @@ export async function gate(dir,input,git,deviceBinding,scope){
   const verificationSources=[];
   // One validator for machine test evidence regardless of the logical gate.
   if(isPass&&(input.gate==='existing-tests'||(input.reports??[]).length)){
-    reports=await captureTestReports(dir,input.reports??[],Math.min(...attempts.map(x=>Date.parse(x.startedAt))));
+    const saved=attempts.flatMap(a=>a.testReports??[]);
+    for(const report of saved){
+      const path=resolve(dir,report.saved);
+      requireInside(dir,path);
+      if(!report.saved.startsWith('tests/reports/')||await fileDigest(path).catch(()=>null)!==report.sha256)
+        throw error('GATE_EVIDENCE_CHANGED','Saved execution report changed: '+report.saved);
+    }
+    const extra=(input.reports??[]).filter(file=>!saved.some(r=>r.source===resolve(file)));
+    reports=saved.concat(await captureTestReports(dir,extra,Math.min(...attempts.map(x=>Date.parse(x.startedAt))),{checkOnly:input.checkOnly}));
     const totals=testTotals(reports);
     if(!totals.tests||reports.some(r=>r.failures>0||r.passed===0))
       throw error('TEST_REPORT_EMPTY','PASS needs a nonempty machine report with no failures and at least one passed test');
@@ -291,11 +314,7 @@ export async function gate(dir,input,git,deviceBinding,scope){
   }
   if(input.gate==='target'&&isPass && (input.scenarios?.length||input.tests?.length))throw error('GATE_INVALID','Target gate does not accept regression scenarios or test ids');
   const result={version:1,gate:input.gate,status:input.status,summary:input.summary,recordedAt:new Date().toISOString(),impactSha256:index.sha256,codeFingerprint:fingerprint,attempts:selected,evidence:attached,reports,scenarios:uniq(input.scenarios??[]),tests:uniq(input.tests??[]),verificationSources,device:deviceBinding??null,...(oracleHash?{oracleSha256:oracleHash}:{})};
-  if(isPass && input.gate!=='existing-tests'){
-    const next={...await readGates(dir),[input.gate]:result};
-    requireSeparateAttempts(next.target,next.regression);
-  }
-  await saveGateSnapshot(dir,input.gate,result);
+  if(!input.checkOnly)await saveGateSnapshot(dir,input.gate,result);
   return {gate:input.gate,status:input.status,attempts:selected,reports:reports.map(x=>({tests:x.tests,passed:x.passed,failures:x.failures})),impactSha256:index.sha256};
 }
 export async function readGates(dir){

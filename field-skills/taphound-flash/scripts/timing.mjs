@@ -25,7 +25,7 @@ export function timingReport(manifest,runs,events=[]){
   const attempts=[],unmeasured=[];
   const phaseMs={},last=new Map();
   const decisions=events.filter(e=>['retry','retry-decision'].includes(e.type)).length;
-  const summary={totalMs:end-start,attemptCount:runs.length,phaseMs,uiReads:0,uiReadMs:0,
+  const summary={gateFailures:gateFailures(events),totalMs:end-start,attemptCount:runs.length,phaseMs,uiReads:0,uiReadMs:0,
     uiPreflightMs:0,deviceCaptureMs:0,retryDecisions:decisions,retryCount:0,retryMs:0,
     repeatedAfterFailureCount:0,repeatedAfterFailureMs:0};
   for(const run of runs){
@@ -90,4 +90,26 @@ if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
   const dir=process.argv[2];
   if(!dir)throw Error('Usage: node timing.mjs <feedback-directory>');
   console.log(JSON.stringify(await readJournal(dir),null,2));
+}
+
+// Recovery windows can contain user input or productive work. Never add them to elapsed time.
+export function gateFailures(events){
+  const open=new Map(),byCode={};
+  let count=0,rejectedMs=0,recoveryMs=0;
+  for(const event of events){
+    const gate=event.gate;
+    if(event.type==='operation-rejected'&&event.command==='gate'){
+      const code=String(event.code??event.summary??'').match(/^[A-Z][A-Z0-9_]{0,79}/)?.[0]??'UNKNOWN';
+      byCode[code]=(byCode[code]??0)+1;
+      count++;
+      if(Number.isFinite(event.durationMs))rejectedMs+=event.durationMs;
+      if(gate&&!open.has(gate))open.set(gate,Date.parse(event.at));
+    }
+    if(event.type==='gate-recorded'&&open.has(gate)){
+      const delta=Date.parse(event.at)-open.get(gate);
+      if(delta>=0)recoveryMs+=delta;
+      open.delete(gate);
+    }
+  }
+  return {count,byCode,rejectedMs,recoveryMs,unresolved:open.size};
 }

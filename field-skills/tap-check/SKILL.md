@@ -12,15 +12,21 @@ metadata:
 
 Use when the user asks to **verify a completed Android change**. The goal is not just to pass the changed scenario A, but to identify other scenarios B...N using the modified code and check that their previously intended behavior still works. Do not trigger for code review, brainstorming or before implementation. For reproduce-first fixes, use `tap-fix`.
 
-Resolve Flash relative to this SKILL.md. Prefer this package's own `./taphound-flash/scripts/feedback.mjs` when present. Otherwise use the sibling layout shown below. If installed in separate readable hash directories, resolve Flash through the host's skill registry and pass this workflow's actual directory as `--skill-dir` on start only. Resolve all shared references from the same Flash directory. For isolated hosts, install the standalone ZIP.
+Use only this Skill's bundled `./taphound-flash/scripts/feedback.mjs`. Resolve all references relative to this SKILL.md. No sibling Skill or --skill-dir is needed.
 
-Read `../taphound-flash/references/v36-oracle-evidence.md`, `../taphound-flash/references/v35-reliability.md` and `../taphound-flash/references/impact-regression.md`, `../taphound-flash/references/feedback-workflow.md`, and `../taphound-flash/references/log-evidence.md` before execution. All tests MUST use `../taphound-flash/scripts/feedback.mjs` so every failure, retry and source/test mutation is retained. A successful Agent message without this feedback journal is not a completed tap-check.
+Read `./taphound-flash/references/v36-oracle-evidence.md`, `./taphound-flash/references/v35-reliability.md` and `./taphound-flash/references/impact-regression.md`, `./taphound-flash/references/feedback-workflow.md`, and `./taphound-flash/references/log-evidence.md` before execution. All tests MUST use `./taphound-flash/scripts/feedback.mjs` so every failure, retry and source/test mutation is retained. A successful Agent message without this feedback journal is not a completed tap-check.
+
+## Fast verification
+
+Validate impact with `impact --check-only` before expensive runs. Keep target and regression attempts distinct. For custom regressions pass one `exec --scenario ID` per intended scenario, write scenario-results.json and independent observation files with `{"measurements":{"assertionId":actual}}`. Preview complex gate inputs using `gate --check-only`, then register with the same arguments without that flag.
+
+For Gradle 7.6+ prefer `exec --gradle-tests tasks.json` with exact class names grouped by task as documented in the bundled feedback-workflow.md. Use direct argv, preserve incremental compilation and avoid shell tails. Report gateFailures and distinguish recovery intervals from actual processing time.
 
 ## Device sessions for scripts
 
 Label attempts with --phase build, install, target-validation, regression or existing-tests. For a genuine retry retain its original phase and add --label retry. In the final answer summarize the finish response's performance totals, UI reads, retry time, unassigned gaps and report path or warning. Do not attribute gaps to the agent without evidence.
 
-For new multi-step device scripts, read [the session guide](../taphound-flash/references/ui-session.md). Prefer `feedback.mjs exec --device SERIAL --package APP --ui-backend auto -- bash scenario.sh`. Use `th-ui wait`, `tap`, `long-press` and filtered JSON dumps inside the script. Avoid fixed sleeps, repeated host calls, raw UIAutomator and restarting DeviceServer. Keep ADB for business logs, injections and scoped system checks. Use auto for cached device preferences. Run th-ui.mjs benchmark once on a representative screen for a new device, then use --refresh only when conditions change. For an existing XML-based script, migrate its selectors first or keep legacy exec. For a frozen Flash plan, `run --backend android-cli` reads Android layout with `--no-idle`. Do not feed the impact file to run.
+For new multi-step device scripts, read [the session guide](./taphound-flash/references/ui-session.md). Prefer `feedback.mjs exec --device SERIAL --package APP --ui-backend auto -- bash scenario.sh`. Use `th-ui wait`, `tap`, `long-press` and filtered JSON dumps inside the script. Avoid fixed sleeps, repeated host calls, raw UIAutomator and restarting DeviceServer. Keep ADB for business logs, injections and scoped system checks. Use auto for cached device preferences. Run th-ui.mjs benchmark once on a representative screen for a new device, then use --refresh only when conditions change. For an existing XML-based script, migrate its selectors first or keep legacy exec. For a frozen Flash plan, `run --backend android-cli` reads Android layout with `--no-idle`. Do not feed the impact file to run.
 Prefer one managed exec per required scenario chain. For simultaneous, independent positive checks use `th-ui wait-all --targets '[{"id":"title"},{"text":"Saved"}]'` once per screen. Keep transitions, holds and before/after evidence fresh. Avoid a redundant wait before a tap that already waits for its target.
 
 ## Workflow
@@ -39,7 +45,7 @@ When the acceptance condition must stay true across a UI transition, freeze an `
 6. **Build/install and execute target acceptance.** Use correct project build/installation commands and the bound serial. UI driver selection: **Mobile MCP first → Appium → ADB**, all on the exact same device; ADB is allowed as a Logcat/Crash/Activity sidecar. A backend may fall back during preflight, never after a failed business assertion. Save screenshot, UI hierarchy, Logcat, package/APK metadata where available and source-aware test oracles.
 7. **Run connected regressions separately.** Build plans/tests for each required B...N scenario (normal path, exit/re-entry, state reset, other call sites, boundary values); one test can cover multiple scenarios only if actual assertions demonstrate each. Device plan should include `scenarioIds: ["B","C"]`, and a separate Attempt from A. For custom scripts save detailed `attempts/NNN/evidence/scenario-results.json`. Focus on risk-based coverage, not a fixed arbitrary number. Rerun all gates after any subsequent code change.
 8. **Finish via THREE evidence-backed gates.** First register the versioned plan with `feedback.mjs impact`; then record `gate target`, `gate existing-tests`, `gate regression`, each pointing to passing attempts and evidence. `existing-tests PASS` needs a fresh nonempty test report; `regression PASS` needs all required scenario IDs. `finish PASS` is allowed only when all three gates are complete, no blocking risks remain and code/oracles are fresh. `FAIL` for a reproduced regression, `INCONCLUSIVE` when critical evidence/coverage is insufficient, `BLOCKED` when environment prevents execution.
-9. **Return the review result.** When this is the final verification requested for an attached `review.md`, run the command below after a successful `finish`, using the absolute path supplied with the attachment. In a fix followed by a separate `/tap-check`, only that final check publishes. Give the user the emitted verdict and one-line summary. Without a usable review attachment, give the verdict, summary and journal path in the final reply. See the [result contract](../taphound-flash/references/check-result.md).
+9. **Return the review result.** When this is the final verification requested for an attached `review.md`, run the command below after a successful `finish`, using the absolute path supplied with the attachment. In a fix followed by a separate `/tap-check`, only that final check publishes. Give the user the emitted verdict and one-line summary. Without a usable review attachment, give the verdict, summary and journal path in the final reply. See the [result contract](./taphound-flash/references/check-result.md).
 
    ```bash
    node "$JOURNAL" write-check-result --dir "$FB" --review-file "$REVIEW_FILE"
@@ -64,12 +70,12 @@ When the acceptance condition must stay true across a UI transition, freeze an `
 
 ## Shared reliability tools
 
-Prefer the frozen `feedback.mjs run` Flash plan for taps/expectations; `target` may include `match: "prefix" | "contains" | "regex"` for dynamic accessible labels, with ambiguity failing closed. Do **not** generate temporary `bounds_center` Bash parsing when the shared locator can compute the center. Use `../taphound-flash/scripts/ui-probe.mjs` for exploratory reads, then freeze the real test in the journal. If using a custom `exec` script that requires logs, include `--require-logcat --device SERIAL --package PACKAGE`. Avoid Bash 4+ only features on macOS Bash 3.2. Use `newSinceAction: true` on a positive `expect` only when old cached UI could cause a false green. Record test-script/oracle changes in the journal; revised Oracle provenance invalidates prior target/regression PASS gates. `feedback.zip` prioritizes gates/timeline/attempt metadata over large raw logs and includes `zip-manifest.json`.
+Prefer the frozen `feedback.mjs run` Flash plan for taps/expectations; `target` may include `match: "prefix" | "contains" | "regex"` for dynamic accessible labels, with ambiguity failing closed. Do **not** generate temporary `bounds_center` Bash parsing when the shared locator can compute the center. Use `./taphound-flash/scripts/ui-probe.mjs` for exploratory reads, then freeze the real test in the journal. If using a custom `exec` script that requires logs, include `--require-logcat --device SERIAL --package PACKAGE`. Avoid Bash 4+ only features on macOS Bash 3.2. Use `newSinceAction: true` on a positive `expect` only when old cached UI could cause a false green. Record test-script/oracle changes in the journal; revised Oracle provenance invalidates prior target/regression PASS gates. `feedback.zip` prioritizes gates/timeline/attempt metadata over large raw logs and includes `zip-manifest.json`.
 
 ## Minimal command pattern
 
 ```bash
-JOURNAL="<absolute skill-root>/taphound-flash/scripts/feedback.mjs"
+JOURNAL="<absolute directory containing this SKILL.md>/taphound-flash/scripts/feedback.mjs"
 FB=".taphound/feedback/<unique-id>"
 node "$JOURNAL" start --dir "$FB" --skill tap-check --task "<actual user requirement>" --device SERIAL
 node "$JOURNAL" impact --dir "$FB" --file .taphound/build/field-tests/<case>/impact-plan.json
@@ -79,8 +85,8 @@ node "$JOURNAL" oracle --dir "$FB" --file .taphound/build/field-tests/<case>/ora
 node "$JOURNAL" run --dir "$FB" --device SERIAL --backend auto --plan .taphound/build/field-tests/<case>/target.json --apk path/to/debug.apk
 node "$JOURNAL" gate --dir "$FB" --gate target --status PASS --attempt 001 --evidence attempts/001/evidence/field-result.json --summary "Observed actual acceptance outcome"
 # Run existing tests, capturing the actual test source and JUnit XML/Node TAP:
-node "$JOURNAL" exec --dir "$FB" --label related-unit-tests --oracle-file app/src/test/.../RelatedTest.kt -- ./gradlew :app:testDebugUnitTest --rerun-tasks
-node "$JOURNAL" gate --dir "$FB" --gate existing-tests --status PASS --attempt 002 --test related-unit --test-report app/build/test-results/testDebugUnitTest/TEST-RelatedTest.xml --evidence attempts/002/stdout.txt --summary "Related original tests executed and passed"
+node "$JOURNAL" exec --dir "$FB" --label related-unit-tests --oracle-file app/src/test/.../RelatedTest.kt --gradle-tests tasks.json
+node "$JOURNAL" gate --dir "$FB" --gate existing-tests --status PASS --attempt 002 --test related-unit --evidence attempts/002/stdout.txt --summary "Related original tests executed and passed"
 # A different regression plan explicitly lists scenarioIds and asserts each relevant behavior.
 node "$JOURNAL" run --dir "$FB" --device SERIAL --backend auto --plan .taphound/build/field-tests/<case>/regression.json --apk path/to/debug.apk
 node "$JOURNAL" gate --dir "$FB" --gate regression --status PASS --attempt 003 --scenario B --scenario C --evidence attempts/003/evidence/field-result.json --summary "B/C preserved"

@@ -2,8 +2,9 @@
 /** TapHound append-only local feedback journal and evidence packager.
  * No npm dependencies. Does not transmit any data; ZIP is local and may contain secrets.
  */
-import {timingReport} from './timing.mjs';
-import {savePerformance} from './local-history.mjs';
+import {timingReport,gateFailures} from './timing.mjs';
+import {gradlePlan,reportStamp,protectPipeline} from './gradle-tests.mjs';
+import {savePerformance,benchmarkSummary} from './local-history.mjs';
 import {startSession} from './ui-session.mjs';
 import {backends} from './ui-backends.mjs';
 import {appProcessState} from './adb-process.mjs';
@@ -18,7 +19,7 @@ import {isUploadPart,prepareUploads} from './split-feedback.mjs';
 import {fileDigest,writeArchive} from './archive-writer.mjs';
 import {internalEntry,checkPublication,sealJournal,withJournalWriter} from './journal-transaction.mjs';
 import process from 'node:process';
-import {checkScenarioFiles, regressionHint, saveImpact, gate as recordGate, validateCompletion, readGates, testTotals, codeFingerprint} from './regression-gates.mjs';
+import {captureTestReports,checkScenarioFiles, regressionHint, saveImpact, gate as recordGate, validateCompletion, readGates, testTotals, codeFingerprint} from './regression-gates.mjs';
 import {discoverTests} from './test-discovery.mjs';
 import {MAX_FILE_BYTES,selectForArchive} from './feedback-pack-policy.mjs';
 import {isDeviceWrapper,priorApkBindings,validateArtifactAttempt} from './artifact-binding.mjs';
@@ -53,8 +54,8 @@ function parse(argv) {
     if (afterDash) { o.positional.push(args[i]); continue; }
     if (!args[i].startsWith('--')) throw fault('USAGE',`Unexpected argument ${args[i]}; use -- to separate exec command`);
     const key = args[i].slice(2);
-    if (['require-crash-check','require-logcat','reinstall-if-needed'].includes(key)) { o.flags[key] = true; continue; }
-    if (!['dir','skill','skill-dir','task','type','summary','details','file','label','plan','device','backend','ui-backend','ui-profile','status','runner','oracle-file','apk','package','attempt','evidence','gate','scenario','test','test-report','project','source','symbol','test-source-set','phase','expectation','strength','mode','review-file'].includes(key)) throw fault('USAGE',`Unknown flag: ${args[i]}`);
+    if (['require-crash-check','require-logcat','reinstall-if-needed','check-only'].includes(key)) { o.flags[key] = true; continue; }
+    if (!['gradle-tests','dir','skill','skill-dir','task','type','summary','details','file','label','plan','device','backend','ui-backend','ui-profile','status','runner','oracle-file','apk','package','attempt','evidence','gate','scenario','test','test-report','project','source','symbol','test-source-set','phase','expectation','strength','mode','review-file'].includes(key)) throw fault('USAGE',`Unknown flag: ${args[i]}`);
     const v = args[++i];
     if (!v || v.startsWith('--')) throw fault('USAGE',`Missing value for --${key}`);
     if(key==='test-source-set'){
@@ -64,6 +65,8 @@ function parse(argv) {
     }
     if(key === 'source') o.sources.push(v); else if(key === 'symbol') o.symbols.push(v); else if (key === 'oracle-file') o.oracleFiles.push(v); else if(key === 'attempt' && command==='gate') o.attempts.push(v); else if(key === 'scenario') o.scenarios.push(v); else if(key === 'test') o.tests.push(v); else if(key === 'test-report') o.reports.push(v); else if(key === 'evidence' && command==='gate') o.evidence.push(v); else o.flags[key] = v;
   }
+  if(o.flags['gradle-tests']&&command!=='exec')throw fault('USAGE','--gradle-tests belongs to exec');
+  if(o.flags['check-only']&&!['impact','gate'].includes(command)&&!o.flags['gradle-tests'])throw fault('USAGE','Use --check-only with impact, gate or exec --gradle-tests');
   if(o.flags['skill-dir']&&(command!=='start'||!['tap-check','tap-fix'].includes(o.flags.skill)))
     throw fault('USAGE','--skill-dir belongs to start --skill tap-check|tap-fix and points to the directory containing SKILL.md');
   if(o.flags['ui-profile']&&!o.flags['ui-backend'])o.flags['ui-backend']='auto';
@@ -289,6 +292,8 @@ async function summary(dir,output=dir,checkpoint=false) {
   const review=await readJson(join(dir,'oracle','plan.json')).catch(()=>null);
   const totals=manifest.final?.testTotals??testTotals(gateState['existing-tests']?.reports);
   metrics.testTotals=totals;
+  metrics.benchmark=await benchmarkSummary(manifest.deviceBinding?.serial)??null;
+  metrics.gateFailures=gateFailures(ev);
   const coverage=coverageProjection(review,oracle?.sha256,ev);
   coverage.missingLinks=missingLinks(coverage,gateState);
   coverage.linkageRequired=true;
@@ -596,7 +601,22 @@ async function commandRun(o) {
   if(inputPlan?.device && selected!==inputPlan.device)throw fault('DEVICE_CONFLICT','Plan device differs from the fixed verification device');
   if(manifest.deviceBinding && selected && manifest.deviceBinding.serial!==selected)throw fault('DEVICE_CONFLICT','This feedback case is already bound to a different device');
   if(type==='device'&&o.flags['require-logcat'])throw fault('USAGE','For journal run, declare source-derived logChecks in the frozen plan; --require-logcat is only for exec');
+  let expected;
+  if(o.flags['gradle-tests']){
+    const file=o.flags['gradle-tests'];
+    if(o.reports.length||o.flags.phase&&o.flags.phase!=='existing-tests')throw fault('USAGE','Gradle plan supplies its own reports and existing-tests phase');
+    const plan=await gradlePlan(file,o.positional);
+    expected=plan.expected;
+    o.positional=plan.command;
+    o.reports=[...expected.keys()];
+    o.oracleFiles.push(file);
+    o.flags.phase='existing-tests';
+    if(o.flags['check-only'])return {status:'valid',exitCode:0,command:o.positional,reports:o.reports};
+  }
   const raw=o.command==='exec'?o.positional:[];
+  protectPipeline(raw);
+  const stamps=new Map();
+  for(const path of o.reports)stamps.set(resolve(path),await reportStamp(path));
   // Direct ADB calls and arbitrary shell/Gradle commands are not trustworthy without a serial.
   const deviceLike=type==='device'||o.flags.device||o.flags.package||raw.some(x=>/^(adb|.*\/adb)$/.test(x)||/connected.*AndroidTest/i.test(x));
   const deviceVerification=!!(deviceLike || (selected && isDeviceWrapper(raw,o.flags.backend)));
@@ -754,9 +774,10 @@ async function commandRun(o) {
     let remaining=MAX_OUTPUT_BYTES;
     const chunks=[];
     for await(const chunk of stream){
+      await file.writeFile(chunk);
       if(!remaining)continue;
       const bytes=chunk.subarray(0,remaining);
-      await file.writeFile(bytes);
+
       chunks.push(bytes);
       remaining-=bytes.length;
     }
@@ -815,8 +836,24 @@ async function commandRun(o) {
     status='inconclusive';code=4;
     scopeFailure={code:'CRASH_CHECK_UNAVAILABLE',message:'Required process or crash-buffer evidence is unavailable'};
   }
+  let testReports;
+  if(type==='command'&&status==='passed'&&o.reports.length){
+    try{
+      testReports=await captureTestReports(o.dir,o.reports,Date.parse(startedAt),{expected,stamps});
+      testTotals(testReports);
+      if(testReports.some(r=>r.failures||!r.passed))throw fault('TEST_REPORT_EMPTY','Expected passing tests in each selected report');
+    }catch(e){
+      testReports=undefined;
+      scopeFailure={code:e.code??'TEST_REPORT_INVALID',message:errText(e),basis:'test-reports'};
+      status='inconclusive';code=4;
+    }
+  }
   if(type==='command'&&status==='passed'){
-    try {await checkScenarioFiles(o.dir,number);}
+    try {
+      const covered=await checkScenarioFiles(o.dir,number);
+      const missing=o.scenarios.filter(id=>!covered.includes(id));
+      if(missing.length)throw fault('GATE_SCENARIO_EVIDENCE','Missing measured scenarios: '+missing.join(', '));
+    }
     catch(e){
       scopeFailure={code:e.code??'CUSTOM_ASSERTION_UNVERIFIED',message:errText(e),basis:'scenario-results'};
       status='inconclusive';code=4;
@@ -839,25 +876,26 @@ async function commandRun(o) {
       }
     }
   }
-  const detail={schemaVersion:3,type,status,...(ui?{ui:ui.stats}:{}),allocatedAt,timingsMs,requiredCrashCheck:!!o.flags['require-crash-check'],phase:o.flags.phase??null,label:o.flags.label??null,oracleReview:oracleReview?{sha256:oracleReview.sha256,versionPath:oracleReview.versionPath}:null,deviceVerification:deviceVerification||!!undeclaredDevice,device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??ui?.stats.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(failure?{failure}:{}),...(spawnError?{spawnError}:{})};
+  const detail={schemaVersion:3,type,status,...(testReports?{testReports}:{}),...(ui?{ui:ui.stats}:{}),allocatedAt,timingsMs,requiredCrashCheck:!!o.flags['require-crash-check'],phase:o.flags.phase??null,label:o.flags.label??null,oracleReview:oracleReview?{sha256:oracleReview.sha256,versionPath:oracleReview.versionPath}:null,deviceVerification:deviceVerification||!!undeclaredDevice,device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??ui?.stats.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(failure?{failure}:{}),...(spawnError?{spawnError}:{})};
   await writeFile(join(attempt,'attempt.json'),JSON.stringify(detail,null,2)+'\n',{flag:'wx'});
   await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:`${status} (exit ${code})`,...(detail.failure?{details:detail.failure.code??errText(detail.failure)}:{})});
   if(classification==='UNDETERMINED_FAILURE'||classification==='INCONCLUSIVE'||classification==='LOGCAT_EVIDENCE_UNAVAILABLE')
     await timeline(o.dir,{type:'verification-gap',attempt:number,summary:`Attempt ${number}: ${classification}; failure cause or required evidence not established`,details:'Inspect saved stdout/stderr and device artifacts before attributing a product defect'});
   const checkpoint=await summary(o.dir,o.dir,true);
-  return {...checkpoint,status,attempt:number,exitCode:code,...(ui?{ui:ui.stats}:{}),...(spawnError?{spawnError}:{}),...(detail.failure?{failure:detail.failure}:{}),evidenceDir:join(attempt,'evidence'),zip:join(o.dir,'feedback.zip')};
+  return {...checkpoint,status,...(testReports?{testTotals:testTotals(testReports)}:{}),attempt:number,exitCode:code,...(ui?{ui:ui.stats}:{}),...(spawnError?{spawnError}:{}),...(detail.failure?{failure:detail.failure}:{}),evidenceDir:join(attempt,'evidence'),zip:join(o.dir,'feedback.zip')};
   }finally{await ui?.close();}
 }
 async function recordImpactPlan(o) {
   await loaded(o.dir);
   if(!o.flags.file)throw fault('USAGE','impact requires --file impact-plan.json');
+  if(o.flags['check-only'])return saveImpact(o.dir,o.flags.file,null,true);
   const result=await saveImpact(o.dir,o.flags.file,await captureGit(process.cwd(),o.dir));
   await timeline(o.dir,{type:'impact-changed',summary:`Impact plan sha256=${result.sha256}; required scenarios=${result.requiredScenarios.join(',')}; required tests=${result.requiredTests.join(',')}`});
   const plan=await readJson(join(o.dir,'impact','plan.json'));
   for(const risk of plan.risks??[])
     await timeline(o.dir,{type:'risk',riskId:risk.id,severity:risk.severity,blocking:risk.blocking,summary:risk.reason});
   await refresh(o.dir);
-  return {status:'recorded',...result,...(result.requiredScenarios?.length?{regressionHint:regressionHint(result.requiredScenarios)}:{}),zip:join(o.dir,'feedback.zip')};
+  return {status:'recorded',gateHint:'Target and regression must use distinct attempts. Use exec --scenario ID for each measured custom scenario. Observation JSON must contain {measurements:{assertionId:actual}}.',...result,...(result.requiredScenarios?.length?{regressionHint:regressionHint(result.requiredScenarios)}:{}),zip:join(o.dir,'feedback.zip')};
 }
 async function recordOracleReview(o) {
   await loaded(o.dir);
@@ -892,7 +930,8 @@ async function recordDiscovery(o) {
 }
 async function recordVerificationGate(o) {
   const m=await loaded(o.dir);if(m.final)throw fault('ALREADY_FINISHED','Cannot change gates after finish');
-  const result=await recordGate(o.dir,{gate:o.flags.gate,status:o.flags.status,summary:o.flags.summary,attempts:o.attempts,scenarios:o.scenarios,tests:o.tests,reports:o.reports,evidence:o.evidence},await captureGit(process.cwd(),o.dir),m.deviceBinding?.serial,m.sourceScope);
+  const result=await recordGate(o.dir,{checkOnly:o.flags['check-only'],gate:o.flags.gate,status:o.flags.status,summary:o.flags.summary,attempts:o.attempts,scenarios:o.scenarios,tests:o.tests,reports:o.reports,evidence:o.evidence},await captureGit(process.cwd(),o.dir),m.deviceBinding?.serial,m.sourceScope);
+  if(o.flags['check-only'])return {status:'valid',preview:result};
   await timeline(o.dir,{type:'gate-recorded',gate:result.gate,summary:`${result.status}: ${o.flags.summary}`,attempts:o.attempts,scenarios:o.scenarios,tests:o.tests});
   await refresh(o.dir);
   return {status:'recorded',...result,zip:join(o.dir,'feedback.zip')};
@@ -975,6 +1014,7 @@ async function main(){
   });
 }
 async function execute(o){
+  const operationStart=performance.now();
   let result;
   try {
     if(!['start','status','write-check-result'].includes(o.command))await requireOpen(o.dir);
@@ -997,8 +1037,8 @@ async function execute(o){
   } catch(error){
     // Save even rejected completion claims for independent review: a failed
     // finish must not silently disappear from the user-facing feedback ZIP.
-    if(o.command!=='start'&&['finish','gate','impact','oracle','discover','exec','run'].includes(o.command)){
-      try {const m=await loaded(o.dir);if(!m.final){await timeline(o.dir,{type:'operation-rejected',command:o.command,summary:`${error.code??'ERROR'}: ${errText(error)}`});await refresh(o.dir);}}catch{/* preserve original exception */}
+    if(!o.flags['check-only']&&o.command!=='start'&&['finish','gate','impact','oracle','discover','exec','run'].includes(o.command)){
+      try {const m=await loaded(o.dir);if(!m.final){await timeline(o.dir,{type:'operation-rejected',command:o.command,gate:o.flags.gate,code:error.code??'ERROR',durationMs:Math.round(performance.now()-operationStart),summary:`${error.code??'ERROR'}: ${errText(error)}`});await refresh(o.dir);}}catch{/* preserve original exception */}
     }
     throw error;
   }

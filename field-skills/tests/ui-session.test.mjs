@@ -63,7 +63,7 @@ test('managed exec shares one MCP, captures both snapshots and rejects competing
 });
 
 test('benchmark checks a required selector and binds the profile to the serial',async t=>{
-  const {run,exec,path,read}=await setup(t);
+  const {run,exec,path,read,journal}=await setup(t);
   const result=await run('th-ui.mjs','benchmark','--device','FAKE123','--id','title','--samples','1','--output','profile.json');
   assert.equal(result.recommended,'android-cli',JSON.stringify(result));
   assert.equal(result.results.length,3);
@@ -82,6 +82,10 @@ test('benchmark checks a required selector and binds the profile to the serial',
   await writeFile(path('profile.json'),JSON.stringify({...result,device:'OTHER'}));
   const wrong=await exec('auto','touch should-not-run','--ui-profile','profile.json');
   assert.equal(wrong.failure.code,'UI_PREFLIGHT_FAILED');
+  await journal('export');
+  const summary=JSON.parse((await invoke('unzip',['-p',path('journal/feedback.zip'),'metrics.json'])).stdout).benchmark;
+  assert.equal(summary.recommended,'android-cli');
+  assert.doesNotMatch(JSON.stringify(summary),/FAKE123|title|error|sampleKey/);
   await assert.rejects(read('should-not-run'),{code:'ENOENT'});
 });
 

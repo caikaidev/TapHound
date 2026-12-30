@@ -454,3 +454,51 @@ test('exec rejects invalid assertion shapes, missing files and mismatched observ
     if(kind==='mismatch')assert.match(run.failure.message,/measurements/);
   }
 }));
+
+test('task-scoped Gradle batches check all reports before PASS and gate consumes saved copies',()=>sandbox(async base=>{
+  const {fb,impactFile}=await fixture(base);
+  const preview=call(base,['impact','--dir',fb,'--file',impactFile,'--check-only']);
+  assert.equal(preview.status,'valid');
+  const rows=['a','b','a'].map(task=>({task:':'+task+':test',classes:['demo.'+task]}));
+  await writeFile(join(base,'tasks.json'),JSON.stringify(rows));
+  await writeFile(join(base,'gradlew'),`#!/bin/sh
+set -e
+for m in a b; do
+  mkdir -p "$m/build/test-results/test"
+  echo "<testsuite name='demo.$m' tests='1'/>" > "$m/build/test-results/test/TEST-demo.$m.xml"
+done
+`,{mode:0o700});
+  const args=['exec','--dir',fb,'--gradle-tests','tasks.json'];
+  const check=call(base,[...args,'--check-only']);
+  assert.equal(check.exit,0);
+  assert.deepEqual(check.command,['./gradlew',':a:test','--rerun','--tests','demo.a',':b:test','--rerun','--tests','demo.b']);
+  const r=call(base,args);
+  assert.equal(r.testTotals?.passed,2,JSON.stringify(r));
+  assert.equal(r.attempt,'001');
+  await rm(join(base,'a','build'),{recursive:true});
+  const selected=['--attempt','001','--test','unit1'];
+  assert.equal(gate(base,fb,'existing-tests',[...selected,'--check-only']).status,'valid');
+  await assert.rejects(readFile(join(fb,'gates','existing-tests.json')),{code:'ENOENT'});
+  assert.equal(gate(base,fb,'existing-tests',selected).reports.length,2);
+  await writeFile(join(base,'gradlew'),'#!/bin/sh\nexit 0\n');
+  assert.equal(call(base,args).failure.code,'TEST_REPORT_MISSING');
+  const xml='b/build/test-results/test/TEST-demo.b.xml';
+  const stale=call(base,['exec','--dir',fb,'--test-report',xml,'--',process.execPath,'--version']);
+  assert.equal(stale.failure.code,'TEST_REPORT_STALE');
+}));
+
+test('pipeline failure and missing declared observations cannot silently pass',()=>sandbox(async base=>{
+  const {fb}=await fixture(base);
+  const exec=(...args)=>call(base,['exec','--dir',fb,...args]);
+  assert.equal(exec('--','bash','-c','exit 9 | tail -4').exitCode,9);
+  assert.equal(exec('--','sh','-c','false | tail -4').code,'UNSAFE_PIPELINE');
+  assert.equal(exec('--','sh','-c',`echo 'Hello|World' || false`).exit,0);
+  assert.equal(exec('--scenario','B','--',process.execPath,'--version').failure.code,'GATE_SCENARIO_EVIDENCE');
+  const before=await readFile(join(fb,'timeline.jsonl'),'utf8');
+  assert.equal(gate(base,fb,'target',['--attempt','001','--check-only']).code,'GATE_ATTEMPT_FAILED');
+  assert.equal(await readFile(join(fb,'timeline.jsonl'),'utf8'),before);
+  gate(base,fb,'target',['--attempt','001']);
+  const metrics=JSON.parse(await readFile(join(fb,'metrics.json')));
+  assert.equal(metrics.gateFailures.count,1);
+  assert.equal(metrics.gateFailures.byCode.GATE_ATTEMPT_FAILED,1);
+}));

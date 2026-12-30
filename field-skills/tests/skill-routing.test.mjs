@@ -9,7 +9,6 @@ const root=dirname(dirname(fileURLToPath(import.meta.url)));
 const cases=[
   ['tap-check', ['验收','Android','change'], ['tap-fix','taphound-flash']],
   ['tap-fix', ['Crash','复现','bug'], ['tap-check','taphound-flash']],
-  ['taphound-flash', ['冒烟','ADB','tap-check'], []],
 ];
 describe('copy-ready skill routing',()=>{
   for(const [name,positive] of cases)it(`${name} has matching frontmatter and exact directory`, async()=>{
@@ -18,12 +17,14 @@ describe('copy-ready skill routing',()=>{
     assert.match(file,/description:\s*>-/);
     assert.ok(positive.every(w=>file.includes(w)),`${name}: missing routing context`);
   });
-  it('uses sibling Flash relative scripts and requires journal',async()=>{
+  it('embeds the runtime and does not expose a third Field Skill',async()=>{
     for(const name of ['tap-check','tap-fix']){
       const doc=await readFile(join(root,name,'SKILL.md'),'utf8');
-      assert.match(doc,/\.\.\/taphound-flash\/scripts\/feedback\.mjs/);
+      assert.doesNotMatch(doc,/\.\.\/taphound-flash\//);
+      assert.match(doc,/\.\/taphound-flash\/scripts\/feedback\.mjs/);
       assert.match(doc,/feedback\.zip/);
     }
+    await assert.rejects(access(join(root,'taphound-flash','SKILL.md')),{code:'ENOENT'});
     await access(join(root,'taphound-flash','scripts','feedback.mjs'));
     await access(join(root,'taphound-flash','scripts','field-runner.mjs'));
   });

@@ -42,11 +42,11 @@ try {
   const cli = join(temp, "package", "dist", "cli", "main.js");
   const fieldProject = join(temp, "field-project");
   const first = await init(cli, fieldProject, []);
-  if (first.status !== "installed" || first.skills.length !== 3) {
-    throw Error("Expected three default Field Skills");
+  if (first.status !== "installed" || first.skills.length !== 2) {
+    throw Error("Expected two default Field Skills");
   }
-  for (const name of ["tap-check", "tap-fix", "taphound-flash"]) await assertSkill(fieldProject, name);
-  const journal = join(fieldProject, ".agents", "skills", "taphound-flash", "scripts", "feedback.mjs");
+  for (const name of ["tap-check", "tap-fix"]) await assertSkill(fieldProject, name);
+  const journal = join(fieldProject, ".agents", "skills", "tap-check", "taphound-flash", "scripts", "feedback.mjs");
   const caseDir = join(fieldProject, ".taphound", "feedback", "packed-smoke");
   const review = join(fieldProject, "review.md");
   await writeFile(review, "Verify the change.");

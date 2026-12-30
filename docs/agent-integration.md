@@ -35,7 +35,7 @@ JSON exitCode == process exit code
 - Non-JSON (human) mode writes summaries to **stdout** and errors to
   **stderr**, and sets the same exit code.
 
-`taphound init --agent <ids>` installs the three default Field Skills from
+`taphound init --agent <ids>` installs the two default Field Skills from
 `field-skills/`, while `--profile legacy` installs six original Skills from
 `assets/skills/` (see [Workflow Skills](workflow-skills.md)); `generation observe`/`step` drive one
 deterministic generation session. bridge steps use External Flows; an escaped package that
@@ -123,7 +123,7 @@ can escalate `pass`/`inconclusive` to `needsReview`.
 
 ## Shipped Skills
 
-The default profile installs `tap-check`, `tap-fix`, and `taphound-flash`
+The default profile installs `tap-check` and `tap-fix`
 from `field-skills/`. The table below lists the original six
 **legacy-profile** Skills for optional deterministic workflows.
 

@@ -7,11 +7,14 @@ if (!Array.isArray(packages) || packages.length !== 1) {
   throw new Error("Expected one npm pack --dry-run --json result");
 }
 const entries = new Set(packages[0].files.map((item) => item.path));
-for (const name of ["tap-check", "tap-fix", "taphound-flash"]) {
+for (const name of ["tap-check", "tap-fix"]) {
   const skillMd = "field-skills/" + name + "/SKILL.md";
   if (!entries.has(skillMd)) throw new Error("Missing published Skill " + skillMd);
 }
+if (entries.has("field-skills/taphound-flash/SKILL.md")) throw Error("Embedded runtime must not register a Skill");
 for (const required of [
+  "field-skills/taphound-flash/FLASH.md",
+  "field-skills/taphound-flash/scripts/gradle-tests.mjs",
   "field-skills/taphound-flash/scripts/feedback.mjs",
   "field-skills/taphound-flash/scripts/archive-writer.mjs",
   "field-skills/taphound-flash/scripts/journal-transaction.mjs",
@@ -36,4 +39,4 @@ for (const required of [
 if ([...entries].some((entry) => entry.startsWith("field-skills/tests/"))) {
   throw new Error("Synthetic Field Skills tests must not ship to npm consumers");
 }
-process.stdout.write("npm pack includes the three Field Skills and executable CLI\n");
+process.stdout.write("npm pack includes the two Field Skills and executable CLI\n");

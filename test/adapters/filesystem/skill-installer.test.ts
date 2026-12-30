@@ -230,10 +230,10 @@ describe("FileSystemSkillInstaller", () => {
 });
 
 describe("Field Skills installer integration", () => {
-  it("discovers only three default Field Skills", async () => {
+  it("discovers only two default Field Skills", async () => {
     const installer = new FileSystemSkillInstaller();
     expect(await installer.listSkillNames("field")).toEqual([
-      "tap-check", "tap-fix", "taphound-flash"
+      "tap-check", "tap-fix"
     ]);
   });
 
@@ -241,7 +241,7 @@ describe("Field Skills installer integration", () => {
     const installer = new FileSystemSkillInstaller();
     const root = await mkdtemp(join(tmpdir(), "taphound-field-install-"));
     try {
-      const names = ["tap-check", "tap-fix", "taphound-flash"];
+      const names = ["tap-check", "tap-fix"];
       const targets = names.map((name) => join(root, ".agents", "skills", name));
       await installer.checkConflicts("field", targets);
       for (const name of names) {
@@ -251,7 +251,7 @@ describe("Field Skills installer integration", () => {
         const [frontmatter] = document.split(/\r?\n---(?:\r?\n|$)/, 1);
         expect(frontmatter, name).toMatch(/^ {2}version: "3\.22-copy-ready"\r?$/m);
       }
-      expect(await readFile(join(root, ".agents", "skills", "taphound-flash", "scripts", "feedback.mjs"), "utf8"))
+      expect(await readFile(join(root, ".agents", "skills", "tap-check", "taphound-flash", "scripts", "feedback.mjs"), "utf8"))
         .toContain("feedback");
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -290,7 +290,7 @@ describe("Field Skills installer integration", () => {
       await fs.mkdir(old, { recursive: true });
       await fs.writeFile(join(old, "SKILL.md"), "name: taphound-verify-change");
       await expect(installer.checkConflicts("field", [
-        join(skillsRoot, "tap-check"), join(skillsRoot, "tap-fix"), join(skillsRoot, "taphound-flash")
+        join(skillsRoot, "tap-check"), join(skillsRoot, "tap-fix")
       ])).rejects.toThrow("Move conflicting Skill directories");
       await expect(readdir(join(skillsRoot, "tap-check"))).rejects.toThrow();
     } finally {

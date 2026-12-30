@@ -35,3 +35,20 @@ export function savePerformance(id,report){
   if(!/^[a-f0-9-]{36}$/.test(id))throw Error('Invalid run ID');
   return save(join(home,'performance',id+'.json'),report);
 }
+
+// Export only bounded metrics, never serials, raw selectors, errors or paths.
+export async function benchmarkSummary(device){
+  if(!device)return;
+  try{
+    const data=JSON.parse(await readFile(profilePath(device),'utf8'));
+    if(data.device!==device||data.readerRevision!==readerRevision)return;
+    const backends=['adb','android-cli','mobile-mcp'];
+    const ms=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+    return {recommended:backends.includes(data.recommended)?data.recommended:null,
+      results:backends.flatMap(backend=>{
+        const row=data.results.find(x=>x.backend===backend);
+        return row?[{backend,eligible:row.eligible===true,coldMs:ms(row.coldMs),medianMs:ms(row.medianMs),
+          samples:Array.isArray(row.samplesMs)?row.samplesMs.length:0}]:[];
+      })};
+  }catch{return undefined;}
+}

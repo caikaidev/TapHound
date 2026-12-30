@@ -17,11 +17,11 @@ function metadata(bytes,key){
 export async function runtimeContext(scripts,skill,skillDir){
   const flashRoot=join(scripts,'..');
   // Standalone packages keep just one discoverable SKILL.md, at their root.
-  const embedded=await optionalDocument(join(flashRoot,'FLASH.md'));
-  const flashFile=embedded??await optionalDocument(join(flashRoot,'SKILL.md'));
+  const flashFile=await optionalDocument(join(flashRoot,'FLASH.md'));
+  const embedded=await optionalDocument(join(flashRoot,'..','SKILL.md'));
   const root=embedded?join(flashRoot,'..'):skillDir?resolve(skillDir):join(flashRoot,'..',skill);
   if(embedded&&skillDir)throw Object.assign(Error('Standalone packages use their own SKILL.md. Omit --skill-dir.'),{code:'USAGE'});
-  const skillFile=await optionalDocument(join(root,'SKILL.md'));
+  const skillFile=embedded??await optionalDocument(join(root,'SKILL.md'));
   const layout=embedded?'standalone':skillDir?'explicit':'siblings';
   const identity={layout,skillName:metadata(skillFile,'name'),flashName:metadata(flashFile,'name'),
     flashSha256:flashFile?sha(flashFile):null,...(skillDir?{skillDir:root}:{})};

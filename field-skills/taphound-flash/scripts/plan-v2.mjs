@@ -3,7 +3,7 @@ import {waitForForeground} from './ui-observation.mjs';
 // Compile the complete plan before probing a device. Keep indices stable for
 // Logcat windows, regression mappings and RED/GREEN comparison.
 import {validateTarget} from './ui-locator.mjs';
-import {basicText,deviceSession,requireAppFrame} from './device-session.mjs';
+import {basicText,deviceSession} from './device-session.mjs';
 import {chooseReader,backends} from './ui-backends.mjs';
 import {adb,launchApp} from './app-launch.mjs';
 import {writeFile} from 'node:fs/promises';
@@ -96,7 +96,6 @@ export async function openPlanSession(plan,opts,serial,activity){
     get kind(){return reader?.kind??kind;},
     get stats(){return session?.stats;},
     close:()=>reader?.close(),
-    elements:async()=>requireAppFrame(await reader.read(10000),pkg),
     async start(){
       await launchApp(serial,plan,launch);
       if(!reader)await connect();
@@ -126,7 +125,10 @@ export async function openPlanSession(plan,opts,serial,activity){
         }
         if(isMutation(step.action)||step.absent)await waitForForeground(readActivity,remaining());
         let result;
-        try { result=await perform(command(step,remaining()),dispatch); }
+        const budget=remaining();
+        if(step.holdMs && budget<=step.holdMs)
+          throw Object.assign(Error('Insufficient observation time for holdMs after foreground check'),{code:'EXPECT_HOLD_UNVERIFIED'});
+        try { result=await perform(command(step,budget),dispatch,deadline); }
         catch(error){
           if(error.code==='TARGET_NOT_FOUND'&&['expect','waitAll'].includes(step.action))error.code='EXPECT_FAILED';
           throw error;

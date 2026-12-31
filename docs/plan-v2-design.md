@@ -59,6 +59,18 @@ Agent 负责说明要做什么、预期从哪里来、需要保护哪些其他�
 
 `tap-fix` 的 RED 必须是改代码前复现的原缺陷。GREEN 重用相同冻结计划和预期，保留前后 APK 身份。环境问题、断言歧义和无法观测属于验证缺口。发现期望本身有误时重新建立证据链。目标与回归分开执行，既有单测要有本次有效的机器报告。
 
+### 启动与观测失败如何交接
+
+| 现场证据 | field-runner 结果 | 后续操作 |
+|---|---|---|
+| 冷启动后已观测到进程，再确认进程消失 | `APP_CRASHED`，failed，退出 1 | 核对崩溃与原缺陷一致后才能登记 RED |
+| current 模式进入时未运行 | `APP_NOT_RUNNING`，error，退出 3 | 恢复起始页面或改用冷启动 |
+| 冷启动始终没看到进程，或无法核实进程 | `UI_OBSERVATION_UNAVAILABLE` 或 `CRASH_CHECK_UNAVAILABLE`，inconclusive，退出 4 | 核实启动方式和设备连接，不能认定闪退 |
+| 前台检查挤占持续采样预算、dump 空帧或读取失败 | `EXPECT_HOLD_UNVERIFIED` 或 `UI_OBSERVATION_UNAVAILABLE`，inconclusive，退出 4 | 查看 ui-steps.jsonl 的读取次数和耗时，再调整 timeoutMs |
+| ADB 滑动、返回或文本输入未确认 | `INPUT_DISPATCH_UNCONFIRMED`，inconclusive，退出 4 | 核实设备状态，避免重复输入 |
+
+`newSinceAction` 对 type、back、swipe 的前置读屏计入动作的超时预算和读取统计。点击沿用定位时的同一帧。被拦截的点击没有 dispatchedAtMs。已尝试派发但未确认的操作保留派发时间，该时间不能证明业务成功。
+
 ## 扩展检查单
 
 新增动作先决定它是否改变设备，再同步更新计划校验、能力选择、派发时间、新鲜度、日志窗口和失败分类。新增断言还需检查场景映射、包过滤及步骤索引。至少覆盖成功、业务不满足、读取不可用、动作未派发四条路径。可选操作还应测试跳过及多义命中。优先扩展 [会话测试](../field-skills/tests/ui-session.test.mjs)、[日志测试](../field-skills/tests/logcat-evidence.test.mjs) 和 [门禁测试](../field-skills/tests/regression-gates.test.mjs)。

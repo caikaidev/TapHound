@@ -197,14 +197,15 @@ async function runUi(runner, opts, plan, probed) {
       let stepError, tap, observation, proof, dispatchedAtMs;
       try {
         const timeoutMs = step.timeoutMs ?? plan.timeoutMs ?? 10000;
-        const dispatch = (send,nodes) => freshness.dispatch(index,send,nodes,time=>{dispatchedAtMs=time;});
+        const dispatch = (send,nodes,readFrame) => freshness.dispatch(index,send,nodes,time=>{dispatchedAtMs=time;},readFrame);
         if (runner.execute) {
           proof = freshness.evidenceFor(index);
           ({tap, observation} = await runner.execute(step,index,timeoutMs,dispatch));
         }
         else if (step.action === 'tap') {
           const {match} = await waitForTarget(ms => find(runner,step.target,ms),step.target,false,timeoutMs);
-          tap = await dispatch(() => runner.tap(match),match.nodes);
+          tap = runner.kind==='mobile-mcp' ? await runner.tap(match,dispatch)
+            : await dispatch(() => runner.tap(match),match.nodes);
         }
         else if (step.action === 'type') await runner.type(step.text,dispatch);
         else if (step.action === 'back') await dispatch(runner.back);
@@ -276,9 +277,11 @@ async function runUi(runner, opts, plan, probed) {
       evidence.crashLog = 'crash.log';
     } catch (error) { evidence.crashError = message(error); }
   }
-  const status = failure
-    ? (failure.stepIndex === null ? (failure.code==='UI_OBSERVATION_UNAVAILABLE'?'inconclusive':'error') : steps.at(-1).status)
-    : (evidence.screenshot ? 'passed' : 'error');
+  let status = evidence.screenshot ? 'passed' : 'error';
+  if (failure) {
+    status = stepFailureStatus(failure.code);
+    if (failure.stepIndex === null && status !== 'inconclusive' && failure.code !== 'APP_CRASHED') status = 'error';
+  }
   return {
     schemaVersion: 1, status, backend: runner.kind,
     device: runner.device, startedAt, finishedAt: new Date().toISOString(),

@@ -22,6 +22,8 @@ gh pr checks 29
 | [PR #28](https://github.com/caikaidev/TapHound/pull/28) 合并提交 `cf1441c`，Field 3.22 | 双独立包、受管会话、Android CLI 窗口读取、按任务重跑 Gradle、计时和上传分片 | 可用于对照的旧版本，不能当作已测的新性能基准 |
 | [PR #29](https://github.com/caikaidev/TapHound/pull/29) 代码提交 `a42e094`，分支 `codex/skills-plan-v2`，Field 3.23 | Plan v2、共享设备操作、可选点击、同屏断言、中文输入选择、按断言标记回归、前台重试和日志派发窗口。211 项 Field 测试通过，[该提交 CI](https://github.com/caikaidev/TapHound/actions/runs/52779246019) 通过 | 写入本记录时 PR 尚未合并。后续以实时 PR 状态为准。两个独立包只在模拟后端跑通过 7 步邮件草稿示例 |
 
+PR #29 第二轮复审修复覆盖启动闪退 RED、持续采样预算、dump 异常、被拦截点击和 ADB 输入未确认。详见 [失败分类表](plan-v2-design.md)。真机对照时额外核对启动进程、首次前台切换耗时、Compose 点击能力和 /data/local/tmp 的 dump 权限。
+
 上述是代码基线，文档提交可能在它之后。不要用旧 CI 代表新提交。仓库中的 `docs/v3.7-revision-plan.md` 是历史设计，旧版 Journey 工作流也不决定当前 Field 默认入口。
 
 ## 当前优先级与完成条件

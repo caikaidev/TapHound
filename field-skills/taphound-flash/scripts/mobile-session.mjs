@@ -82,8 +82,11 @@ export async function openMobile(opts, plan, adbSerial, adbActivity) {
       kind: 'mobile-mcp', device: serial, crashSerial, initialElements, close: () => client.close(),
       start: async () => { await client.tool('mobile_terminate_app', { device: serial, packageName: plan.packageName }).catch(() => undefined); await client.tool('mobile_launch_app', { device: serial, packageName: plan.packageName }); },
       elements: async ms => parseMcpElements(await readElements(ms)),
-      tap: hit => dispatchTap(coordinateTap(hit,{requireClickable:false,flat:true}),
-        ({point}) => client.tool('mobile_click_on_screen_at_coordinates', { device:serial, ...point })),
+      tap: (hit,dispatch) => {
+        const tap=coordinateTap(hit,{requireClickable:false,flat:true});
+        return dispatch(()=>dispatchTap(tap,
+          ({point}) => client.tool('mobile_click_on_screen_at_coordinates', { device:serial, ...point })),hit.nodes);
+      },
       type: (text,dispatch) => dispatch(() => client.tool('mobile_type_keys', { device: serial, text, submit: false })),
       back: async () => client.tool('mobile_press_button', { device: serial, button: 'BACK' }),
       activity: ms => adbActivity(crashSerial, plan.packageName,ms),

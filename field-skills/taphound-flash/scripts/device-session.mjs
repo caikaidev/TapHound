@@ -40,9 +40,12 @@ export const basicText = value => /^[a-zA-Z0-9_.@ +:-]+$/.test(value);
 
 async function perform(reader,pkg,action,v,stats,read,dispatch){
   const timeout=integer(v.timeout??10000,1,120000);
+  if(v.hold!==undefined&&['exists','tap-if-present'].includes(action))throw Error('--hold requires a polling operation');
   if(v.targets!==undefined&&action!=='wait-all')throw Error('--targets requires wait-all');
   const input=(...a)=>adb(reader.device,['shell','input',...a],
-    a[0]==='swipe'?Math.max(timeout,Number(a.at(-1))+5000):undefined);
+    a[0]==='swipe'?Math.max(timeout,Number(a.at(-1))+5000):undefined).catch(cause=>{
+      throw Object.assign(Error('ADB input was not confirmed',{cause}),{code:'INPUT_DISPATCH_UNCONFIRMED'});
+    });
   if(action==='wait-all'){
     if(Object.keys(v).some(k=>!['targets','timeout','hold'].includes(k)))throw Error('Unexpected wait-all option');
     const targets=Array.isArray(v.targets)?v.targets:JSON.parse(v.targets??'null');
@@ -69,7 +72,8 @@ async function perform(reader,pkg,action,v,stats,read,dispatch){
       if(!/Window #\d+|Window\{/.test(raw))throw Error('Window inventory unavailable');
       return {lines:raw.split('\n').filter(l=>filter?filter.test(l):/Window #|mCurrentFocus|ty=/.test(l))};
     }
-    const elements=(await read(timeout)).filter(n=>n.visible!==false&&
+    const nodes=await readBeforeDeadline((ms,signal)=>observeUi(()=>read(ms,signal)),performance.now()+timeout);
+    const elements=nodes.filter(n=>n.visible!==false&&
       (!v['id-prefix']||String(n.id??'').startsWith(v['id-prefix']))&&
       (!filter||[n.id,n.text,n.desc].some(x=>x&&filter.test(x)))).map(compact);
     return {elements,matchedCount:elements.length};
@@ -113,7 +117,7 @@ async function perform(reader,pkg,action,v,stats,read,dispatch){
     match=result.match;
     if(action==='wait')return {element:compact(match.element),observation:result.observation};
   }
-  if(action==='tap'&&reader.mobile)return {tap:await dispatch(()=>reader.mobile.tap(match),match.nodes)};
+  if(action==='tap'&&reader.mobile)return {tap:await reader.mobile.tap(match,dispatch)};
   const tap=coordinateTap(match,{requireClickable:action==='tap'&&reader.kind!=='mobile-mcp',flat:!!reader.mobile});
   const {x,y}=tap.point;
   const p=[String(x),String(y)];
@@ -136,8 +140,11 @@ export function deviceSession(reader,pkg,evidenceDir){
       };
       try{
         step.action=action;
-        const performCommand=({action:name,values},dispatch=send=>send())=>
-          perform(reader,pkg,name,values,step,read,dispatch);
+        const performCommand=({action:name,values},dispatch=send=>send(),deadline)=>{
+          // Lazily sample only when freshness needs a frame and no hit supplied one.
+          const readFrame=()=>readBeforeDeadline((ms,signal)=>observeUi(()=>read(ms,signal)),deadline);
+          return perform(reader,pkg,name,values,step,read,(send,nodes)=>dispatch(send,nodes,readFrame));
+        };
         const data=await work(performCommand);
         if(data.skipped)step.skipped=true;
         return data;

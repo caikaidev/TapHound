@@ -30,14 +30,14 @@ export function createActionFreshness(steps, {packageName, readNodes, find}) {
   return {
     // Called after any target polling/handle acquisition and before sending input.
     // Coordinate hits already carry the exact layout used to choose the point.
-    async dispatch(index, send, hitNodes, recordDispatch) {
+    async dispatch(index, send, hitNodes, recordDispatch, readFrame = readNodes) {
       const inject=()=>{
         recordDispatch?.(Date.now());
         return send();
       };
       const checks = byAction.get(index);
       if (!checks) return inject();
-      const nodes = hitNodes ?? await readNodes?.();
+      const nodes = hitNodes ?? await readFrame?.();
       for (const check of checks) {
         const target = steps[check].target;
         const matches = nodes === undefined ? await find(target) : selectMatches(nodes,target,packageName);

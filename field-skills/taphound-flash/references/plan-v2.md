@@ -26,3 +26,5 @@ node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" -
 - 正向 expect 使用 newSinceAction 时，锚点必须是必定执行的操作。应在保存后先验证新结果，再处理可选提示。如果最近的操作是 tapIfPresent，预检会拒绝这条断言。
 - Logcat 变更动作窗口从实际派发开始。跳过的 tapIfPresent 没有派发时间，以它为起点的检查会标记为 notRun，无法支持通过结论。
 - Android CLI 和 ADB 的 tap 要求目标或祖先可点击。Compose 或自定义视图未暴露 CLICKABLE 时，检查布局并选择真实可点击的控件。不要用猜测坐标绕过 NOT_CLICKABLE。
+- current 模式下 APP_NOT_RUNNING 表示起始条件不满足。只有冷启动后观测到进程再消失，才可据此判断启动闪退。无法核实进程或 dump 读取失败时，先排查设备和观测条件。
+- timeoutMs 需覆盖前台检查、前置读屏和持续采样。剩余时间不足以验证 holdMs 时返回 EXPECT_HOLD_UNVERIFIED。点击被拦截时没有派发时间。遇到 INPUT_DISPATCH_UNCONFIRMED 或 TAP_DISPATCH_UNCONFIRMED 时先核实实际结果，禁止直接重复发送。

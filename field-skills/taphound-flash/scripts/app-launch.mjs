@@ -27,12 +27,13 @@ async function currentActivity(serial,pkg,signal) {
   const output=await adb(['-s',serial,'shell','dumpsys','activity','activities'],6000,false,signal);
   return defaultDisplayActivity(output,pkg);
 }
-export async function requireAppProcess(serial,pkg,signal) {
+export async function requireAppProcess(serial,pkg,signal,current=false) {
   const state = await appProcessState(serial,pkg,signal);
+  if (current && state === 'missing') throw fail('APP_NOT_RUNNING', `Current mode requires a running app: ${pkg}`);
   if (state === 'missing') throw fail('APP_CRASHED', `App ${pkg} process terminated`);
   if (state === 'unknown') throw fail('CRASH_CHECK_UNAVAILABLE', `ADB could not verify process ${pkg}`);
 }
-export async function waitActivity(serial,pkg,expect,timeoutMs) {
+export async function waitActivity(serial,pkg,expect,timeoutMs,{starting=false}={}) {
   const deadline = performance.now() + timeoutMs;
   const expected = activityName(expect, pkg);
   // A launcher intent (including the non-exported Activity fallback) has no fixed Activity.
@@ -52,8 +53,8 @@ export async function waitActivity(serial,pkg,expect,timeoutMs) {
       // A timed-out final poll supplies no new foreground sample. Preserve the
       // last launcher diagnostic without ever accepting a late match.
       if (launcher && timeoutError && error.code === 'UI_OBSERVATION_UNAVAILABLE') throw timeoutError;
-      if (launcher && !observedProcess && error.code === 'APP_CRASHED') {
-        timeoutError = fail('ACTIVITY_UNAVAILABLE', `No process observed for ${pkg} after launcher start`);
+      if ((launcher || starting) && !observedProcess && error.code === 'APP_CRASHED') {
+        timeoutError = fail('ACTIVITY_UNAVAILABLE', `No process observed for ${pkg} after launch`);
       } else if (error.code === 'ACTIVITY_UNAVAILABLE' || error.code === 'ADB_FAILED') {
         timeoutError = launcher ? error : fail('UI_OBSERVATION_UNAVAILABLE', error.message);
       } else if (launcher && error.code === 'LEFT_APP') {
@@ -73,7 +74,7 @@ export async function waitActivity(serial,pkg,expect,timeoutMs) {
 
 export async function launchApp(serial,plan,evidence){
     if(plan.launchMode==='current'){
-      await requireAppProcess(serial,plan.packageName);
+      await requireAppProcess(serial,plan.packageName,undefined,true);
       await waitForForeground((_ms,signal)=>currentActivity(serial,plan.packageName,signal),
         plan.launchTimeoutMs??plan.timeoutMs??10000);
       return;
@@ -93,7 +94,7 @@ export async function launchApp(serial,plan,evidence){
     }
     if(!startupActivity)await adb(['-s',serial,'shell','monkey','-p',plan.packageName,'-c','android.intent.category.LAUNCHER','1'],15000);
     try{
-      await waitActivity(serial,plan.packageName,startupActivity,plan.launchTimeoutMs??30000);
+      await waitActivity(serial,plan.packageName,startupActivity,plan.launchTimeoutMs??30000,{starting:plan.version===2});
     }catch(error){
       if(plan.version===2&&['ACTIVITY_UNAVAILABLE','ADB_FAILED'].includes(error.code))
         error.code='UI_OBSERVATION_UNAVAILABLE';

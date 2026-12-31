@@ -26,7 +26,10 @@ echo '[{"window-title":"","package":"dev.taphound.demo","type":"APPLICATION","bo
   const run=async(file,...args)=>{
     const r=await invoke(process.execPath,[join(scripts,file),...args],{cwd,env,timeout:25000})
       .catch(e=>{if(!e.stdout)throw e;return e;});
-    return JSON.parse(r.stdout);
+    const result=JSON.parse(r.stdout);
+    if(file==='field-runner.mjs' && args[0]==='run')
+      assert.equal(r.code??0,({passed:0,failed:1,inconclusive:4,error:3})[result.status],r.stdout);
+    return result;
   };
   const journal=(cmd,...args)=>run('feedback.mjs',cmd,'--dir','journal',...args);
   const exec=(backend,command,...args)=>journal('exec','--package','dev.taphound.demo','--ui-backend',backend,...args,'--','sh','-ec',command);
@@ -382,6 +385,7 @@ test('Plan v2 refuses foreign-only frames for both positive assertions and pre-i
     assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
     assert.equal(r.failure.code,'UI_OBSERVATION_UNAVAILABLE');
     assert.doesNotMatch(await ctx.read('adb.log'),/"input"/);
+    if(steps[0].action==='type')assert.equal(JSON.parse(await ctx.read('out/ui-steps.jsonl')).reads,1);
   }
 });
 
@@ -407,12 +411,13 @@ test('Plan v2 probe does not launch and a cold run probes only after launcher or
 });
 
 test('current mode stops before input when the app is missing or behind another app',async t=>{
-  for(const code of ['APP_CRASHED','LEFT_APP']){
+  for(const code of ['APP_NOT_RUNNING','LEFT_APP']){
     const ctx=await planCase(t,[pressTitle,title]);
-    if(code==='APP_CRASHED')ctx.env.FAKE_PID_STATE='missing';
+    if(code==='APP_NOT_RUNNING')ctx.env.FAKE_PID_STATE='missing';
     else ctx.env.FAKE_ACTIVITIES=JSON.stringify([otherApp]);
     const r=await runPlan(ctx);
     assert.equal(r.failure.code,code);
+    assert.equal(r.status,'error');
     assert.doesNotMatch(await ctx.read('adb.log'),/"input"|force-stop|monkey/);
   }
 });
@@ -488,8 +493,84 @@ test('optional queries abort an over-budget read and never dispatch a late tap',
   })};
   const {record}=deviceSession(reader,'dev.taphound.demo',path('.'));
   for(const action of ['exists','tap-if-present']){
+    await assert.rejects(record(action,perform=>perform({action,values:{id:'title',hold:10}})),/--hold/);
     await assert.rejects(record(action,perform=>perform({action,values:{id:'title',timeout:40}})),
       {code:'UI_OBSERVATION_UNAVAILABLE'});
   }
   assert.equal(cancelled,2);
+});
+
+async function wrapAdb(ctx,script){
+  const original=ctx.env.ADB;
+  ctx.env.ADB=ctx.path('adb-wrapper');
+  await writeFile(ctx.env.ADB,`#!/bin/sh
+${script}
+exec "${original}" "$@"`,{mode:0o700});
+}
+
+test('Plan v2 reports insufficient hold budget after the foreground check',async t=>{
+  const ctx=await planCase(t,[title,{action:'expect',target:{text:'Error'},absent:true,timeoutMs:3000,holdMs:2999}]);
+  await wrapAdb(ctx,'if [ "$4" = dumpsys ]; then sleep 0.05; fi');
+  const r=await runPlan(ctx);
+  assert.equal(r.status,'inconclusive');
+  assert.equal(r.failure.code,'EXPECT_HOLD_UNVERIFIED');
+});
+
+test('Plan v2 startup distinguishes observed process death from an unavailable check',async t=>{
+  const ctx=await planCase(t,[title],{launchMode:'launcher'});
+  ctx.env.FAKE_ACTIVITIES=JSON.stringify(['']);
+  await wrapAdb(ctx,'if [ "$4" = pidof ]; then if [ -e seen ]; then exit 1; fi; touch seen; fi');
+  const attempt=await ctx.launch('android-cli');
+  assert.equal(attempt.exitCode,1,JSON.stringify(attempt));
+  const evidence='attempts/001/evidence/field-result.json';
+  const crash=JSON.parse(await ctx.read('journal/'+evidence));
+  assert.equal(crash.failure.stepIndex,null);
+  assert.equal(crash.failure.code,'APP_CRASHED');
+  assert.equal(crash.status,'failed');
+  const event=await ctx.journal('event','--type','reproduction-confirmed','--attempt','001',
+    '--summary','Observed reported startup crash','--evidence',evidence);
+  assert.equal(event.status,'recorded',JSON.stringify(event));
+  const missing=await planCase(t,[title],{launchMode:'activity',activity:'.MainActivity',launchTimeoutMs:1000});
+  missing.env.FAKE_PID_STATE='missing';
+  const unseen=await runPlan(missing);
+  assert.equal(unseen.status,'inconclusive');
+  assert.equal(unseen.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+  for(const launchMode of ['launcher','current']){
+    const unknown=await planCase(t,[title],{launchMode});
+    unknown.env.FAKE_PID_STATE='unknown';
+    const r=await runPlan(unknown);
+    assert.equal(r.status,'inconclusive');
+    assert.equal(r.failure.code,'CRASH_CHECK_UNAVAILABLE');
+    assert.equal(r.failure.stepIndex,null);
+  }
+});
+
+test('Plan v2 empty diagnostic dump is unavailable evidence',async t=>{
+  const ctx=await planCase(t,[{action:'dump'},title]);
+  await writeFile(ctx.path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],sessionFrames:[[{text:'Hello',coordinates:{x:0,y:0,width:50,height:50}}],[]]}));
+  const r=await runPlan(ctx,'mobile-mcp');
+  assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+  assert.equal(r.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+  assert.equal(r.failure.stepIndex,0);
+});
+
+test('Plan v2 blocked MCP tap has no dispatch timestamp or click',async t=>{
+  const ctx=await planCase(t,[{action:'tap',target:{id:'result'}},title]);
+  await writeFile(ctx.path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],disabled:true}));
+  const r=await runPlan(ctx,'mobile-mcp');
+  assert.equal(r.failure.code,'TARGET_DISABLED');
+  assert.equal(r.steps[0].tap.outcome,'blocked');
+  assert.equal(r.steps[0].dispatchedAtMs,undefined);
+  assert.doesNotMatch(await ctx.read('trace'),/mobile_click/);
+});
+
+test('Plan v2 failed ADB inputs keep stable codes in both reports',async t=>{
+  for(const step of [{action:'swipe',from:[1,2],to:[3,4]},{action:'back'},{action:'type',text:'abc'}]){
+    const ctx=await planCase(t,[step,title]);
+    await wrapAdb(ctx,'if [ "$4" = input ]; then exit 1; fi');
+    const r=await runPlan(ctx);
+    assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+    assert.equal(r.failure.code,'INPUT_DISPATCH_UNCONFIRMED');
+    assert.equal(JSON.parse(await ctx.read('out/ui-steps.jsonl')).error,r.failure.code);
+  }
 });

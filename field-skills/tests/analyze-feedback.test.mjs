@@ -48,6 +48,7 @@ test('offline comparison keeps failed cases, excludes them from success medians 
   assert.equal(share.status,0,share.stderr);
   assert.equal(share.stdout,await readFile(join(dir,'share.md'),'utf8'));
   assert.match(share.stdout,/成功 0\/2，成功耗时中位数 未测/);
+  assert.ok(share.stdout.includes('全部耗时中位数 '+group.allJournalMedianMs+' ms'));
   for(const name of await readdir(dir)){
     const content=await readFile(join(dir,name),'utf8');
     assert.doesNotMatch(content,/PRIVATE_|console\.log|node_modules/);
@@ -227,6 +228,57 @@ test('share rejects invalid requests without partial output or sensitive errors'
     assert.match(result.stderr,/无法生成摘要/);
     assert.ok(!result.stderr.includes(cwd)&&!result.stderr.includes('PRIVATE_'));
   }
+  const invalid=analyze('--share=PRIVATE_INPUT',file);
+  assert.notEqual(invalid.status,0);
+  assert.equal(invalid.stdout,'');
+  assert.match(invalid.stderr,/无法生成摘要/);
+  assert.doesNotMatch(invalid.stderr,/PRIVATE_INPUT/);
   assert.notEqual(analyze('--attempt','001',file).status,0);
   assert.deepEqual((await readdir(cwd)).sort(),['first','second']);
+});
+
+test('share counts the latest assertion for every expectation, including proxy and missing evidence',async t=>{
+  const {cwd,start,run,finish,analyze}=await fixture(t);
+  start('case');
+  const expectations=['first','second'].map(id=>({id,scope:'target',when:'PRIVATE_WHEN',then:'PRIVATE_THEN '+id,
+    confidence:'supported',sources:[{kind:'requirement',ref:'PRIVATE_SOURCE'}]}));
+  await writeFile(join(cwd,'oracle.json'),JSON.stringify({version:1,expectations,uncertainties:[]}));
+  run('case','oracle','--file','oracle.json');
+  run('case','exec','--',process.execPath,'-e','console.log("PRIVATE_OUTPUT")');
+  for(const strength of ['direct','proxy']){
+    run('case','event','--type','assertion-evaluated','--expectation','first','--attempt','001',
+      '--evidence','attempts/001/stdout.txt','--status','passed','--strength',strength,'--summary','PRIVATE_SUMMARY');
+  }
+  finish('case');
+  const share=analyze('--share','case/feedback.zip');
+  assert.equal(share.status,0,share.stderr);
+  assert.match(share.stdout,/预期 2 项，缺少证据关联 2 项/);
+  assert.match(share.stdout,/direct 0，composite 0，proxy 1，未评估或未知 1/);
+  assert.match(share.stdout,/缺失预期序号 #1（proxy），#2（未评估或未知）/);
+  assert.doesNotMatch(share.stdout,/PRIVATE_|first|second/);
+});
+
+test('share suppresses invalid read counts and marks only probes of a different backend as fallbacks',async t=>{
+  const {cwd,start,run,finish,analyze}=await fixture(t);
+  for(const reads of [-1,1.5,Number.MAX_SAFE_INTEGER+1]){
+    const dir='case-'+reads;
+    start(dir);
+    run(dir,'exec','--',process.execPath,'-e','');
+    const path=join(cwd,dir,'attempts/001/attempt.json');
+    const doc=JSON.parse(await readFile(path));
+    doc.ui={backend:'adb',reads,steps:0,probes:[
+      {backend:'mobile-mcp',code:'MCP_BENCHMARK_INELIGIBLE'},
+      {backend:'mobile-mcp',code:'MCP_TIMEOUT'},
+      {backend:'adb',code:'UI_PROBE_FAILED'}
+    ]};
+    await writeFile(path,JSON.stringify(doc));
+    finish(dir);
+    for(const args of [[],['--attempt','001']]){
+      const result=analyze('--share',...args,dir+'/feedback.zip');
+      assert.equal(result.status,0,result.stderr);
+      assert.match(result.stdout,/UI 读取 未测/);
+      assert.match(result.stdout,/mobile-mcp MCP_TIMEOUT → adb/);
+      assert.doesNotMatch(result.stdout,/MCP_BENCHMARK_INELIGIBLE →|adb UI_PROBE_FAILED →/);
+    }
+  }
 });

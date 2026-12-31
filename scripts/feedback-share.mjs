@@ -8,12 +8,16 @@ const phaseNames={
 };
 
 function reads(count){
-  return count===null?'未测':count+' 次';
+  return Number.isSafeInteger(count)&&count>=0?count+' 次':'未测';
+}
+
+function phaseName(key){
+  return Object.hasOwn(phaseNames,key)?phaseNames[key]:'其他';
 }
 
 function phases(times){
   return Object.entries(times).sort((a,b)=>b[1]-a[1]).map(([key,value])=>
-    (phaseNames[key]??'其他')+' '+ms(value)).join('，');
+    phaseName(key)+' '+ms(value)).join('，');
 }
 
 function limited(rows,limit,format){
@@ -29,18 +33,22 @@ function stepLine(step){
     (step.error?' '+step.error:'')+(cost?' ('+cost+')':'')+(step.source==='summary'?' [摘要]':'');
 }
 
+function failureLabel(c,f,step=null){
+  return '#'+f.id+(step===null?'':'/'+step)+(c.status==='FIXED'&&c.reproduction.red===f.id?'（已确认复现 RED）':'');
+}
+
 function diagnostics(c,id){
   const matches=row=>!id||row.id===id;
   const failures=c.failures.filter(matches);
   const sessions=c.sessions.filter(matches);
   const steps=c.steps.filter(s=>!id||s.attempt===id);
   const probes=sessions.flatMap(s=>s.probes.map(p=>
-    '#'+s.id+' '+(p.backend??'未知')+' '+p.code+(s.fallback&&!p.warning?' → '+s.selected:'')));
+    '#'+s.id+' '+(p.backend??'未知')+' '+p.code+(s.fallback&&!p.warning&&p.backend!==s.selected?' → '+s.selected:'')));
   const errors=steps.filter(s=>s.error);
   const slow=steps.filter(s=>!s.error&&s.durationMs!==null).sort((a,b)=>b.durationMs-a.durationMs);
   const lines=[];
   if(failures.length)lines.push('未通过尝试 '+limited(failures,5,f=>
-    '#'+f.id+(f.step===null?'':'/'+f.step)+' '+f.status+' '+f.domain+' '+f.code));
+    failureLabel(c,f,f.step)+' '+f.status+' '+f.domain+' '+f.code));
   if(probes.length)lines.push('探测记录 '+limited(probes,4,p=>p));
   if(errors.length)lines.push('步骤错误 '+limited(errors,3,stepLine));
   for(const step of slow.slice(0,id?5:3))lines.push('慢步骤 '+stepLine(step));
@@ -54,7 +62,7 @@ function attemptLines(c,id){
   const failure=c.failures.find(f=>f.id===id);
   const lines=['尝试 #'+id+' · '+(failure?.status??'passed')];
   if(attempt){
-    lines.push(phaseNames[attempt.phase]+' '+ms(attempt.durationMs)+'，此前间隔 '+ms(attempt.gapBeforeMs));
+    lines.push(phaseName(attempt.phase)+' '+ms(attempt.durationMs)+'，此前间隔 '+ms(attempt.gapBeforeMs));
     const costs=Object.entries(attempt.timingsMs).map(([key,value])=>key+'='+ms(value));
     if(costs.length)lines.push('分项 '+costs.join('，'));
   }else lines.push('本次尝试缺少完整计时');
@@ -82,16 +90,18 @@ function caseLines(c){
       ' 次，失败后重复 '+t.repeatedAfterFailureCount+' 次，门禁拒绝 '+t.gateFailures.count+' 次'
   ];
   if(coverage.expected){
-    const linked=coverage.assertions.filter(a=>a.linked);
-    const strength=['direct','composite','proxy'].map(kind=>kind+' '+linked.filter(a=>a.strength===kind).length);
-    lines.push('已关联断言的证据强度（执行方声明） '+strength.join('，')+'，未知 '+linked.filter(a=>!a.strength).length);
+    const {assertions}=coverage;
+    const strength=['direct','composite','proxy',null].map(kind=>
+      (kind??'未评估或未知')+' '+assertions.filter(a=>a.strength===kind).length);
+    lines.push('各预期最后一次断言的证据强度（执行方声明） '+strength.join('，'));
+    if(coverage.missing)lines.push('缺失预期序号 '+limited(assertions.filter(a=>!a.linked),8,
+      a=>'#'+a.ordinal+'（'+(a.strength??'未评估或未知')+'）'));
   }
-  if(coverage.missing)lines.push('缺失预期序号 '+limited(coverage.assertions.filter(a=>!a.linked),8,a=>'#'+a.ordinal));
   if(c.reproduction.red)lines.push('复现 #'+c.reproduction.red+(c.reproduction.green?'，复验 #'+c.reproduction.green:''));
   if(t.attempts.length){
     lines.push('阶段 '+phases(t.phaseMs));
     const longest=t.attempts.reduce((a,b)=>a.durationMs>=b.durationMs?a:b);
-    lines.push('最长尝试 #'+longest.id+' '+phaseNames[longest.phase]+' '+ms(longest.durationMs));
+    lines.push('最长尝试 #'+longest.id+' '+phaseName(longest.phase)+' '+ms(longest.durationMs));
   }
   if(t.declaredWork.reportedMs)lines.push('间隔内已标记 '+phases(t.declaredWork.phaseMs));
   if(c.sessions.length){
@@ -115,10 +125,10 @@ export function shareReport(cases,groups,attempt){
     lines.push('共 '+cases.length+' 个案例。成功耗时只统计 PASS 和 FIXED。','');
     for(const g of groups){
       lines.push('- '+g.group+' · 成功 '+g.successful+'/'+g.cases+'，成功耗时中位数 '+ms(g.successfulJournalMedianMs)+
-        '，计时不完整 '+g.partialTimings+'，重试 '+g.retries+'，回退 '+g.fallbacks+'，平均读取 '+ms(g.meanReadMs));
+        '，全部耗时中位数 '+ms(g.allJournalMedianMs)+'，计时不完整 '+g.partialTimings+'，重试 '+g.retries+'，回退 '+g.fallbacks+'，平均读取 '+ms(g.meanReadMs));
       lines.push('  - '+Object.entries(g.statusCounts).map(([k,v])=>k+' × '+v).join('，'));
     }
-    const failures=cases.flatMap(c=>c.failures.map(f=>'案例 '+c.id+' #'+f.id+' '+f.domain+' '+f.code));
+    const failures=cases.flatMap(c=>c.failures.map(f=>'案例 '+c.id+' '+failureLabel(c,f)+' '+f.domain+' '+f.code));
     if(failures.length)lines.push('- 未通过尝试 '+limited(failures,6,f=>f));
   }
   lines.push('','仅含本地统计，分项可能重叠。业务语义和请求到答复的总耗时需另行核对。');

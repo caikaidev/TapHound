@@ -399,6 +399,7 @@ test('Plan v2 refuses to combine two different screens or tap ambiguous hints',a
     await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],sessionFrames:[[a],...frames]}));
     const r=await launch('mobile-mcp');
     assert.equal(r.failure?.code,code,JSON.stringify(r));
+    if(code==='EXPECT_FAILED')assert.match(r.hint,/frozen oracle/);
     assert.doesNotMatch(await read('trace'),/mobile_click/);
   }
 });
@@ -830,6 +831,8 @@ test('managed preflight failures retain probes and count toward target time',asy
   assert.equal(run.requestedBackend,'mobile-mcp');
   assert.equal(run.backend,null);
   assert.equal(run.probes[0].code,'ENOENT');
+  assert.deepEqual(r.probes,[{backend:'mobile-mcp',code:'ENOENT'}]);
+  assert.match(r.hint,/bound device/);
   assert.equal(run.ui.candidates[0].selected,false);
   const events=(await read('journal/timeline.jsonl')).trim().split('\n').map(JSON.parse);
   assert.equal(events.find(e=>e.type==='verification-gap').evidence,'attempts/001/attempt.json');

@@ -282,3 +282,49 @@ test('share suppresses invalid read counts and marks only probes of a different 
     }
   }
 });
+
+test('one offline pass covers several attempts, Gradle switches and case directories without exposing arguments',async t=>{
+  const {cwd,start,run,finish,analyze}=await fixture(t);
+  const dir='PRIVATE case';
+  start(dir);
+  await writeFile(join(cwd,'gradlew'),'#!/bin/sh\nexit 0\n',{mode:0o700});
+  run(dir,'exec','--phase','existing-tests','--','./gradlew',':PRIVATE:test','--rerun-tasks','--no-build-cache','--tests','PRIVATE.Test','--tests=PRIVATE.Second');
+  run(dir,'exec','--phase','regression','--',process.execPath,'-e','');
+  finish(dir);
+  const result=analyze('--share','--attempt','002,001','--attempt','002',dir);
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(result.stdout.match(/尝试 #\d+ ·/g),['尝试 #002 ·','尝试 #001 ·']);
+  assert.match(result.stdout,/既有测试 #001 .*命令 \d+ ms.*Gradle --tests 2 次，--rerun-tasks，--no-build-cache/);
+  assert.doesNotMatch(result.stdout,/PRIVATE/);
+  const summary=analyze('--share',dir);
+  assert.match(summary.stdout,/间隔 建案 → #001/);
+  assert.match(summary.stdout,/间隔 #002 → 判定/);
+  assert.match(summary.stdout,/未归因 \d+ ms（\d+\.\d%）/);
+  assert.equal(summary.stdout,analyze('--share',dir+'/feedback.zip').stdout);
+  start('other');
+  finish('other');
+  const multi=analyze('--share',dir,'other');
+  assert.match(multi.stdout,/案例 1 · tap-check/);
+  assert.match(multi.stdout,/案例 2 · tap-check/);
+  assert.match(multi.stdout,/间隔 建案 → 判定/);
+  assert.doesNotMatch(multi.stdout,/PRIVATE/);
+  assert.equal(analyze(dir).status,0);
+  const [{timing,gaps,existingTests}]=JSON.parse(await readFile(join(cwd,'analysis/timing.json')));
+  assert.equal(gaps.reduce((sum,g)=>sum+g.unattributedMs,0),timing.unattributedMs);
+  assert.deepEqual(existingTests[0].gradle,{rerunTasks:true,rerun:false,noBuildCache:true,filters:2});
+  assert.doesNotMatch(JSON.stringify(existingTests),/PRIVATE/);
+  for(const [args,message] of [
+    [['--attempt','001,999',dir],/编号不存在/],
+    [['--attempt','001,',dir],/编号为/],
+    [['PRIVATE_MISSING'],/找不到输入文件/],
+    [[''],/输入路径为空/],
+    [[dir+'\x1b[201~'],/粘贴控制符/],
+    [[dir+'^[[201~'],/粘贴控制符/]
+  ]){
+    const invalid=analyze('--share',...args);
+    assert.equal(invalid.status,1);
+    assert.match(invalid.stderr,message);
+    assert.equal(invalid.stdout,'');
+    assert.doesNotMatch(invalid.stderr,/PRIVATE/);
+  }
+});

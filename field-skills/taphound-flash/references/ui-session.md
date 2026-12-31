@@ -1,4 +1,4 @@
-# 真机操作与测速 · Field Skills 3.28
+# 真机操作与测速 · Field Skills 3.29
 
 自 3.24 起，处理新版 Android CLI 窗口树时，只在目标包的 APPLICATION 窗口里匹配业务控件。系统窗口即使与应用同包也不能证明业务状态。应用内容不可读时，缺失断言和可选点击都不能按“没有找到”处理。其他窗口仍参与点击冲突检查。用 th-ui dump 检查 windowType、windowPackage 和 pkg，结合 th-ui windows 与可见内容单独验证 Overlay。旧版仅报告 center、没有 bounds 的控件可用于查找，Field 不据此点击。
 

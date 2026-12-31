@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools, optional mobile-mcp/Appium, ADB for source-derived Logcat and APK evidence; no TapHound CLI required.
 metadata:
   author: TapHound
-  version: "3.28-copy-ready"
+  version: "3.29-copy-ready"
 ---
 
 # tap-check — acceptance AND behavior preservation
@@ -16,7 +16,9 @@ Use the bundled `./taphound-flash/scripts/feedback.mjs` for every attempt. Resol
 
 For optional environment diagnostics, run `node ./taphound-flash/scripts/doctor.mjs [--device SERIAL] [--package APP] [--json]`. It checks ADB shell access without reading the screen. A successful check provides no acceptance evidence.
 
-Start the journal before source analysis. Label attempts with --phase build, install, target-validation, existing-tests or regression. For substantial work outside attempts, pair phase-started and phase-finished events using the [journal timing guide](./taphound-flash/references/feedback-workflow.md#timing-and-diagnostics). Record retry-decision with the failed attempt and changed input. Leave unknown intervals unattributed.
+Start the journal before source analysis. If analysis starts immediately, use `start --phase source-analysis`. Mark actual changes of work with `phase --dir "$FB" --to planning`, `coding`, `diagnosis` or `review`. Use `--to stop` before waiting, running attempts or finishing. Leave unknown intervals unattributed. See [journal timing](./taphound-flash/references/feedback-workflow.md#timing-and-diagnostics).
+
+Label attempts with --phase build, install, target-validation, existing-tests or regression. On failure inspect the hint, probe codes and last screen before repeating a command. Record retry-decision with the failed attempt and changed input. Add --label retry for actual retries only. Keep intended RED/GREEN checks separate.
 
 ## Reports and project history
 
@@ -28,7 +30,7 @@ Read the [local review guide](./taphound-flash/references/case-report.md) for ca
 2. Trace the requirement through the smallest relevant source path, callers, shared state, persistence and existing tests. Register source-backed expected behavior with `oracle` before verification. Keep independent outcomes for the target and each affected flow. Record uncertainty instead of inventing expectations.
 3. Register impact including related consumers, boundary behavior, exit and re-entry and state reset. Record risks, changed and untracked files, and every participating repository. Preserve source and existing tests during acceptance.
 4. Build and install the correct variant on the bound device. Verify the requested outcome and the actual data or state change with independent evidence. A successful command or visible screen alone cannot establish full-chain behavior.
-5. Use discover and execute all relevant existing tests against final source. Prefer direct ./gradlew tasks via exec --gradle-tests on Gradle 7.6+. Keep fresh JUnit/TAP reports. Run affected regressions separately from the target. Mark each regression assertion with its scenario ID.
+5. Use discover and execute all relevant existing tests against final source. On Gradle 7.6+, batch compatible tasks and all required classes in one `exec --gradle-tests` plan. Use --check-only to inspect task-scoped --rerun. Keep the full suite when required. Keep fresh JUnit/TAP reports. Run affected regressions separately from the target. Mark each regression assertion with its scenario ID.
 6. Link each essential expectation to measured evidence with assertion-evaluated. Record target, existing-tests and regression gates. Only use NOT_APPLICABLE with supporting discovery or impact evidence. Resolve blocking risks before finish.
 
 ## Repeated regressions
@@ -44,7 +46,9 @@ Prefer [Plan v2](./taphound-flash/references/plan-v2.md). Use waitAll for simult
 ```bash
 JOURNAL="<absolute directory containing this SKILL.md>/taphound-flash/scripts/feedback.mjs"
 FB=".taphound/feedback/<unique-id>"
-node "$JOURNAL" start --dir "$FB" --skill tap-check --task "$TASK" --device "$SERIAL"
+node "$JOURNAL" start --dir "$FB" --skill tap-check --task "$TASK" --device "$SERIAL" --phase source-analysis
+# Trace source, then close the phase before waiting or running commands.
+node "$JOURNAL" phase --dir "$FB" --to stop
 # Register the oracle and prepare the APK before the device attempt.
 node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" --phase target-validation
 ```

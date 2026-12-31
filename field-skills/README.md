@@ -1,4 +1,4 @@
-# TapHound Skills v3.28 · Copy Ready
+# TapHound Skills v3.29 · Copy Ready
 
 New Android scenarios use [Plan v2](taphound-flash/references/plan-v2.md). Both ZIPs include the same runtime. Start a fresh feedback directory when upgrading.
 [真机测速与自定义脚本迁移指南](taphound-flash/references/ui-session.md) covers Mobile MCP session reuse, Android CLI layout and per-step measurements. Finish or export open work before upgrading.
@@ -53,7 +53,7 @@ Open the `report` path returned by `finish` or `status` to inspect cases, actual
 
 ## Feedback analysis
 
-Keep the final feedback.zip and export-metrics.json together. From the repository root, run `node scripts/analyze-feedback.mjs --share PATH/feedback.zip` to print a local summary. Review it before pasting it into a conversation. Add `--attempt 001` to focus on one attempt. Use `--out NEW_DIR` in place of `--share` to save the reports, including `share.md`. Keep raw archives private. See the [offline review guide](../docs/field-feedback-analysis.md) for split archives, receipts and multi-case analysis. Runtime installation requires neither this analyzer nor repository dependencies.
+Keep the final feedback.zip and export-metrics.json together. From the repository root, run `node scripts/analyze-feedback.mjs --share PATH/feedback.zip` to print a local summary. Review it before pasting it into a conversation. Pass multiple case directories to compare their largest gaps, or add `--attempt 001,003` to inspect several attempts from a single archive. Use `--out NEW_DIR` in place of `--share` to save the reports, including `share.md`. Keep raw archives private. See the [offline review guide](../docs/field-feedback-analysis.md) for split archives, receipts and multi-case analysis. Runtime installation requires neither this analyzer nor repository dependencies.
 
 ## Screenshot storage in feedback ZIPs
 

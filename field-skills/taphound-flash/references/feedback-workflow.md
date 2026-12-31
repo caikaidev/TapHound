@@ -6,7 +6,7 @@ Use [Plan v2](plan-v2.md) for device runs. Set scenario on each regression asser
 
 When an attached review requests a result, the final verification step runs the read-only [check-result.json export](check-result.md) after `finish`. Its output goes to the review folder.
 
-**Finished-case evidence is immutable (dev.16).** After a successful `finish`, every mutating command (`event`, `attach`, `impact`, `oracle`, `discover`, `run`, `exec`, `gate` and another `finish`) returns `ALREADY_FINISHED`; even rejected writes do not append to the archived timeline. `status` only reads an already finished case, without rebuilding its summary or ZIP. The final manifest captures Impact/Oracle hashes and gate fingerprints. For late discoveries or new HEAD validation, create a **new case** and note the predecessor in the new task/events; never rewrite an old case. The journal assumes local storage and a single host. Direct filesystem edits are outside these guarantees.
+**Finished-case evidence is immutable (dev.16).** After a successful `finish`, every mutating command (`phase`, `event`, `attach`, `impact`, `oracle`, `discover`, `run`, `exec`, `gate` and another `finish`) returns `ALREADY_FINISHED`; even rejected writes do not append to the archived timeline. `status` only reads an already finished case, without rebuilding its summary or ZIP. The final manifest captures Impact/Oracle hashes and gate fingerprints. For late discoveries or new HEAD validation, create a **new case** and note the predecessor in the new task/events; never rewrite an old case. The journal assumes local storage and a single host. Direct filesystem edits are outside these guarantees.
 
 **One writer per case (3.14).** A competing write returns `CASE_BUSY`. Wait for the running command to finish before retrying. The next writer can recover a dead writer's lock and roll back an interrupted finish. `finish` stages the timeline, summary and ZIP, then commits the final manifest last. If required evidence cannot fit, the case stays open. Replace the oversized evidence with a smaller valid capture, register the corresponding gate again and retry. Never edit a sealed case.
 
@@ -255,7 +255,16 @@ metrics.json contains benchmark (device-local cache summary when available) and 
 
 ## Timing and diagnostics
 
-Start before analysis. Use the same phase name at both ends of a substantial activity outside an attempt. Supported names are requirements, source-analysis, planning, preparation, coding, diagnosis and review. Use the existing journal events only when the activity actually occurs. Keep summaries free of customer data.
+Start before analysis. In 3.29, add `--phase source-analysis` to start if work begins immediately. Otherwise mark its actual start with `phase --to source-analysis`. For sequential work, a single switch closes the previous phase and opens the next at the same timestamp.
+
+```bash
+# When source analysis ends and planning starts
+node "$JOURNAL" phase --dir "$FB" --to planning
+# Before waiting for a person, running a command or finishing
+node "$JOURNAL" phase --dir "$FB" --to stop
+```
+
+A repeated switch to the active phase does nothing. A missing end stays unmatched. The journal never guesses when work stopped. For overlapping work, close concurrent phases individually with paired events before resuming switches. Use the same phase name at both ends of a substantial activity outside an attempt. Supported names are requirements, source-analysis, planning, preparation, coding, diagnosis and review. Use the existing journal events only when the activity actually occurs. Keep summaries free of customer data.
 
 ```bash
 node "$JOURNAL" event --dir "$FB" --type phase-started --phase source-analysis --summary "Trace affected handlers"

@@ -9,7 +9,8 @@ import {pruneMedia,startVideo,settleVideos} from './review-media.mjs';
 import {searchHistory,remember} from './case-history.mjs';
 import {validatePlan} from './plan-schema.mjs';
 import {checkCapabilities} from './plan-v2.mjs';
-import {timingReport,gateFailures,timingKeys} from './timing.mjs';
+import {timingReport,gateFailures,timingKeys,workPhases} from './timing.mjs';
+import {reason} from './feedback-diagnostics.mjs';
 import {gradlePlan,reportStamp,protectPipeline} from './gradle-tests.mjs';
 import {savePerformance,home} from './local-history.mjs';
 import {startSession} from './ui-session.mjs';
@@ -53,7 +54,7 @@ function fault(code, message) { return Object.assign(new Error(message), { code 
 function print(obj) { process.stdout.write(JSON.stringify(obj, null, 2) + '\n'); }
 function parse(argv) {
   const [command, ...args] = argv;
-  if (!['history','start','event','run','exec','finish','status','attach','impact','gate','discover','oracle','export','write-check-result'].includes(command)) throw fault('USAGE','Usage: feedback.mjs history|start|event|run|exec|impact|oracle|discover|gate|finish|status|attach|export|write-check-result --dir PATH [options]');
+  if (!['history','start','phase','event','run','exec','finish','status','attach','impact','gate','discover','oracle','export','write-check-result'].includes(command)) throw fault('USAGE','Usage: feedback.mjs history|start|phase|event|run|exec|impact|oracle|discover|gate|finish|status|attach|export|write-check-result --dir PATH [options]');
   const o = { command, flags: {}, positional: [], oracleFiles: [], attempts: [], scenarios: [], tests: [], reports: [], evidence: [], sources: [], symbols: [], testSourceSets: [] };
   let afterDash = false;
   for (let i=0;i<args.length;i++) {
@@ -61,6 +62,11 @@ function parse(argv) {
     if (afterDash) { o.positional.push(args[i]); continue; }
     if (!args[i].startsWith('--')) throw fault('USAGE',`Unexpected argument ${args[i]}; use -- to separate exec command`);
     const key = args[i].slice(2);
+    if(command==='phase'&&key==='to'){
+      if(o.flags.to||![...workPhases,'stop'].includes(args[i+1]))throw fault('USAGE','Use phase --to '+[...workPhases,'stop'].join('|'));
+      o.flags.to=args[++i];
+      continue;
+    }
     if (['require-crash-check','require-logcat','reinstall-if-needed','check-only'].includes(key)) { o.flags[key] = true; continue; }
     if (!['flow','query','media','gradle-tests','dir','skill','skill-dir','task','type','summary','details','file','label','plan','device','backend','ui-backend','ui-profile','status','runner','oracle-file','apk','package','attempt','evidence','gate','scenario','test','test-report','project','source','symbol','test-source-set','phase','expectation','strength','mode','review-file'].includes(key)) throw fault('USAGE',`Unknown flag: ${args[i]}`);
     const v = args[++i];
@@ -92,6 +98,8 @@ function parse(argv) {
     return o;
   }
   if (!o.flags.dir) throw fault('USAGE','--dir is required');
+  if(command==='phase'&&!o.flags.to)throw fault('USAGE','Use phase --to NAME or phase --to stop');
+  if(command==='start'&&o.flags.phase&&!workPhases.includes(o.flags.phase))throw fault('USAGE','Start with --phase '+workPhases.join('|'));
   o.dir = resolve(o.flags.dir);
   if(o.flags.phase&&!/^[a-z][a-z0-9-]{0,79}$/.test(o.flags.phase))throw fault('USAGE','--phase needs a stable lowercase phase identifier');
   if(o.flags.mode&&!['review','full'].includes(o.flags.mode))throw fault('USAGE','--mode must be review or full');
@@ -381,7 +389,23 @@ async function summary(dir,output=dir,checkpoint=false) {
   await writeFile(join(output,'summary.md'),report.join('\n')+'\n', {mode:0o600});
   if(checkpoint){
     const {warning}=await publishTiming(manifest,timing);
-    return warning?{performanceWarning:warning}:{};
+    const latest=runs.at(-1);
+    const hints={
+      UI_PREFLIGHT_FAILED:'Check the requested reader, profile and bound device before retrying.',
+      NO_BACKEND:'Check probe codes, device visibility and reader availability before retrying. Keep the bound device.',
+      EXPECT_FAILED:'Check the last screen, transition and expected state before extending the wait. Preserve the frozen oracle.',
+      TAP_POINT_AMBIGUOUS:'Inspect window overlap and competing targets before another tap. Do not bypass the point check.'
+    };
+    const code=latest?.failureCode;
+    const diagnostic={};
+    if(Object.hasOwn(hints,code)){
+      diagnostic.hint=hints[code];
+      const probes=latest.ui?.probes??latest.probes;
+      if(Array.isArray(probes))diagnostic.probes=probes.map(p=>({
+        backend:backends.includes(p?.backend)?p.backend:null,code:reason(p?.code)
+      }));
+    }
+    return {...(warning?{performanceWarning:warning}:{}),...diagnostic};
   }
   return timing;
 }
@@ -520,9 +544,29 @@ async function start(o) {
   await timeline(o.dir,{type:'start',summary:task});
   await atomicJson(join(o.dir,'runtime-context.json'),runtime);
   await timeline(o.dir,{type:'runtime-context',summary:'Recorded installed Skill and shared script identity',evidence:'runtime-context.json'});
+  if(o.flags.phase)await timeline(o.dir,{type:'phase-started',phase:o.flags.phase,summary:'Begin '+o.flags.phase});
   const exported=await exportFeedback(o.dir);
   const matches=await searchHistory(scope,task).catch(()=>null);
   return {status:'started',media,history:matches?.map(({runId,verdict,finishedAt,cases})=>({runId,verdict,finishedAt,cases}))??null,dir:o.dir,zip:join(o.dir,'feedback.zip'),zipCurrent:true,exportMetrics:exported};
+}
+// The caller explicitly marks a change of work. Never infer a phase from a failed attempt.
+async function switchPhase(o){
+  const active=new Set();
+  for(const e of await events(o.dir)){
+    if(!workPhases.includes(e.phase))continue;
+    if(e.type==='phase-started')active.add(e.phase);
+    if(e.type==='phase-finished')active.delete(e.phase);
+  }
+  if(active.size>1)throw fault('PHASE_OVERLAP','Close overlapping phases with explicit phase-finished events first');
+  const previous=[...active][0]??null;
+  const current=o.flags.to==='stop'?null:o.flags.to;
+  if(previous!==current){
+    const at=now();
+    if(previous)await timeline(o.dir,{at,type:'phase-finished',phase:previous,summary:'End '+previous});
+    if(current)await timeline(o.dir,{at,type:'phase-started',phase:current,summary:'Begin '+current});
+    await refresh(o.dir);
+  }
+  return {status:previous===current?'unchanged':'recorded',previous,current};
 }
 async function event(o) {
   await loaded(o.dir);
@@ -1144,6 +1188,7 @@ async function execute(o){
   try {
     if(!['start','status','write-check-result'].includes(o.command))await requireOpen(o.dir);
     switch(o.command){
+      case 'phase':result=await switchPhase(o);break;
       case 'write-check-result': result=await writeCheckResult(o.dir,await loaded(o.dir),o.flags['review-file']);break;
       case 'start':result=await start(o);break;case 'event':result=await event(o);break;case 'run':case 'exec':result=await commandRun(o);break;case 'impact':result=await recordImpactPlan(o);break;case 'oracle':result=await recordOracleReview(o);break;case 'discover':result=await recordDiscovery(o);break;case 'gate':result=await recordVerificationGate(o);break;case 'finish':result=await finish(o);break;case 'attach':result=await attach(o);break;case 'export':{const exported=await exportFeedback(o.dir,o.flags.mode??'review');result={status:'exported',dir:o.dir,zip:join(o.dir,'feedback.zip'),zipCurrent:true,exportMetrics:exported};break;}
       case 'status':{

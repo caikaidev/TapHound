@@ -1,4 +1,4 @@
-# TapHound Skills v3.24 · Copy Ready
+# TapHound Skills v3.25 · Copy Ready
 
 New Android scenarios use [Plan v2](taphound-flash/references/plan-v2.md). Both ZIPs include the same runtime. Start a fresh feedback directory when upgrading.
 [真机测速与自定义脚本迁移指南](taphound-flash/references/ui-session.md) covers Mobile MCP session reuse, Android CLI layout and per-step measurements. Finish or export open work before upgrading.
@@ -57,7 +57,7 @@ Auto-trigger is decided by the coding Agent; explicitly naming the Skill is more
 
 ## Preserved from v3.5
 
-- Mobile MCP first for UI; Appium next, ADB fallback. ADB on the **same selected serial** is the sidecar for source-derived Logcat, Crash and APK evidence.
+- Plan v2 and managed auto sessions try Mobile MCP, Android CLI, then ADB during preflight. Only an explicit profile overrides the order in managed auto sessions. Plan v1 uses Appium as its second choice. ADB on the **same selected serial** is the sidecar for source-derived Logcat, Crash and APK evidence.
 - Exactly one selected device per case; never fall back to another. The PATH-based ADB guard is best-effort, not an OS sandbox.
 - Target / Existing Tests / Regression **three mandatory evidence-backed gates**; related unit tests require real JUnit XML / TAP counts. Impact plans and test-discovery inventory remain versioned.
 - RED and GREEN in `tap-fix` must retain identical frozen test scripts and expectations; modifying the test can be explained, but cannot silently count as FIXED.

@@ -6,18 +6,26 @@ import {join,resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import process from 'node:process';
 import console from 'node:console';
+import {feedbackRevision as current} from '../field-skills/taphound-flash/scripts/feedback-projections.mjs';
 import {validatePlan} from '../field-skills/taphound-flash/scripts/plan-schema.mjs';
+import {pkg,scenarios as ids,checkDialog} from './office-demo-evidence.mjs';
 
-const {values}=parseArgs({options:{device:{type:'string'},rounds:{type:'string',default:'1'},compare:{type:'boolean'}}});
+const {values}=parseArgs({options:{
+  backend:{type:'string'},device:{type:'string'},rounds:{type:'string',default:'1'},compare:{type:'boolean'}
+}});
 const rounds=Number(values.rounds);
 if(!/^emulator-\d+$/.test(values.device??'')||!Number.isInteger(rounds)||rounds<1||rounds>10)
-  throw Error('Use --device emulator-PORT [--compare] [--rounds 1..10]');
-const pkg='dev.taphound.office';
+  throw Error('Use --device emulator-PORT [--compare | --backend android-cli|mobile-mcp] [--rounds 1..10]');
+// Keep the historical cross-version comparison pinned to its common backend.
+const backend=values.backend??(values.compare?'android-cli':'mobile-mcp');
+if(!['android-cli','mobile-mcp'].includes(backend))
+  throw Error('Invalid --backend. Choose android-cli or mobile-mcp.');
+if(values.compare && values.backend!==undefined)
+  throw Error('Cannot combine --compare and --backend. Cross-version runs require Android CLI.');
 const root=resolve(import.meta.dirname,'..');
 const cwd=join(root,'examples/office-demo');
 const apk=join(cwd,'build/office-demo.apk');
 const load=file=>JSON.parse(readFileSync(file,'utf8'));
-const ids=['IM-02','IM-05','IM-04','MAIL-02'];
 const plans=ids.map(id=>{
   const path=join(cwd,'plans',id+'.json');
   const plan=validatePlan(load(path));
@@ -33,7 +41,7 @@ const installed=adb('pm','path',pkg).match(/^package:(\/[^\s]+\.apk)$/)?.[1];
 if(!installed || adb('sha256sum',installed).split(/\s/)[0]!==sha256)
   throw Error('Install this build of the office demo first');
 const output=mkdtempSync(join(cwd,'build/benchmark-'));
-const versions=values.compare?['3.22','3.23','3.24']:['3.24'];
+const versions=values.compare?['3.22','3.23',current]:[current];
 const refs={'3.22':'cf1441c1afda0d4eb66217a17bc04a0ddb976fdc','3.23':'00f3ffbaa958d1bb128544e887965de9b7842a47'};
 const runtimes=new Map();
 for(const version of versions){
@@ -49,16 +57,14 @@ for(const version of versions){
   runtimes.set(version,join(dir,'tap-check/taphound-flash/scripts/feedback.mjs'));
 }
 
-function checkDialog(dir){
-  const read=index=>load(join(dir,'dump-'+index+'.json'));
-  const urgent=n=>n.pkg===pkg && n.id?.split('/').at(-1)==='urgent_body';
-  const before=read(3),after=read(6);
-  if(!before.some(n=>urgent(n)&&n.text==='会议地点已变更，请确认。') ||
-    after.some(urgent)||!after.some(n=>n.pkg===pkg&&n.id?.split('/').at(-1)==='acknowledged'))
-    throw Error('Urgent dialog evidence mismatch');
-}
-
 const runs=[];
+const summary={sha256,runs};
+if(!values.compare){
+  // Separate invocations let the operator release exclusive instrumentation between groups.
+  const zip=readFileSync(join(output,current,'tap-check.zip'));
+  summary.series={backend,rounds,zipSha256:createHash('sha256').update(zip).digest('hex')};
+}
+const save=()=>writeFileSync(join(output,'summary.json'),JSON.stringify(summary,null,2)+'\n');
 console.log('Evidence:',output);
 for(let round=0;round<rounds;round++){
   // Rotate the first version to spread emulator warm-up over three rounds.
@@ -80,7 +86,7 @@ for(let round=0;round<rounds;round++){
     };
     const row={version,round:round+1,completed:false,scenarios:[]};
     runs.push(row);
-    const save=()=>writeFileSync(join(output,'summary.json'),JSON.stringify({sha256,runs},null,2)+'\n');
+    save();
     adb('am','start','-S','-W','-n',pkg+'/.OfficeActivity');
     const start=Date.now();
     journal('start','--device',device,'--skill','tap-check','--task','Offline office performance sample');
@@ -91,17 +97,19 @@ for(let round=0;round<rounds;round++){
         const result=version==='3.22'
           ?journal('exec',...common,'--package',pkg,'--ui-backend','android-cli','--oracle-file',path,
             '--',process.execPath,join(import.meta.dirname,'office-demo-legacy.mjs'),path)
-          :journal('run',...common,'--backend','android-cli','--plan',path);
+          :journal('run',...common,'--backend',backend,'--plan',path);
         const attempt=load(join(dir,'attempts',result.attempt,'attempt.json'));
-        if(result.status!=='passed'||attempt.apkAgreement!=='matched'||attempt.ui?.steps!==plan.steps.length)
+        if(result.status!=='passed'||attempt.backend!==backend||attempt.apkAgreement!=='matched'||attempt.ui?.steps!==plan.steps.length)
           throw Error('Incomplete attempt or APK mismatch');
         if(id==='IM-05'&&(!prior||adb('pidof',pkg)===prior))throw Error('No process change');
-        if(id==='IM-04') checkDialog(result.evidenceDir);
+        if(id==='IM-04'){
+          const dump=index=>load(join(result.evidenceDir,'dump-'+index+'.json'));
+          checkDialog(dump(3),dump(6),backend);
+        }
         row.scenarios.push({id,reads:attempt.ui.reads,readMs:attempt.ui.readMs,commandMs:attempt.timingsMs.command});
         console.log(version,round+1,id,'passed');
         save();
       }
-      row.completed=true;
     }catch(error){
       row.failedScenario=ids[row.scenarios.length];
       console.error(version,row.failedScenario,error.message);
@@ -112,7 +120,7 @@ for(let round=0;round<rounds;round++){
       const final=journal('finish','--status','INCONCLUSIVE','--summary','Performance sample only. No acceptance verdict.');
       const {totalMs,insideMs,outsideMs,uiReadMs,uiReads,final:sealed,unmeasured}=final.performance;
       Object.assign(row,{totalMs,insideMs,outsideMs,uiReadMs,uiReads,wallMs:Date.now()-start,exportMs:final.exportMetrics.packagingDurationMs});
-      if(!sealed || unmeasured.length) row.completed=false;
+      row.completed=row.scenarios.length===ids.length && sealed && !unmeasured.length;
       save();
       console.log(version,round+1,'complete:',row.completed,'journal ms:',totalMs);
     }

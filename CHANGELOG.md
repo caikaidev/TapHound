@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Field Skills 3.25 default to Mobile MCP for Plan v2 and managed auto sessions. Cached benchmarks no longer override backend order. Auto sessions warn when the applicable benchmark found Mobile MCP ineligible and recommended another backend. Android CLI and ADB remain preflight fallbacks. Explicit backend pins and managed profiles still take precedence. Finish or export open journals before upgrading.
+
 - Field auto selection rechecks target application visibility before accepting a reader. Unscoped Mobile MCP raw frames cannot prove absence or qualify for a benchmark recommendation. Use `th-ui benchmark --package APP` for package-specific measurements.
 - Core checks swipe paths during proposal validation and again before dispatch. A scrollTo that already found its target needs no swipe.
 - Field Plan v2 and managed scripts negotiate Mobile MCP raw hierarchies independently of device selection. Emulator aliases still require ADB verification. Malformed raw payloads fail with `UI_UNAVAILABLE`. The offline office fixture can load a local GlassInput checkout for Compose input tests.
@@ -15,7 +17,7 @@
 
 - Batch simultaneous checks with `th-ui wait-all`, overlap device evidence collection and report attempt gaps with `timing.mjs`.
 
-- Field Skills `3.24-copy-ready` (feedback revision `3.24`) support isolated installations. Run `node scripts/pack-standalone.mjs` to generate independent `tap-check.zip` and `tap-fix.zip` uploads in `artifacts/standalone/` with the Flash runtime included. Default init bundles the runtime separately inside each workflow. Move prior Field directories aside before upgrading.
+- Field Skills `3.25-copy-ready` (feedback revision `3.25`) support isolated installations. Run `node scripts/pack-standalone.mjs` to generate independent `tap-check.zip` and `tap-fix.zip` uploads in `artifacts/standalone/` with the Flash runtime included. Default init bundles the runtime separately inside each workflow. Move prior Field directories aside before upgrading.
 - Add managed UI sessions, Android CLI layout reads, early custom evidence validation and standalone upload parts for large feedback archives.
 
 ## 0.2.0-dev.23 — 2026-12-25

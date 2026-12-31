@@ -1,6 +1,6 @@
 # Field Plan v2 设计与执行契约
 
-本文描述 Field Skills 3.24 的设备验证计划。Plan 的 `version: 2`、Skill 的发布版本和自定义脚本 `scenario-results.json` 的版本彼此独立。CLI Journey 使用另一套协议。初次接手可先读 [交接页](roadmap.md) 和 [架构决策](skills-first-architecture.md)。
+本文描述 Field Skills 3.25 的设备验证计划。Plan 的 `version: 2`、Skill 的发布版本和自定义脚本 `scenario-results.json` 的版本彼此独立。CLI Journey 使用另一套协议。初次接手可先读 [交接页](roadmap.md) 和 [架构决策](skills-first-architecture.md)。
 
 ## 从业务意图到一次执行
 
@@ -39,7 +39,7 @@ Agent 负责说明要做什么、预期从哪里来、需要保护哪些其他�
 ## 设备选择和启动
 
 - v2 必须有在线 ADB。基础文本以外的输入要求本地可启动的 Mobile MCP。宿主 IDE 中已注册的 MCP 不一定能由脚本直接调用。没有可用后端时返回 `NO_BACKEND`，禁止把输入静默替换成别的内容。
-- 普通 auto 使用有效的设备测速偏好，否则按 Mobile MCP、Android CLI、ADB 尝试。测速是单独的 benchmark 命令，成功偏好有效期为 7 天。选择后端时，Plan v2 与受管脚本都要重新检查首帧能否识别目标应用，包括缓存及显式推荐的后端。预检不通过时记录 probes，继续尝试下一个可用后端。固定模式、要求非基础输入的计划及已开始执行的会话不自动切换。Appium 留在 v1。
+- Plan v2 省略 `--backend` 或指定 auto、受管脚本使用 `--ui-backend auto` 时，依次尝试 Mobile MCP、Android CLI、ADB。只有显式传入 `exec --ui-profile` 才将同设备且包范围适用的推荐后端提前。测速成功结果在 7 天内可供 benchmark 复用和指标导出，不改变默认选择。普通 auto 选中 Mobile MCP 时，若当前设备和包范围适用的有效测速记录将 MCP 标为 `eligible: false` 且推荐其他后端，`probes` 增加 `MCP_BENCHMARK_INELIGIBLE` 警告。只报告推荐后端和概括原因，不复制选择器、包名、序列号或原始错误。历史选择器可能来自其他页面，预检仍以当前帧能否识别目标应用为准。预检不通过时记录 probes，继续尝试下一个可用后端。固定模式、要求非基础输入的计划及已开始执行的会话不自动切换。Appium 留在 v1。
 - Mobile MCP 优先精确匹配序列号。部分 mobilecli 以 AVD 名称返回模拟器。共享 reader 仅在 ADB 在线模拟器唯一、MCP 唯一在线 Android 设备为模拟器且其 ID 与 ADB 查询的 AVD 名称完全相同时绑定别名。ADB 启动、前台和崩溃检查继续使用原序列号。
 - Plan v2 和受管脚本在建立会话时通过 `tools/list` 检查读屏工具声明的格式。无论通过序列号还是别名绑定，只要支持 `raw` 就使用 Android 层级、显式 clickable 和父链。未声明支持或显式启用 `MOBILEMCP_LEGACY_ROBOT=1` 时使用平面 JSON。raw 载荷无效时解析器返回 `UI_UNAVAILABLE`，不重试平面列表。每棵根树的唯一非框架资源命名空间记为 resourcePackage。它不证明窗口类型或实际包归属。缺失或混合时记为 null。该根只要含可识别或可点击的可见节点，就不允许用整帧做业务判定。即使底层应用可识别，也不能把仅有 android:id/* 的 AlertDialog 或 PopupMenu 当成不存在。参见 [AVD 契约测试](../field-skills/tests/mobile-avd.test.mjs)。
 - `th-ui benchmark --package APP` 在首帧和每次采样检查包范围，选择器也限定在应用内。缓存以包名摘要区分适用范围。无包名测速也排除上述归属不明的 raw 帧。

@@ -16,12 +16,13 @@ for(const folder of ['scripts','references','templates']){
       files.push('taphound-flash/'+folder+'/'+entry.name);
   }
 }
+files.sort();
 for(const name of ['tap-check','tap-fix']){
   const zip=join(output,name+'.zip');
   const prefix=name+'/';
   await writeArchive(zip,[prefix,...files.map(file=>prefix+file)],entry=>{
     const file=entry.slice(prefix.length);
     return file.startsWith('taphound-flash/')?join(root,file):join(root,name,file);
-  });
+  },{reproducible:true});
   console.log(zip);
 }

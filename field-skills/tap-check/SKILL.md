@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools, optional mobile-mcp/Appium, ADB for source-derived Logcat and APK evidence; no TapHound CLI required.
 metadata:
   author: TapHound
-  version: "3.24-copy-ready"
+  version: "3.25-copy-ready"
 ---
 
 # tap-check — acceptance AND behavior preservation
@@ -24,6 +24,8 @@ Use the bundled `./taphound-flash/scripts/feedback.mjs` for every attempt. Resol
 6. Link each essential expectation to measured evidence with assertion-evaluated. Record target, existing-tests and regression gates. Only use NOT_APPLICABLE with supporting discovery or impact evidence. Resolve blocking risks before finish.
 
 ## Device verification
+
+Plan v2 and managed scripts in auto mode try Mobile MCP first, then Android CLI and ADB at preflight only. Check ui.probes for MCP_BENCHMARK_INELIGIBLE. A saved benchmark can warn about a past failure without changing this order.
 
 Prefer [Plan v2](./taphound-flash/references/plan-v2.md). Use waitAll for simultaneous conditions, holdMs for sustained state and newSinceAction for newly produced content. Keep sequential transitions separate. Use launchMode current only after establishing the starting screen. Keep cold launches for restart checks.
 

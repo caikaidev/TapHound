@@ -20,7 +20,7 @@ function dosDate(t) {
 
 // Keep the local ZIP sizes available for the standalone check-result reader.
 // Backpatch headers rather than retaining the compressed files in memory.
-export async function writeArchive(destination,files,source){
+export async function writeArchive(destination,files,source,{reproducible=false}={}){
   if(files.length>65535)throw Object.assign(Error('Too many files'),{code:'ZIP_TOO_LARGE'});
   const tmp=destination+'.'+randomUUID()+'.tmp';
   const fd=await open(tmp,'wx',0o600);
@@ -58,7 +58,9 @@ export async function writeArchive(destination,files,source){
         for await(const chunk of chunks)await append(chunk);
       });
       if(!isDir&&size!==info.size)throw Error('Evidence changed during export: '+rel);
-      const dt=dosDate(info.mtime);
+      // ZIP stores local DOS dates. Use 1980-01-01 00:00 for standalone
+      // builds, preserving source times in feedback archives.
+      const dt=reproducible?{date:0x21,time:0}:dosDate(info.mtime);
       const local=Buffer.alloc(30);
       local.writeUInt32LE(0x04034b50,0);
       local.writeUInt16LE(20,4);

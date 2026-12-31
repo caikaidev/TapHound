@@ -65,10 +65,10 @@ done
 确保虚拟机已解锁，Android CLI 支持 `android layout --no-idle`，并且没有其他客户端争用 UI 自动化。以下命令只接受 Android 模拟器，校验已安装 APK 的 SHA-256 后才开始。运行期间请勿操作设备或修改项目文件。
 
 ```bash
-# 单轮检查当前工作树版本
+# 单轮检查当前工作树版本，基准默认固定 Mobile MCP
 node scripts/benchmark-office-demo.mjs --device "$SERIAL"
 
-# 三个版本各三轮，需要包含两个历史合并提交的 Git 仓库
+# 三个版本各三轮，统一固定 Android CLI，需要包含两个历史合并提交的 Git 仓库
 node scripts/benchmark-office-demo.mjs --device "$SERIAL" --compare --rounds 3
 
 # 将目录换成上一步第一行打印的 Evidence 目录
@@ -86,9 +86,29 @@ node scripts/report-office-demo.mjs examples/office-demo/build/benchmark-XXXXXX
 
 测试输入是固定 ASCII 字符，中文文案来自应用。未覆盖中文输入法、真实 IM 服务、系统级 Overlay 或远程邮件投递。每轮有 4 次 attempt、34 个步骤。测试仅计量运行和采证，不执行产品的目标、既有测试、回归三道门禁。归档结论固定为 INCONCLUSIVE，`completed` 表示脚本采样完整，不能用作业务验收 PASS。
 
+### 用同一版本比较两个后端
+
+为避免混用后端，单版本基准默认固定 Mobile MCP，不执行 auto 回退。使用 `--backend` 可固定当前版本的 UI 后端，设备绑定、启动和崩溃检查仍依赖 ADB。此选项与 `--compare` 互斥。先确认模拟器和共享服务可供本次测试独占。两个后端分组执行，脚本不会自行停止服务或切换后端。每次调用都会重新打包，独立包使用固定的 ZIP 时间戳和文件顺序。两组请使用相同的打包工具链和文件内容，源文件时间戳变化不影响摘要。保留两次打印的 Evidence 目录。
+
+```bash
+# 手动确认 mobilecli daemon 已停止，且 Android CLI 插桩未运行
+node scripts/benchmark-office-demo.mjs --device "$SERIAL" --backend mobile-mcp --rounds 4
+
+# 按上文说明释放本次测试独占的 mobilecli 服务，确认已停止
+node scripts/benchmark-office-demo.mjs --device "$SERIAL" --backend android-cli --rounds 4
+
+# 替换为各组的实际目录，次序不限
+node scripts/report-office-demo.mjs examples/office-demo/build/benchmark-XXXXXX examples/office-demo/build/benchmark-YYYYYY
+```
+
+- 每组第一轮列为 `first`，后续轮列为 `repeat`。是否真正冷启动服务需要另行核实。在同一组内，后端服务可以保持运行，每次 attempt 仍启动独立进程。每轮开始前都冷启动 Demo。
+- 可单独复核一组。报告从样本读取数字版本号，逐轮核对目录名和 `feedbackRevision`。复核历史数据时使用采样时的计划文件。对比时校验相同的 APK、tap-check ZIP、运行时脚本摘要和模拟器序列号，逐项复核冻结计划与仓库四份计划的摘要、固定后端、崩溃检查、步骤轨迹及读取统计。Android CLI 使用应用窗口和包名，Mobile MCP 使用 raw 树的资源命名空间，平面列表不满足本基准的取证条件。
+- 两组都完成全部计划轮次且各有相同数量、至少三轮的连续样本时，以 Android CLI 为基线计算 `repeat` 的 journal 中位数降幅。未完成或证据复核失败时返回非零退出码。服务释放时间与错误成员负例单列。
+- `firstStepStartMs` 是 IM-02 从 runner 开始到第一步开始的间隔，包含前台检查与后端预检。它无法单独说明连接成本。`beforeStepsMs` 和 `afterStepsMs` 分别累计四次 runner 在首步前和末步后的时间。`actionReadMs` 按动作汇总每轮步骤读屏时间，再跨轮统计。各项中位数不可相加。
+
 ## 结果和证据
 
-- `summary.json` 保存每轮与每场景耗时。报告命令复核最终计时、各 attempt 的 APK 绑定、步骤数量、截图与结束层级，核对控件 ID 与具体值，按版本输出中位数和范围。只有三个版本均完成至少三轮时计算 journal 降幅。
+- `summary.json` 保存每轮与每场景耗时。报告命令复核最终计时、各 attempt 的 APK 绑定、步骤数量、截图与结束层级，核对控件 ID 与具体值，按版本输出中位数和范围。使用 `--compare` 时，三个版本均完整执行相同轮数且至少三轮才计算 journal 降幅。
 - `totalMs` 从建案到最终判定。外层 `wallMs` 从开始调用 start 到 finish 返回，包含导出，不含构建、安装和每轮预备冷启动。IM-05 的重启计入场景。步骤读取统计不含全部预检、截图及归档读取，各计时可能重叠。
 - 完整证据在 `<版本>/round-<轮次>/`。默认只保留在本地，可能含设备信息、日志、屏幕与 Git 补丁。单次失败立即停止，保留失败轮。修正前置条件后重新运行会创建新目录。
 
@@ -103,7 +123,27 @@ node field-skills/taphound-flash/scripts/field-runner.mjs run examples/office-de
   --device "$SERIAL" --backend android-cli --require-crash-check --out "$OUT"
 ```
 
-## 2026-12-31 虚拟机记录 · Demo 1.2
+## 2026-12-31 虚拟机记录 · Demo 1.2 四场景后端对照
+
+API 36，Node 26.15.1，Mobile MCP 1.0.25（mobilecli 1.0.32），Android CLI 1.1.17205650。使用合并提交 `435f984` 的 Field 3.24 运行时。APK SHA-256 为 `3a79aeecb858b1df88527a22bd138239e5fe08b413f9cbbbc9c989ce6303b74e`，两次生成的 tap-check ZIP SHA-256 均为 `516bb2e72a35c02669b417999dbb580e225415df4eb892f2e5d919e84d981eb4`。
+
+| 后端 | 首轮 totalMs | 后三轮 totalMs | 中位数 | wallMs 中位数 | outsideMs 中位数 | 导出中位数 ms |
+|---|---:|---|---:|---:|---:|---:|
+| Mobile MCP | 22037 | 20297 / 20505 / 20584 | 20505 | 20639 | 377 | 40 |
+| Android CLI | 43428 | 42494 / 42701 / 42992 | 42701 | 42833 | 393 | 34 |
+
+| 后三轮中位数 ms | 首步开始前 | 步骤读屏合计 | tap | waitAll | expect | dump |
+|---|---:|---:|---:|---:|---:|---:|
+| Mobile MCP | 492 | 12378 | 5736 | 5822 | 747 | 89 |
+| Android CLI | 945 | 28460 | 14726 | 7572 | 4576 | 1772 |
+
+先 Mobile MCP 后 Android CLI。首轮前已停 mobilecli 守护进程并检查 Android CLI 插桩不在运行。组间停止 mobilecli 命令耗时约 255 ms，未计入 journal。两组首轮首步前间隔分别为 1329 和 2158 ms。未独立测量设备端服务就绪时间。分组顺序和单次首轮限制了结论。
+
+两组各 4/4 轮完成，32 次 attempt 的 APK 均匹配，每轮 34 步、31 次步骤读屏。后 3 轮 Mobile MCP 的 journal 中位数降低 51.98%，步骤读屏合计中位数降低 56.51%。点击定位的读屏时间差最大。从末步结束到 runner 退出前写入结果，四次 attempt 的间隔合计中位数分别为 0.837 s 和 5.026 s，其中包含结束采证。两个后端的错误成员负例均在第 4 步报 `EXPECT_FAILED` 并退出 1。
+
+IM-04 确认前可见紧急正文和按钮，未见消息 #7，确认后可见回执和消息 #7，未见紧急正文。Android CLI 的业务控件标明 APPLICATION，MCP 仅提供可归属的资源 ID。没有观察到系统悬浮窗或同帧底层消息，遮挡负例由离线测试覆盖。该对照不含真实办公项目、构建、安装、Agent 往返和业务门禁。
+
+## 2026-12-31 虚拟机记录 · Demo 1.2 单计划对照
 
 API 36，APK SHA-256 为 `59bc98f149567c09b0ef77ffdf571afdba127194ac3909ae441c81d9b3b23f63`。Field 3.24 工作树，Mobile MCP 1.0.25（mobilecli 1.0.32），Android CLI 1.1.17205650。各组预热后分别连续执行 3 次 IM-01，先 Mobile MCP 后 Android CLI。每轮强停启动应用、开启崩溃检查，11 步和 10 次步骤读屏。核对了结束截图文件及层级中的唯一回复正文、空编辑器。Android CLI 把空编辑器的提示显示为文本，MCP 区分 text 和 hint。
 

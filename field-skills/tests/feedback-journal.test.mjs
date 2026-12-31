@@ -17,6 +17,16 @@ function invoke(dir,args,env={}){
   return {...response,exit:r.status};
 }
 function read(dir,rel){return readFile(join(dir,rel),'utf8');}
+async function checkAnalysis(dir,home){
+  const cli=join(root,'../../scripts/analyze-feedback.mjs');
+  const r=spawnSync(process.execPath,[cli,join(home,'feedback.zip')],{cwd:dir,encoding:'utf8'});
+  assert.equal(r.status,0,r.stderr);
+  const group=JSON.parse(r.stdout).groups[0];
+  assert.equal(group.successful,1);
+  assert.equal(group.successfulJournalMedianMs,JSON.parse(await read(home,'timing.json')).totalMs);
+  assert.equal(JSON.parse(await read(dir,'analysis/coverage.json'))[0].coverage.missing,0);
+  assert.equal(JSON.parse(await read(dir,'analysis/failures.json'))[0].failures[0].domain,'product');
+}
 async function publish(dir,home) {
   const review=join(dir,'review.md');
   await writeFile(review,'Verify the reported issue');
@@ -64,6 +74,7 @@ test('Skill A: failed attempt survives automatic self-repair and final PASS, ZIP
   assert.ok(zip.includes(Buffer.from('attempts/001/attempt.json')));
   assert.ok(zip.includes(Buffer.from('attempts/002/attempt.json')));
   const result=await publish(dir,home);
+  await checkAnalysis(dir,home);
   assert.equal(result.verdict,'passed');
   assert.equal(Object.hasOwn(result,'redReproduction'),false);
   assert.deepEqual(result.gates,[{name:'target',state:'passed'},{name:'existing_tests',state:'skipped'},{name:'regression',state:'skipped'}]);
@@ -82,6 +93,7 @@ test('Skill B: FIXED verdict refuses unconfirmed RED or different plan; accepts 
   assert.match(await read(home,'summary.md'),/Final verdict: \*\*FIXED\*\*/);
   const result=await publish(dir,home);
   assert.deepEqual(JSON.parse(await read(home,'manifest.json')).final.evidenceSnapshot.reproduction,{red:'001',green:'002'});
+  await checkAnalysis(dir,home);
   assert.equal(result.verdict,'fixed');
   assert.equal(result.redReproduction,true);
 }));

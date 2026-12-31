@@ -112,6 +112,11 @@ test('oversize feedback is split into independent, bounded ZIPs without recursiv
   assert.equal(final.status,'INCONCLUSIVE',JSON.stringify(final));
   assert.deepEqual(final.uploadFiles,exported.uploadFiles);
   assert.deepEqual((await run('status')).uploadFiles,final.uploadFiles);
+  const analyzer=fileURLToPath(new URL('../../scripts/analyze-feedback.mjs',import.meta.url));
+  const args=[analyzer,'--out',path('analysis'),'--receipt',path('export-metrics.json'),'--parts'];
+  await assert.rejects(exec(process.execPath,[...args,final.uploadFiles[0]]));
+  const summary=await exec(process.execPath,[...args,...final.uploadFiles]);
+  assert.equal(JSON.parse(summary.stdout).cases,1);
   const names=new Set();
   for(const [index,file] of final.uploadFiles.entries()){
     const zip=await readFile(file);

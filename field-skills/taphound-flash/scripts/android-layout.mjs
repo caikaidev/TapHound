@@ -51,8 +51,10 @@ export function parseAndroidLayout(raw,pkg){
   return nodes;
 }
 
-export async function androidLayout(serial,timeout=10000,signal,pkg){
+export async function androidLayout(serial,timeout=10000,signal,pkg,onParse){
   const {stdout:raw}=await execute(process.env.TAPHOUND_ANDROID_COMMAND||'android',
     ['layout','--device='+serial,'--no-idle'],{timeout,signal,maxBuffer:16*1024*1024});
-  return {raw,nodes:parseAndroidLayout(raw,pkg)};
+  const start=performance.now();
+  try{return {raw,nodes:parseAndroidLayout(raw,pkg)};}
+  finally{onParse?.(performance.now()-start);}
 }

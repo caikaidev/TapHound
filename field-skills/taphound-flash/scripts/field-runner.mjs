@@ -253,30 +253,38 @@ async function runUi(runner, opts, plan, probed) {
       steps.push({ ...record, status:'passed', ...(proof ? {freshness:proof} : {}) });
     }
   } catch (error) { failure = { stepIndex: null, code: error.code || 'EXECUTION_ERROR', message: message(error) }; }
+  const timingsMs={...runner.timingsMs,...runner.stats?.timingsMs};
+  const captureStart=performance.now();
+  async function measure(key,fn){
+    const start=performance.now();
+    try{return await fn();}
+    finally{timingsMs[key]=Math.round(performance.now()-start);}
+  }
   const evidence = {...runner.launch};
   const png=join(out,'screenshot.png');
   try {
-    await runner.screenshot(png);
+    await measure('screenshot',()=>runner.screenshot(png));
     evidence.screenshot=basename(png);
     evidence.screenshotAtMs=Date.now();
   } catch (error) { evidence.screenshotError = message(error); }
   try {
-    await runner.evidence(join(out,'hierarchy.txt'));
+    await measure('hierarchy',()=>runner.evidence(join(out,'hierarchy.txt')));
     evidence.hierarchy = 'hierarchy.txt';
     evidence.hierarchyAtMs=Date.now();
   } catch (error) { evidence.hierarchyError = message(error); }
   if(evidence.screenshot){
-    const saved=await optimizeScreenshot(png);
+    const saved=await measure('compression',()=>optimizeScreenshot(png));
     evidence.screenshot=basename(saved.path);
     if(saved.compression)evidence.screenshotCompression=saved.compression;
   }
   if (runner.crashSerial) {
     try {
-      const { stdout } = await adbCommand(['-s', runner.crashSerial, 'logcat', '-d', '-b', 'crash', '-t', '1000']);
+      const { stdout } = await measure('crashLog',()=>adbCommand(['-s', runner.crashSerial, 'logcat', '-d', '-b', 'crash', '-t', '1000']));
       await writeFile(join(out, 'crash.log'), stdout);
       evidence.crashLog = 'crash.log';
     } catch (error) { evidence.crashError = message(error); }
   }
+  timingsMs.deviceCapture=Math.round(performance.now()-captureStart);
   let status = evidence.screenshot ? 'passed' : 'error';
   if (failure) {
     status = stepFailureStatus(failure.code);
@@ -285,7 +293,7 @@ async function runUi(runner, opts, plan, probed) {
   return {
     schemaVersion: 1, status, backend: runner.kind,
     device: runner.device, startedAt, finishedAt: new Date().toISOString(),
-    plan: opts.planPath, probes: probed, steps, evidence, ui:runner.stats,
+    plan: opts.planPath, probes: probed, steps, evidence, timingsMs, ui:runner.stats,
     ...(failure ? { failure } : (!evidence.screenshot ? { failure: { stepIndex: null, code: 'EVIDENCE_MISSING', message: evidence.screenshotError || 'Screenshot capture unavailable' } } : {}))
   };
 }
@@ -356,6 +364,7 @@ async function main() {
       const logEvidence = await observer.finish(opts.out);
       const assessment = evaluateLogChecks(plan.logChecks, result.steps, observer, uiFinishedAt);
       observer = undefined;
+      (result.timingsMs??={}).logChecks=Date.now()-now;
       result.logcat = { ...logEvidence, ...assessment };
       if (result.status === 'passed') {
         if (assessment.status === 'passed' && plan.verificationMode === 'full'

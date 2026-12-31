@@ -334,6 +334,10 @@ test('Plan v2 runs an office workflow in one MCP session with fresh evidence',as
   assert.equal(result.ui.backend,'mobile-mcp');
   const dir='journal/attempts/001/evidence/';
   const report=JSON.parse(await read(dir+'field-result.json'));
+  for(const key of ['appLaunch','uiPreflight','deviceCapture','screenshot','compression','hierarchy','crashLog','input','locate'])
+    assert.ok(report.timingsMs[key]>=0,key);
+  assert.ok(report.ui.connectMs>=0);
+  assert.equal(report.ui.candidates[0].selected,true);
   assert.equal(report.steps[0].observation.skipped,true);
   assert.equal(report.steps[4].observation.matched,2);
   assert.ok(report.steps[5].observation.consecutiveSamples>=2);
@@ -795,4 +799,66 @@ test('package-specific profile cannot override another application’s reader',a
   await rawConfig(ctx,[rawView('dev.taphound.demo:id/result')]);
   const auto=await ctx.exec('auto','th-ui wait --id result');
   assert.equal(auto.ui.preference,'default');
+});
+
+test('feedback keeps only applicable benchmark observations from the time of selection',async t=>{
+  const {run,exec,read,journal,path}=await setup(t);
+  const benchmark=pkg=>run('th-ui.mjs','benchmark','--device','FAKE123','--package',pkg,'--samples','1','--id','title','--refresh');
+  await benchmark('dev.taphound.demo');
+  const a=await exec('auto','th-ui wait --id result');
+  assert.equal(a.ui.benchmark.scope,'application');
+  await rm(path('home/benchmarks/FAKE123.json'));
+  await journal('export');
+  assert.deepEqual(JSON.parse(await read('journal/metrics.json')).benchmark,a.ui.benchmark);
+  await benchmark('dev.unrelated.app');
+  const b=await exec('auto','th-ui wait --id result');
+  assert.equal(b.ui.benchmark,null);
+  assert.equal(JSON.parse(await read('journal/metrics.json')).benchmark,null);
+});
+
+test('managed preflight failures retain probes and count toward target time',async t=>{
+  const {exec,env,read,journal,path}=await setup(t);
+  env.TAPHOUND_MCP_COMMAND=path('missing');
+  const r=await exec('mobile-mcp','touch should-not-run','--phase','target-validation');
+  assert.equal(r.failure.code,'UI_PREFLIGHT_FAILED');
+  await journal('finish','--status','INCONCLUSIVE','--summary','no reader');
+  const run=JSON.parse(await read('journal/attempts/001/attempt.json'));
+  assert.equal(run.requestedBackend,'mobile-mcp');
+  assert.equal(run.backend,null);
+  assert.equal(run.probes[0].code,'ENOENT');
+  assert.equal(run.ui.candidates[0].selected,false);
+  const events=(await read('journal/timeline.jsonl')).trim().split('\n').map(JSON.parse);
+  assert.equal(events.find(e=>e.type==='verification-gap').evidence,'attempts/001/attempt.json');
+  const metrics=JSON.parse(await read('journal/metrics.json'));
+  const timing=JSON.parse(await read('journal/timing.json'));
+  assert.equal(metrics.timedAttemptCount,1);
+  assert.deepEqual(metrics.attemptPhaseMs,timing.phaseMs);
+  assert.ok(timing.phaseMs['target-validation']>0);
+  assert.equal(timing.deviceCaptureMs,null);
+  assert.equal(timing.uiReads,null);
+  assert.equal(timing.uiPreflightMs,run.timingsMs.uiPreflight);
+});
+
+test('offline backend totals separate advisory warnings, failed probes, fallbacks and passed attempts',async t=>{
+  const ctx=await planCase(t,[{action:'expect',target:{text:'Hello'}}]);
+  await ctx.run('th-ui.mjs','benchmark','--device','FAKE123','--samples','1','--package','dev.taphound.demo','--id','title');
+  const a=await ctx.launch();
+  assert.equal(a.ui.probes[0].code,'MCP_BENCHMARK_INELIGIBLE');
+  ctx.env.TAPHOUND_MCP_COMMAND=ctx.path('missing');
+  const b=await ctx.launch();
+  assert.equal(b.ui.backend,'android-cli');
+  assert.equal(b.ui.candidates[0].selected,false);
+  await ctx.journal('finish','--status','INCONCLUSIVE','--summary','private');
+  const cli=join(import.meta.dirname,'../../scripts/analyze-feedback.mjs');
+  await invoke(process.execPath,[cli,'--out',ctx.path('analysis'),ctx.path('journal/feedback.zip')]);
+  const analysis=JSON.parse(await ctx.read('analysis/analysis.json'));
+  assert.equal(analysis.groups[0].fallbacks,1);
+  assert.equal(analysis.cases[0].driver,'mixed');
+  assert.equal(analysis.cases[0].performanceEvidenceStatus,'complete');
+  const mobile=analysis.backends.find(b=>b.driver==='mobile-mcp');
+  assert.equal(mobile.probes,2);
+  assert.equal(mobile.warnings,1);
+  assert.equal(mobile.selectionRate,0.5);
+  assert.equal(mobile.attemptPassRate,1);
+  assert.doesNotMatch(await ctx.read('analysis/backend.json'),/private|Hello|FAKE123|dev.taphound.demo|missing/);
 });

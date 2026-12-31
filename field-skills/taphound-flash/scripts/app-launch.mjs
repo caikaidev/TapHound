@@ -82,6 +82,7 @@ export async function launchApp(serial,plan,evidence){
     const path=await adb(['-s',serial,'shell','pm','path',plan.packageName]);
     if (!path.includes('package:')) throw fail('APP_NOT_INSTALLED',`Package ${plan.packageName} is not installed`);
     await adb(['-s',serial,'shell','am','force-stop',plan.packageName]);
+    evidence.forceStopped=true;
     let startupActivity=plan.launchMode==='launcher'?undefined:plan.activity;
     if(startupActivity){
       try {await adb(['-s',serial,'shell','am','start','-n',`${plan.packageName}/${activityName(startupActivity,plan.packageName)}`],15000);}

@@ -23,7 +23,8 @@ class McpClient {
     });
     this.child.on('error', e => this.rejectPending(e));
     this.child.on('exit', code => this.rejectPending(fail('MCP_DISCONNECTED', `MCP server exited: ${code}`)));
-    await this.request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'taphound-field-runner', version: '0.1.0' } }, 4000);
+    const hello=await this.request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'taphound-field-runner', version: '0.1.0' } }, 4000);
+    this.serverVersion=typeof hello?.serverInfo?.version==='string'?hello.serverInfo.version.slice(0,64):null;
     this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   }
   rejectPending(error) { for (const p of this.pending.values()) p.reject(error); this.pending.clear(); }
@@ -111,7 +112,9 @@ export function parseMobileHierarchy(raw) {
 export async function openMobile(opts, plan, adbSerial, adbActivity) {
   const client = new McpClient(process.env.TAPHOUND_MCP_COMMAND || 'mcp-server-mobile');
   try {
+    const start=performance.now();
     await client.connect();
+    const connectMs=Math.round(performance.now()-start);
     const listed = JSON.parse(await client.tool('mobile_list_available_devices'));
     const android = (listed.devices ?? []).filter(d => d.platform?.toLowerCase() === 'android' && d.state !== 'offline');
     if (!opts.device && adbSerial && android.some(d => d.id !== adbSerial)) {
@@ -142,9 +145,14 @@ export async function openMobile(opts, plan, adbSerial, adbActivity) {
     };
     const initialElements=parse(await readElements());
     return {
-      kind: 'mobile-mcp', device: serial, crashSerial, raw, initialElements, close: () => client.close(),
+      kind: 'mobile-mcp', serverVersion:client.serverVersion,connectMs,device: serial, crashSerial, raw, initialElements, close: () => client.close(),
       start: async () => { await client.tool('mobile_terminate_app', { device: serial, packageName: plan.packageName }).catch(() => undefined); await client.tool('mobile_launch_app', { device: serial, packageName: plan.packageName }); },
-      elements: async ms => parse(await readElements(ms)),
+      elements: async (ms,_signal,onParse) => {
+        const data=await readElements(ms);
+        const start=performance.now();
+        try{return parse(data);}
+        finally{onParse?.(performance.now()-start);}
+      },
       tap: (hit,dispatch) => {
         const tap=coordinateTap(hit,{requireClickable:raw,flat:!raw});
         return dispatch(()=>dispatchTap(tap,

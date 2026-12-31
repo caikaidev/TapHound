@@ -43,6 +43,11 @@ async function perform(reader,pkg,action,v,stats,read,dispatch){
     a[0]==='swipe'?Math.max(timeout,Number(a.at(-1))+5000):undefined).catch(cause=>{
       throw Object.assign(Error('ADB input was not confirmed',{cause}),{code:'INPUT_DISPATCH_UNCONFIRMED'});
     });
+  const locate=(nodes,target)=>{
+    const start=performance.now();
+    try{return coordinateMatches(nodes,target,pkg);}
+    finally{stats.locateMs=(stats.locateMs??0)+performance.now()-start;}
+  };
   if(action==='wait-all'){
     if(Object.keys(v).some(k=>!['targets','timeout','hold'].includes(k)))throw Error('Unexpected wait-all option');
     const targets=Array.isArray(v.targets)?v.targets:JSON.parse(v.targets??'null');
@@ -53,7 +58,7 @@ async function perform(reader,pkg,action,v,stats,read,dispatch){
     // Only a complete, unique match in one fresh frame counts as a sample.
     const {match,observation}=await waitForTarget(async(ms,signal)=>{
       const nodes=await observeUi(()=>read(ms,signal));
-      const groups=targets.map(target=>coordinateMatches(nodes,target,pkg));
+      const groups=targets.map(target=>locate(nodes,target));
       const ambiguous=groups.findIndex(group=>group.length>1);
       if(ambiguous>=0)throw Object.assign(Error('Ambiguous target at index '+ambiguous),{code:'TARGET_AMBIGUOUS'});
       if(groups.some(group=>!group.length))return [];
@@ -98,7 +103,7 @@ async function perform(reader,pkg,action,v,stats,read,dispatch){
   const hold=v.hold===undefined?0:integer(v.hold,1,timeout-1);
   const matches=async(ms,signal)=>{
     const nodes=await observeUi(()=>read(ms,signal));
-    return coordinateMatches(nodes,target,pkg);
+    return locate(nodes,target);
   };
   let match;
   if(action==='exists'||action==='tap-if-present'){
@@ -122,14 +127,14 @@ async function perform(reader,pkg,action,v,stats,read,dispatch){
 }
 
 export function deviceSession(reader,pkg,evidenceDir){
-    const stats={backend:reader.kind,probes:reader.probes,preference:reader.preference,steps:0,failed:0,reads:0,readMs:0};
+    const stats={backend:reader.kind,probes:reader.probes,...reader.selection,timingsMs:{},slowSteps:[],steps:0,failed:0,reads:0,readMs:0};
     async function record(action,work){
       const step={index:stats.steps++,backend:reader.kind,startedAt:Date.now(),reads:0,readMs:0};
       let pending;
       const read=(ms,signal)=>{
         const start=performance.now();
         step.reads++;
-        pending=reader.read(ms,signal).then(nodes=>{
+        pending=reader.read(ms,signal,elapsed=>{step.parseMs=(step.parseMs??0)+elapsed;}).then(nodes=>{
           if(!nodes.length)throw Error('Empty UI snapshot');
           return action==='dump'?nodes:requireAppFrame(nodes,pkg);
         }).finally(()=>{step.readMs+=Math.round(performance.now()-start);});
@@ -140,7 +145,11 @@ export function deviceSession(reader,pkg,evidenceDir){
         const performCommand=({action:name,values},dispatch=send=>send(),deadline)=>{
           // Lazily sample only when freshness needs a frame and no hit supplied one.
           const readFrame=()=>readBeforeDeadline((ms,signal)=>observeUi(()=>read(ms,signal)),deadline);
-          return perform(reader,pkg,name,values,step,read,(send,nodes)=>dispatch(send,nodes,readFrame));
+          return perform(reader,pkg,name,values,step,read,(send,nodes)=>dispatch(async()=>{
+            const start=performance.now();
+            try{return await send();}
+            finally{step.inputMs=Math.round(performance.now()-start);}
+          },nodes,readFrame));
         };
         const data=await work(performCommand);
         if(data.skipped)step.skipped=true;
@@ -154,6 +163,16 @@ export function deviceSession(reader,pkg,evidenceDir){
         // finishes cancellation (including adbNodes' two-second remote cleanup).
         await pending?.catch(()=>{});
         step.durationMs=Date.now()-step.startedAt;
+        for(const key of ['locate','input','parse']){
+          const field=key+'Ms';
+          if(step[field]===undefined)continue;
+          step[field]=Math.round(step[field]);
+          stats.timingsMs[key]=(stats.timingsMs[key]??0)+step[field];
+        }
+        // Retain bounded hot spots even when the raw step log exceeds the ZIP budget.
+        stats.slowSteps.push({index:step.index,durationMs:step.durationMs,reads:step.reads,readMs:step.readMs});
+        stats.slowSteps.sort((a,b)=>b.durationMs-a.durationMs);
+        if(stats.slowSteps.length>3)stats.slowSteps.pop();
         stats.reads+=step.reads;
         stats.readMs+=step.readMs;
         await appendFile(join(evidenceDir,'ui-steps.jsonl'),JSON.stringify(step)+'\n',{mode:0o600});

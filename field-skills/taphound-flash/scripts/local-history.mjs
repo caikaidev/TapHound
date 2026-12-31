@@ -38,17 +38,16 @@ export function savePerformance(id,report){
 }
 
 // Export only bounded metrics, never serials, raw selectors, errors or paths.
-export async function benchmarkSummary(device){
-  if(!device)return;
+export function benchmarkSummary(data){
   try{
-    const data=await cachedProfile(device);
-    if(!data)return;
+    if(!data||!backends.includes(data.recommended))return null;
     const ms=value=>Number.isSafeInteger(value)&&value>=0?value:null;
-    return {recommended:data.recommended,
+    return {recommended:data.recommended,scope:data.packageKey===undefined?'device':'application',
+      measuredAt:Number.isFinite(Date.parse(data.createdAt))?new Date(data.createdAt).toISOString():null,
       results:backends.flatMap(backend=>{
         const row=data.results.find(x=>x.backend===backend);
         return row?[{backend,eligible:row.eligible===true,coldMs:ms(row.coldMs),medianMs:ms(row.medianMs),
           samples:Array.isArray(row.samplesMs)?row.samplesMs.length:0}]:[];
       })};
-  }catch{return undefined;}
+  }catch{return null;}
 }

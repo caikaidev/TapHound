@@ -1,6 +1,6 @@
 # Field Plan v2 设计与执行契约
 
-本文描述 Field Skills 3.25 的设备验证计划。Plan 的 `version: 2`、Skill 的发布版本和自定义脚本 `scenario-results.json` 的版本彼此独立。CLI Journey 使用另一套协议。初次接手可先读 [交接页](roadmap.md) 和 [架构决策](skills-first-architecture.md)。
+本文描述 Field Skills 3.26 的设备验证计划。Plan 的 `version: 2`、Skill 的发布版本和自定义脚本 `scenario-results.json` 的版本彼此独立。CLI Journey 使用另一套协议。初次接手可先读 [交接页](roadmap.md) 和 [架构决策](skills-first-architecture.md)。
 
 ## 从业务意图到一次执行
 

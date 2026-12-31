@@ -23,6 +23,10 @@ async function checkAnalysis(dir,home){
   assert.equal(r.status,0,r.stderr);
   const group=JSON.parse(r.stdout).groups[0];
   assert.equal(group.successful,1);
+  const share=await read(dir,'analysis/share.md');
+  assert.match(share,/预期 1 项，缺少证据关联 0 项/);
+  assert.doesNotMatch(share,/form submit|dev.example.app|new-behavior|Done|frozen scenario/i);
+  if(group.statusCounts.FIXED)assert.match(share,/复现 #001，复验 #002/);
   assert.equal(group.successfulJournalMedianMs,JSON.parse(await read(home,'timing.json')).totalMs);
   assert.equal(JSON.parse(await read(dir,'analysis/coverage.json'))[0].coverage.missing,0);
   assert.equal(JSON.parse(await read(dir,'analysis/failures.json'))[0].failures[0].domain,'product');

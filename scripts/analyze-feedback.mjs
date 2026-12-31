@@ -5,6 +5,7 @@ import process from 'node:process';
 import {mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {parseArgs,isDeepStrictEqual} from 'node:util';
+import {shareReport} from './feedback-share.mjs';
 import {digest,readFeedback,requireEvidence} from './feedback-archive.mjs';
 import {reason,stepSummary} from '../field-skills/taphound-flash/scripts/feedback-diagnostics.mjs';
 import {timingReport} from '../field-skills/taphound-flash/scripts/timing.mjs';
@@ -119,7 +120,8 @@ async function analyze(files,seen,id,receipt){
   const driver=driversUsed.length>1?'mixed':driversUsed[0]??'unobserved';
   const steps=runs.flatMap(r=>stepsFor(archive,r));
   const coldPlans=runs.some(r=>typeof r.forceStopped==='boolean')?runs.filter(r=>r.forceStopped===true).length:null;
-  return {id,revision,skill,status,success,driver,gates,verdictEvidenceStatus:pack.verdictEvidenceStatus,...evidence,
+  const {red,green}=snapshot.reproduction;
+  return {id,revision,skill,status,success,driver,gates,reproduction:{red,green},verdictEvidenceStatus:pack.verdictEvidenceStatus,...evidence,
     timing,failures,sessions,steps,coldPlans,exportMs:number(receipt?.packagingDurationMs),phaseCounts:counts(timing.attempts.map(a=>a.phase)),
     coverage:{source:'agent-attestation',expected:assertions.length,missing:missing.length,assertions}};
 }
@@ -197,33 +199,47 @@ function markdown(cases,groups,backends){
 }
 
 async function main(){
-  const {values,positionals}=parseArgs({allowPositionals:true,options:{out:{type:'string',default:'analysis'},parts:{type:'boolean'},receipt:{type:'string'}}});
-  requireEvidence(positionals.length,'Usage: node scripts/analyze-feedback.mjs [--out NEW_DIR] [--parts] [--receipt FILE] feedback.zip [...]');
+  const {values,positionals}=parseArgs({allowPositionals:true,options:{
+    out:{type:'string'},parts:{type:'boolean'},receipt:{type:'string'},share:{type:'boolean'},attempt:{type:'string'}
+  }});
+  requireEvidence(positionals.length,'Usage: node scripts/analyze-feedback.mjs [--out NEW_DIR | --share [--attempt NNN]] [--parts] [--receipt FILE] feedback.zip [...]');
+  requireEvidence(!values.share||values.out===undefined,'Choose --share or --out');
+  requireEvidence(values.attempt===undefined||values.share&&/^\d{3,4}$/.test(values.attempt)&&(values.parts||positionals.length===1),
+    'Use --share --attempt NNN with one case');
   requireEvidence(!values.receipt||values.parts||positionals.length===1,'Use one receipt for one case');
   const receipt=values.receipt?JSON.parse(await readFile(values.receipt,'utf8')):undefined;
   if(values.receipt)requireEvidence(number(receipt?.packagingDurationMs)!==null,'Invalid export receipt');
   const cases=[],seen=new Set();
   for(const files of values.parts?[positionals]:positionals.map(file=>[file]))cases.push(await analyze(files,seen,cases.length+1,receipt));
-  const groups=compare(cases),backends=backendTotals(cases);
+  const groups=compare(cases);
+  const share=shareReport(cases,groups,values.attempt);
+  if(values.share){
+    process.stdout.write(share);
+    return;
+  }
+  const out=values.out??'analysis';
+  const backends=backendTotals(cases);
   const summaries=cases.map(c=>({
     id:c.id,revision:c.revision,skill:c.skill,status:c.status,driver:c.driver,gates:c.gates,
     verdictEvidenceStatus:c.verdictEvidenceStatus,performanceEvidenceStatus:c.performanceEvidenceStatus,
     diagnosticEvidenceStatus:c.diagnosticEvidenceStatus,missingSteps:c.missingSteps,missingCapture:c.missingCapture,
     coldPlans:c.coldPlans,exportMs:c.exportMs,phaseCounts:c.phaseCounts,totalMs:c.timing.totalMs,unattributedMs:c.timing.unattributedMs
   }));
-  const output={'report.md':markdown(cases,groups,backends),'analysis.json':{schemaVersion:1,groups,backends,cases:summaries},
+  const output={'share.md':share,'report.md':markdown(cases,groups,backends),'analysis.json':{schemaVersion:1,groups,backends,cases:summaries},
     'timing.json':cases.map(({id,timing,steps})=>({id,timing,steps})),
     'failures.json':cases.map(({id,failures})=>({id,failures})),
     'backend.json':cases.map(({id,sessions})=>({id,sessions})),
     'coverage.json':cases.map(({id,coverage})=>({id,coverage}))};
-  await mkdir(values.out,{mode:0o700});
+  await mkdir(out,{mode:0o700});
   try{
-    for(const [file,data] of Object.entries(output))await writeFile(join(values.out,file),
+    for(const [file,data] of Object.entries(output))await writeFile(join(out,file),
       typeof data==='string'?data:JSON.stringify(data,null,2)+'\n',{flag:'wx',mode:0o600});
-  }catch(error){await rm(values.out,{recursive:true,force:true});throw error;}
+  }catch(error){await rm(out,{recursive:true,force:true});throw error;}
   console.log(JSON.stringify({cases:cases.length,groups},null,2));
 }
 main().catch(error=>{
-  console.error(error.code==='EEXIST'?'Choose a new output directory':error instanceof SyntaxError?'Invalid feedback JSON':error.message);
+  // File-system and parser errors can echo private paths, option values or input bytes.
+  if(process.argv.some(arg=>arg==='--share'||arg.startsWith('--share=')))console.error('无法生成摘要。请在本地核对参数、封存包、分片和回执。');
+  else console.error(error.code==='EEXIST'?'Choose a new output directory':error instanceof SyntaxError?'Invalid feedback JSON':error.message);
   process.exitCode=1;
 });

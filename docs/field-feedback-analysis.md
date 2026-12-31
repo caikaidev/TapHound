@@ -2,6 +2,30 @@
 
 每次真实验收或缺陷修复都保留一份封存后的 `feedback.zip`，包括失败和无法判定的任务。先从包内证据解释结果，再决定下一次优化。原始包可能包含聊天内容、命令、源码、路径、日志与截图，只在授权位置保存。升级前先用原版本结束或导出旧任务，升级后新建案例目录。
 
+## 先分享本地摘要
+
+在 TapHound 仓库根目录用 Node.js 22+ 运行。把 `FB` 换成反馈目录。已有 Field 3.26 独立包可以直接使用，分析器只需更新仓库代码。
+
+```bash
+FB=/path/to/case
+node scripts/analyze-feedback.mjs --share "$FB/feedback.zip"
+```
+
+`--share` 在本机校验归档，只向终端打印 Markdown，不建目录、不写剪贴板、不上传。检查后只复制从标题开始的摘要，避免带上终端提示符、命令或路径。校验失败时不打印部分摘要。如需查错，在本机使用下方的文件输出模式，保留原始报错在本地。
+
+- 先看判定、门禁、证据完整性、最长尝试和错误码。例如 `#002/0` 表示第 002 次尝试的第 0 步。需要细查时，用摘要里的尝试编号生成一份小报告。
+- 摘要只使用预设类别、局部编号和数值。任务原文、命令、日志、截图、选择器、设备标识、路径和 runId 不进入摘要。版本、后端、错误类型、动作和耗时仍可能透露工作流程，分享前请按项目要求检查。
+- 若要判断断言是否符合需求、页面为何点错或是否误判通过，在本地对照原始证据。可补充脱敏后的预期与实际差异、匹配数量或相关日志结论。完整 ZIP 也无法还原未采集、超预算省略的内容或未记录的人工操作。
+
+```bash
+node scripts/analyze-feedback.mjs --share --attempt 002 "$FB/feedback.zip"
+node scripts/analyze-feedback.mjs --share --receipt "$FB/export-metrics.json" "$FB/feedback.zip"
+node scripts/analyze-feedback.mjs --share --parts "$FB"/feedback.part-*.zip
+node scripts/analyze-feedback.mjs --share "$A/feedback.zip" "$B/feedback.zip"
+```
+
+`--attempt` 仅用于 `--share` 的单案例模式，也支持整套分片。多案例输出按版本、Skill 和实测后端分组。摘要只列出部分失败和最慢的步骤，完整记录可在本地报告中按编号查阅。
+
 ## 采集
 
 1. 在源码分析前建案。记录需求和验收范围，固定版本、APK、设备、测试数据和网络条件。按实际工作使用 [阶段事件](../field-skills/taphound-flash/references/feedback-workflow.md#timing-and-diagnostics)，重点标注源码分析、准备、修复、诊断和复核。
@@ -9,9 +33,9 @@
 3. 封存后保留原始 ZIP 和同目录的 `export-metrics.json`。如需传递，先检查数据授权。只拿到分片时保留全部分片。宿主有请求到答复时间、模型调用、人工介入或工具等待数据时单独记录。导出耗时和最终 ZIP 摘要只有写完文件后才能取得。
 4. 使用同一业务预期核对关键断言、反例和缺失覆盖。业务结论由复核人判断。把错误通过和无法独立判断分开记录。
 
-## 离线复核
+## 保存本地报告
 
-在 TapHound 仓库根目录用 Node.js 22+ 运行。分析器不启动设备，不执行归档中的程序，不解压到磁盘，也不上传数据。输出目录必须尚不存在，默认是当前目录下的 `analysis`。
+分析器不启动设备，不执行归档中的程序，不解压到磁盘，也不上传数据。省略 `--share` 即写入文件，默认保存到当前目录下的 `analysis`。使用 `--out` 可指定其他新目录。为防止覆盖，输出目录必须尚不存在。
 
 ```bash
 node scripts/analyze-feedback.mjs "$FB/feedback.zip"
@@ -24,6 +48,7 @@ node scripts/analyze-feedback.mjs --out comparison "$A/feedback.zip" "$B/feedbac
 
 | 输出 | 首先检查 |
 |---|---|
+| `share.md` | 和相同输入下的 `--share` 输出一致。检查后可单独粘贴 |
 | `report.md` | 案例结论、三道门禁、未归因时间、失败与慢步骤。按编号回原始包查证 |
 | `analysis.json` | Skill、反馈版本、实测后端分组，任务成功率、耗时中位数、失败分类、回退、证据完整性 |
 | `timing.json` | 每个案例的阶段、间隔、重试、UI 读取、输入和采证。步骤编号从 0 开始 |

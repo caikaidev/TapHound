@@ -1,6 +1,6 @@
 # TapHound 跨会话交接与路线图
 
-**Field 3.26 已增加离线反馈分析。下一步在获授权的真实项目试点 tap-check 和 tap-fix，按 [反馈分析指南](field-feedback-analysis.md) 复核每个案例。** 默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
+**Field 3.26 已增加离线反馈分析。下一步在获授权的真实项目试点 tap-check 和 tap-fix，按 [反馈分析指南](field-feedback-analysis.md) 在本地复核每个案例，优先分享审查过的摘要。** 默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
 
 ## 新会话从这里开始
 
@@ -13,7 +13,7 @@ git status -sb
 git log -1 --oneline
 gh pr list --state open
 gh pr status
-gh pr view 31 --json number,url,state,headRefOid,baseRefName,mergeCommit,statusCheckRollup
+gh pr view 32 --json number,url,state,headRefOid,baseRefName,mergeCommit,statusCheckRollup
 gh pr view --json number,url,state,headRefOid,baseRefName,statusCheckRollup
 gh pr checks
 ```
@@ -26,7 +26,7 @@ gh pr checks
 | [PR #29](https://github.com/caikaidev/TapHound/pull/29) 已合并，最终分支提交 `dac2941`，合并提交 `00f3ffb`，Field 3.23 | Plan v2、共享设备操作、可选点击、同屏断言、中文输入选择、按断言标记回归、前台重试和日志派发窗口。[PR 最终检查](https://github.com/caikaidev/TapHound/actions/runs/52876575652/job/163694752730) 通过 | 只作为固定对照版本。存在下述同包系统窗口误匹配 |
 | 2026-12-31，[PR #30](https://github.com/caikaidev/TapHound/pull/30) 已合并，最终分支提交 `41ec547`，合并提交 `435f984`，[quality 通过](https://github.com/caikaidev/TapHound/actions/runs/52894121810/job/163753059682)，Field 3.24 / feedbackRevision 3.24 | 修复窗口定位范围、Core 窗口解析、Core feedback-pack 对项目符号链接及 macOS 临时路径别名的脱敏。新增 Mobile MCP 模拟器校验和离线办公 Demo。更新两包与安装器测试 | 升级前先用原版本完成或导出旧任务，新版新建目录，重新测速 |
 | [PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并，最终分支提交 `54cd2bd`，合并提交 `52d28da`，Field 3.25 / feedbackRevision 3.25 | 两个独立包的默认 UI 后端均为 Mobile MCP，支持显式覆盖。更新双后端采样与报告 | 真实项目仍需在相同门禁下比较两种后端 |
-| [PR #32](https://github.com/caikaidev/TapHound/pull/32)，Field 3.26 / feedbackRevision 3.26，分支 `codex/field-326-feedback` | 已基于 PR #31 合并后的 `main`（`52d28da`）。两个独立包和通用分析入口已完成本地验证 | 用 `gh pr checks` 核对当前分支的 CI。先用原包完成或导出旧任务，再新建反馈目录。尚无 3.26 真机结果 |
+| [PR #32](https://github.com/caikaidev/TapHound/pull/32) 已合并，最终分支提交 `cbf5735`，合并提交 `5e2d62a`，Field 3.26 / feedbackRevision 3.26 | 两个独立包和通用分析入口已完成本地验证，[quality 通过](https://github.com/caikaidev/TapHound/actions/runs/52906541077) | 先用原包完成或导出旧任务，再新建反馈目录。尚无 3.26 真机结果 |
 
 PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输入未确认、断言后前台校验和 current 模式探测顺序的回归测试。第二轮复审修复覆盖启动闪退 RED、持续采样预算、dump 异常、被拦截点击和 ADB 输入未确认。详见 [失败分类表](plan-v2-design.md)。真机对照时额外核对启动进程、首次前台切换耗时、Compose 点击能力和 /data/local/tmp 的 dump 权限。
 
@@ -133,7 +133,14 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 - 3.26 的采集和离线分析共用动作与错误码白名单。实测模拟大日志超出单文件预算后，慢步骤摘要仍能定位到点击失败 `NOT_CLICKABLE`，未知命令和错误文本不会带入摘要。离线报告保留 `undetermined` 失败域。
 - 反馈版本按主、次版本数字比较。3.26 及以上强制检查计时与完整性标记。3.24 和 3.25 的 9 份 Demo 反馈包复核通过。缺少终态快照、门禁或复现记录的归档会被拒绝。
 - Logcat 等待耗时使用单调时钟。两份独立 ZIP 都用模拟 ADB 复现了 Plan v2 启动前应用未运行的场景。结果为 `APP_NOT_RUNNING`，预检未开始，采证时间存在，性能记录完整。缺少实际执行过的预检或采证计时仍标记为部分可用。本轮未操作设备。
-- Core 单独修复 [CI 失败记录](https://github.com/caikaidev/TapHound/actions/runs/52903006727) 对应的 GenerationFinalizer 竞态。通过可控 Promise 复现了回放失败后，终态读取早于进度写入完成的情况。现在成功、失败和取消路径均等待已排队的写入，进度写入异常不会覆盖回放错误。修复后单文件 45 项连续三轮通过，`npm run coverage` 通过 2351 项、跳过 4 项。合并前核对新提交的 CI。
+- Core 单独修复 [CI 失败记录](https://github.com/caikaidev/TapHound/actions/runs/52903006727) 对应的 GenerationFinalizer 竞态。通过可控 Promise 复现了回放失败后，终态读取早于进度写入完成的情况。现在成功、失败和取消路径均等待已排队的写入，进度写入异常不会覆盖回放错误。修复后单文件 45 项连续三轮通过，`npm run coverage` 通过 2351 项、跳过 4 项。
+
+### 本地反馈摘要
+
+- 在 `5e2d62a` 基础上增加仓库侧摘要。先运行 `node scripts/analyze-feedback.mjs --share PATH/feedback.zip`，检查后粘贴输出。需要定位时加 `--attempt 001`。原有文件模式同时生成 `share.md`。无需重打独立包，反馈协议保持 3.26。
+- 本地保留原包、回执和宿主记录。摘要可以定位缺测、失败、后端回退和耗时，断言语义或误判要回到本地证据核查。仅按授权补充最少量的脱敏事实。详见 [分享步骤](field-feedback-analysis.md#先分享本地摘要)。
+- 复核 9 份历史 Demo ZIP，成功样本仍为 0。单例加回执时终端输出与 `share.md` 一致。3.26 模拟构建失败时，案例和指定尝试摘要都保留错误分类，未出现模拟敏感文本。本轮未操作设备。
+- 本地 `npm run check:field` 通过 265 项与打包安装检查，`npm run lint` 通过。并行运行两套检查期间 IM-02 模拟负例曾返回 `UI_OBSERVATION_UNAVAILABLE`，单独复测和完整重跑均通过。
 
 ## 当前优先级与完成条件
 

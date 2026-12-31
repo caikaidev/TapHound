@@ -43,7 +43,11 @@ test('offline comparison keeps failed cases, excludes them from success medians 
   assert.equal(group.successfulJournalMedianMs,null);
   assert.equal(group.meanReadMs,null);
   const dir=join(cwd,'analysis');
-  assert.deepEqual((await readdir(dir)).sort(),['analysis.json','backend.json','coverage.json','failures.json','report.md','timing.json']);
+  assert.deepEqual((await readdir(dir)).sort(),['analysis.json','backend.json','coverage.json','failures.json','report.md','share.md','timing.json']);
+  const share=analyze('--share',...files);
+  assert.equal(share.status,0,share.stderr);
+  assert.equal(share.stdout,await readFile(join(dir,'share.md'),'utf8'));
+  assert.match(share.stdout,/成功 0\/2，成功耗时中位数 未测/);
   for(const name of await readdir(dir)){
     const content=await readFile(join(dir,name),'utf8');
     assert.doesNotMatch(content,/PRIVATE_|console\.log|node_modules/);
@@ -178,4 +182,51 @@ test('offline failure projection preserves undetermined failures and known UI co
   assert.equal((await load('failures.json'))[0].failures[0].domain,'undetermined');
   const {probes}=(await load('backend.json'))[0].sessions[0];
   assert.deepEqual(probes.map(p=>p.code),[...known,'OTHER']);
+});
+
+test('share mode prints repeatable local statistics without writing files or echoing private evidence',async t=>{
+  const {cwd,run,start,finish,analyze}=await fixture(t);
+  const dir='PRIVATE_PATH',file=dir+'/feedback.zip';
+  start(dir);
+  run(dir,'exec','--phase','private-phase','--label','PRIVATE_LABEL','--',process.execPath,'-e','console.log("PRIVATE_OUTPUT Bearer PRIVATE_TOKEN")');
+  run(dir,'event','--type','diagnosis','--summary','PRIVATE_DIAGNOSIS','--details','PRIVATE_UI');
+  finish(dir);
+  const before=await readdir(cwd);
+  const args=['--receipt',dir+'/export-metrics.json',file];
+  const share=analyze('--share',...args);
+  assert.equal(share.status,0,share.stderr);
+  assert.match(share.stdout,/INCONCLUSIVE/);
+  assert.match(share.stdout,/导出 \d+ ms/);
+  assert.equal(analyze('--share',...args).stdout,share.stdout);
+  const focus=analyze('--share','--attempt','001',file);
+  assert.equal(focus.status,0,focus.stderr);
+  assert.match(focus.stdout,/尝试 #001 · passed/);
+  const {runId}=JSON.parse(await readFile(join(cwd,dir,'manifest.json')));
+  for(const result of [share,focus]){
+    assert.equal(result.stderr,'');
+    assert.doesNotMatch(result.stdout,/private-phase|PRIVATE_|Bearer|console\.log|[a-f0-9]{64}/i);
+    assert.ok(!result.stdout.includes(cwd)&&!result.stdout.includes(runId));
+  }
+  assert.deepEqual(await readdir(cwd),before);
+  assert.equal(analyze(...args).status,0);
+  assert.equal(await readFile(join(cwd,'analysis/share.md'),'utf8'),share.stdout);
+});
+
+test('share rejects invalid requests without partial output or sensitive errors',async t=>{
+  const {cwd,start,finish,analyze}=await fixture(t);
+  for(const dir of ['first','second']){start(dir);finish(dir);}
+  const file='first/feedback.zip',other='second/feedback.zip';
+  for(const args of [
+    [file,join(cwd,'PRIVATE_PATH')],[file,file],['--receipt','second/export-metrics.json',file],
+    ['--out','PRIVATE_PATH',file],['--attempt','PRIVATE_INPUT',file],['--attempt','001',file],
+    ['--attempt','001',file,other],['--attempt']
+  ]){
+    const result=analyze('--share',...args);
+    assert.notEqual(result.status,0);
+    assert.equal(result.stdout,'');
+    assert.match(result.stderr,/无法生成摘要/);
+    assert.ok(!result.stderr.includes(cwd)&&!result.stderr.includes('PRIVATE_'));
+  }
+  assert.notEqual(analyze('--attempt','001',file).status,0);
+  assert.deepEqual((await readdir(cwd)).sort(),['first','second']);
 });

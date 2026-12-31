@@ -859,6 +859,13 @@ test('offline backend totals separate advisory warnings, failed probes, fallback
   assert.equal(analysis.groups[0].fallbacks,1);
   assert.equal(analysis.cases[0].driver,'mixed');
   assert.equal(analysis.cases[0].performanceEvidenceStatus,'complete');
+  const share=await ctx.read('analysis/share.md');
+  assert.match(share,/回退 1 次/);
+  assert.match(share,/MCP_BENCHMARK_INELIGIBLE/);
+  const focus=await invoke(process.execPath,[cli,'--share','--attempt','002',ctx.path('journal/feedback.zip')]);
+  assert.match(focus.stdout,/选中 android-cli/);
+  assert.doesNotMatch(focus.stdout,/#001|MCP_BENCHMARK_INELIGIBLE/);
+  assert.doesNotMatch(share+focus.stdout,/private|Hello|FAKE123|dev.taphound.demo|missing/);
   const mobile=analysis.backends.find(b=>b.driver==='mobile-mcp');
   assert.equal(mobile.probes,2);
   assert.equal(mobile.warnings,1);
@@ -882,6 +889,7 @@ test('over-budget UI logs retain safe slow actions, failures and sub-timings in 
   await invoke(process.execPath,[cli,'--out',ctx.path('analysis'),ctx.path('journal/feedback.zip')]);
   const [row]=JSON.parse(await ctx.read('analysis/timing.json'));
   assert.deepEqual(row.steps.find(s=>s.index===0),{attempt:'001',source:'summary',...tap});
+  assert.match(await ctx.read('analysis/share.md'),/步骤错误 #001\/0 tap .*NOT_CLICKABLE.*摘要/);
   assert.match(await ctx.read('analysis/report.md'),/001\/0 · tap .*NOT_CLICKABLE/);
 });
 

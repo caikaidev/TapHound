@@ -35,7 +35,7 @@ An Adby review can receive a machine-readable verdict, gate states and local evi
 
 ## Feedback analysis
 
-Keep the final feedback.zip and export-metrics.json together. From the repository root, run `node scripts/analyze-feedback.mjs --out NEW_DIR PATH/feedback.zip`. See the [offline review guide](../docs/field-feedback-analysis.md) for split archives, receipts and multi-case analysis. Runtime installation requires neither this analyzer nor repository dependencies.
+Keep the final feedback.zip and export-metrics.json together. From the repository root, run `node scripts/analyze-feedback.mjs --share PATH/feedback.zip` to print a local summary. Review it before pasting it into a conversation. Add `--attempt 001` to focus on one attempt. Use `--out NEW_DIR` in place of `--share` to save the reports, including `share.md`. Keep raw archives private. See the [offline review guide](../docs/field-feedback-analysis.md) for split archives, receipts and multi-case analysis. Runtime installation requires neither this analyzer nor repository dependencies.
 
 ## Screenshot storage in feedback ZIPs
 

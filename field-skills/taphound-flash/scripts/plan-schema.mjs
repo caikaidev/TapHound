@@ -40,7 +40,14 @@ export function validatePlan(plan) {
     if(!int(timeout,1,120000)) bad('invalid timeoutMs');
     if(step.holdMs!==undefined&&!int(step.holdMs,1,timeout-1)) bad('holdMs must be positive and shorter than the timeout');
     if(step.absent!==undefined&&typeof step.absent!=='boolean') bad('invalid absent flag');
-    if(keys.includes('target')) validateTarget(step.target);
+    const checkTarget=(target,key)=>{
+      try { validateTarget(target); }
+      catch(error){
+        if(error.code!=='PLAN_INVALID') throw error;
+        bad(key+': '+error.message);
+      }
+    };
+    if(keys.includes('target')) checkTarget(step.target,'target');
     if(step.action==='type' && (typeof step.text!=='string'||!step.text)) bad('missing text');
     if(step.action==='expectActivity'&&!activityName(step.activity)) bad('invalid activity');
     if(step.durationMs!==undefined&&!int(step.durationMs,1,10000)) bad('invalid durationMs');
@@ -49,7 +56,7 @@ export function validatePlan(plan) {
     }
     if(step.action==='waitAll'){
       if(!Array.isArray(step.targets)||!int(step.targets.length,2,64)) bad('expected 2..64 selectors');
-      step.targets.forEach(validateTarget);
+      step.targets.forEach((target,i)=>checkTarget(target,'targets['+i+']'));
     }
   }
   if(!['expect','expectActivity','waitAll'].includes(plan.steps.findLast(s=>s.action!=='dump')?.action))

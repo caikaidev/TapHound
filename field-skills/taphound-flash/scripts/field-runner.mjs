@@ -2,7 +2,7 @@
 import {keyFrame} from './review-media.mjs';
 import {validatePlan} from './plan-schema.mjs';
 import {backends} from './local-history.mjs';
-import {openPlanSession} from './plan-v2.mjs';
+import {checkCapabilities,openPlanSession} from './plan-v2.mjs';
 import {probeSummary} from './feedback-diagnostics.mjs';
 import {openMobile} from './mobile-session.mjs';
 import { optimizeScreenshot } from './screenshot-compression.mjs';
@@ -55,10 +55,11 @@ async function adbActivity(serial, packageName, ms=5000, signal) {
 async function choose(opts, plan) {
   if(opts.device&&plan.device&&opts.device!==plan.device)throw fail('DEVICE_CONFLICT','Plan device differs from explicitly requested device');
   const specified=opts.device??plan.device;
+  const kind=checkCapabilities(plan,opts.backend);
   const online=await adbDeviceList();
   if(!specified&&online.length>1)throw fail('DEVICE_REQUIRED',`Multiple connected Android devices (${online.join(', ')}); specify --device SERIAL before any test`);
   const serial = specified ? online.find(device => device === specified) : online[0];
-  return openPlanSession(plan,opts,serial,adbActivity);
+  return openPlanSession(plan,opts,{serial,kind,activity:adbActivity});
 }
 
 async function runUi(runner, opts, plan, probed) {

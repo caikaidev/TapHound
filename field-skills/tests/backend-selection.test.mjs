@@ -36,12 +36,42 @@ test('Plan v2 requires online ADB even for MCP smoke plans',()=>temp(async dir=>
   }
 }));
 
+test('probe and run reject incompatible text input before enumerating devices',()=>temp(async dir=>{
+  const mcp=await fakeMcp(dir);
+  const input={...plan,steps:[{action:'type',text:'你好'},...plan.steps]};
+  for(const command of ['probe','run']){
+    for(const backend of ['adb','android-cli']){
+      const run=await invoke(dir,mcp,command,{input,args:['--backend',backend]});
+      assert.equal(run.body.code,'CAPABILITY_MISSING');
+      assert.deepEqual(run.adb,[]);
+      assert.deepEqual(run.mcp,[]);
+    }
+  }
+}));
+
+test('invalid locators identify the step and the selector within waitAll',()=>temp(async dir=>{
+  const mcp=await fakeMcp(dir);
+  const invalid={text:'[',match:'regex'};
+  for(const [step,message] of [
+    [{action:'tap',target:invalid},/^Step 1: target: Invalid target regex/],
+    [{action:'waitAll',targets:[{id:'first'},invalid]},/^Step 1: targets\[1\]: Invalid target regex/]
+  ]){
+    const input={...plan,steps:[{action:'back'},step,...plan.steps]};
+    const run=await invoke(dir,mcp,'probe',{input});
+    assert.equal(run.body.code,'PLAN_INVALID');
+    assert.match(run.body.message,message);
+    assert.deepEqual(run.adb,[]);
+    assert.deepEqual(run.mcp,[]);
+  }
+}));
+
 test('Mobile MCP cannot silently select a device other than the bound ADB serial',()=>temp(async dir=>{
   for(const devices of [['OTHER'],['A','B']]){
     const run=await invoke(dir,await fakeMcp(dir,devices),'probe',{args:['--backend','mobile-mcp']});
     assert.equal(run.exit,3);
     assert.equal(run.body.code,'NO_BACKEND');
     assert.equal(run.body.probes[0].code,'MCP_DEVICE_UNAVAILABLE');
+    assert.match(run.body.message,/selected device is unavailable in Mobile MCP/i);
     assert.deepEqual(run.mcp.map(call=>call.name),['mobile_list_available_devices']);
   }
 }));

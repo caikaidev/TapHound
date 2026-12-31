@@ -25,8 +25,7 @@ function command(step,timeout){
   return {action,values};
 }
 
-export async function openPlanSession(plan,opts,serial,activity){
-  const kind=checkCapabilities(plan,opts.backend);
+export async function openPlanSession(plan,opts,{serial,kind,activity}){
   if(!serial) throw Object.assign(Error('Plan v2 needs an online ADB device'),{code:'ADB_UNAVAILABLE'});
   const pkg=plan.packageName;
   const readActivity=(ms,signal)=>activity(serial,pkg,ms,signal);

@@ -122,7 +122,7 @@ export async function openMobile(opts) {
     const verifiedAvd=!chosen && android.length===1 && android[0].type==='emulator' &&
       android[0].state==='online' && await opts.verifyAvd?.(android[0].id);
     if (verifiedAvd) chosen=android[0];
-    if (!chosen) throw fail('MCP_DEVICE_UNAVAILABLE', 'Mobile MCP requires one Android device; use --device if several are connected');
+    if (!chosen) throw fail('MCP_DEVICE_UNAVAILABLE', 'The selected device is unavailable in Mobile MCP. Check that it is online and matches the selected ADB device.');
     const serial = chosen.id;
     // Negotiate once, before the first observation. Never downgrade a failed raw frame.
     const raw=opts.preferRaw===true && await client.supportsRawHierarchy();

@@ -1,5 +1,6 @@
 import {
   LayoutPointSchema,
+  type Bounds,
   type LayoutElement,
   type LayoutPoint
 } from "../../domain/layout.js";
@@ -77,7 +78,8 @@ function parseCenter(value: unknown): LayoutPoint | undefined {
     return undefined;
   }
   if (typeof value === "string") {
-    const match = /^[[(]\s*(\d+)\s*,\s*(\d+)\s*[)\]]/.exec(value);
+    const match = /^\[\s*(\d+)\s*,\s*(\d+)\s*\]$/.exec(value)
+      ?? /^\(\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(value);
     if (match === null) {
       throw new Error("Invalid Android Layout center");
     }
@@ -97,7 +99,7 @@ function stringSet(record: Record<string, unknown>, key: string): Set<string> {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
     throw new Error(`Invalid Android Layout ${key}`);
   }
-  return new Set(value);
+  return new Set(value.map(token => token.toLowerCase().replaceAll("_", "-")));
 }
 
 function elementId(record: Record<string, unknown>, path: string): string {
@@ -111,15 +113,26 @@ function elementId(record: Record<string, unknown>, path: string): string {
     : path;
 }
 
-function parseElement(value: unknown, path: string): LayoutElement | undefined {
+function parseElement(
+  value: unknown,
+  path: string,
+  windowPackage?: string
+): LayoutElement | undefined {
   const record = asRecord(value);
-  if (optionalBoolean(record, "off-screen") === true) {
+  const owner = optionalString(record, "packageName") || optionalString(record, "package");
+  if ((windowPackage && owner && owner !== windowPackage)
+    || optionalBoolean(record, "off-screen") === true
+    || optionalBoolean(record, "hidden") === true
+    || optionalBoolean(record, "visible") === false
+    || optionalBoolean(record, "visible-to-user") === false
+    || optionalBoolean(record, "displayed") === false) {
     return undefined;
   }
-  const childrenValue = record.children ?? [];
-  if (!Array.isArray(childrenValue)) {
+  const { content = [], children: nested = [] } = record;
+  if (!Array.isArray(content) || !Array.isArray(nested)) {
     throw new Error("Invalid Android Layout children");
   }
+  const childrenValue: readonly unknown[] = content.length ? content.concat(nested) : nested;
 
   const resourceId = normalizeResourceId(
     optionalString(record, "resourceId", "resource-id")
@@ -150,7 +163,7 @@ function parseElement(value: unknown, path: string): LayoutElement | undefined {
         y: Math.round((bounds.top + bounds.bottom) / 2)
       });
   const children = childrenValue.flatMap((child, index) => {
-    const parsed = parseElement(child, `${path}/${String(index)}`);
+    const parsed = parseElement(child, `${path}/${String(index)}`, windowPackage);
     return parsed === undefined ? [] : [parsed];
   });
   const serializerKey = record.key;
@@ -170,7 +183,7 @@ function parseElement(value: unknown, path: string): LayoutElement | undefined {
     ...(scrollable === undefined ? {} : { scrollable }),
     ...(focusable === undefined ? {} : { focusable }),
     ...(focused === undefined ? {} : { focused }),
-    enabled: optionalBoolean(record, "enabled") ?? true,
+    enabled: optionalBoolean(record, "enabled") !== false && !state.has("disabled"),
     ...(center === undefined ? {} : { center }),
     ...(bounds === undefined ? {} : { bounds }),
     children
@@ -180,14 +193,43 @@ function parseElement(value: unknown, path: string): LayoutElement | undefined {
 export function parseLayout(stdout: string): readonly LayoutElement[] {
   const parsed = parseJson(stdout, "Layout");
   try {
-    if (Array.isArray(parsed)) {
-      return parsed.flatMap((element, index) => {
-        const normalized = parseElement(element, String(index));
-        return normalized === undefined ? [] : [normalized];
+    const roots = (Array.isArray(parsed) ? parsed : [parsed]).map(asRecord);
+    // CLI 1.1 also returns system controls owned by the launcher package.
+    // Core has no window selector. Never guess which application is on top.
+    const windowed = roots.some(root => "content" in root || "window-title" in root
+      || root.type === "APPLICATION" || root.type === "SYSTEM" || root.type === "INPUT_METHOD");
+    if (!windowed) {
+      return roots.flatMap((root, index) => {
+        const normalized = parseElement(root, String(index));
+        return normalized ? [normalized] : [];
       });
     }
-    const normalized = parseElement(parsed, "0");
-    return normalized === undefined ? [] : [normalized];
+    if (roots.some(root => typeof root.type !== "string"
+      || (root.content !== undefined && !Array.isArray(root.content)))) {
+      throw new Error("Invalid Android window");
+    }
+    const applications = roots.filter(root => root.type === "APPLICATION");
+    if (applications.length > 1) throw new Error("Ambiguous Android application windows");
+    const app = applications[0];
+    if (!app) return [];
+    const pkg = optionalString(app, "packageName") || optionalString(app, "package");
+    if (!pkg) throw new Error("Missing Android window package");
+    const normalized = parseElement(app, String(roots.indexOf(app)), pkg);
+    if (!normalized || normalized.children.length === 0) return [];
+    const occludingWindows: Bounds[] = [];
+    for (const root of roots) {
+      if (root === app) continue;
+      const window = parseElement(root, "other");
+      if (!window) continue;
+      if (!window.bounds && window.children.length) {
+        throw new Error("Unknown Android window bounds");
+      }
+      if (window.bounds) occludingWindows.push(window.bounds);
+    }
+    // Keep the application observable even when an IME covers part of it.
+    // The action layer checks the actual dispatch point, after clipping.
+    if (occludingWindows.length) normalized.occludingWindows = occludingWindows;
+    return [normalized];
   } catch (error) {
     throw new Error("Invalid Android Layout structure", { cause: error });
   }

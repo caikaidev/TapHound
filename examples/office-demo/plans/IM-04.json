@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "packageName": "dev.taphound.office",
+  "launchMode": "current",
+  "steps": [
+    {"action":"expect","target":{"id":"urgent"}},
+    {"action":"tap","target":{"id":"urgent"}},
+    {"action":"waitAll","scenario":"IM-04","targets":[{"id":"urgent_body"},{"text":"会议地点已变更，请确认。"},{"id":"acknowledge"}]},
+    {"action":"dump"},
+    {"action":"tap","target":{"id":"acknowledge"}},
+    {"action":"waitAll","scenario":"IM-04","targets":[{"id":"acknowledged"},{"id":"message_7"}]},
+    {"action":"dump"},
+    {"action":"tap","target":{"id":"home"}},
+    {"action":"expect","target":{"id":"workspace"}}
+  ]
+}

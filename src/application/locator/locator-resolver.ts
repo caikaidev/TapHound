@@ -41,6 +41,7 @@ export interface LocatorFailure {
   >;
   message: string;
   evidenceMismatch?: true | undefined;
+  covered?: true | undefined;
 }
 
 export type LocatorResolution = LocatedTarget | LocatorFailure;

@@ -1,6 +1,6 @@
 # Field Plan v2 设计与执行契约
 
-本文描述 Field Skills 3.23 的设备验证计划。Plan 的 `version: 2`、Skill 的发布版本和自定义脚本 `scenario-results.json` 的版本彼此独立。CLI Journey 使用另一套协议。初次接手可先读 [交接页](roadmap.md) 和 [架构决策](skills-first-architecture.md)。
+本文描述 Field Skills 3.24 的设备验证计划。Plan 的 `version: 2`、Skill 的发布版本和自定义脚本 `scenario-results.json` 的版本彼此独立。CLI Journey 使用另一套协议。初次接手可先读 [交接页](roadmap.md) 和 [架构决策](skills-first-architecture.md)。
 
 ## 从业务意图到一次执行
 
@@ -39,12 +39,17 @@ Agent 负责说明要做什么、预期从哪里来、需要保护哪些其他�
 ## 设备选择和启动
 
 - v2 必须有在线 ADB。基础文本以外的输入要求本地可启动的 Mobile MCP。宿主 IDE 中已注册的 MCP 不一定能由脚本直接调用。没有可用后端时返回 `NO_BACKEND`，禁止把输入静默替换成别的内容。
-- 普通 auto 使用有效的设备测速偏好，否则按 Mobile MCP、Android CLI、ADB 尝试。测速是单独的 benchmark 命令，成功偏好有效期为 7 天。auto 消费偏好，不能假设首次运行已经执行完整测速。Appium 留在 v1。
+- 普通 auto 使用有效的设备测速偏好，否则按 Mobile MCP、Android CLI、ADB 尝试。测速是单独的 benchmark 命令，成功偏好有效期为 7 天。选择后端时，Plan v2 与受管脚本都要重新检查首帧能否识别目标应用，包括缓存及显式推荐的后端。预检不通过时记录 probes，继续尝试下一个可用后端。固定模式、要求非基础输入的计划及已开始执行的会话不自动切换。Appium 留在 v1。
+- Mobile MCP 优先精确匹配序列号。部分 mobilecli 以 AVD 名称返回模拟器。共享 reader 仅在 ADB 在线模拟器唯一、MCP 唯一在线 Android 设备为模拟器且其 ID 与 ADB 查询的 AVD 名称完全相同时绑定别名。ADB 启动、前台和崩溃检查继续使用原序列号。
+- Plan v2 和受管脚本在建立会话时通过 `tools/list` 检查读屏工具声明的格式。无论通过序列号还是别名绑定，只要支持 `raw` 就使用 Android 层级、显式 clickable 和父链。未声明支持或显式启用 `MOBILEMCP_LEGACY_ROBOT=1` 时使用平面 JSON。raw 载荷无效时解析器返回 `UI_UNAVAILABLE`，不重试平面列表。每棵根树的唯一非框架资源命名空间记为 resourcePackage。它不证明窗口类型或实际包归属。缺失或混合时记为 null。该根只要含可识别或可点击的可见节点，就不允许用整帧做业务判定。即使底层应用可识别，也不能把仅有 android:id/* 的 AlertDialog 或 PopupMenu 当成不存在。参见 [AVD 契约测试](../field-skills/tests/mobile-avd.test.mjs)。
+- `th-ui benchmark --package APP` 在首帧和每次采样检查包范围，选择器也限定在应用内。缓存以包名摘要区分适用范围。无包名测速也排除上述归属不明的 raw 帧。
 - 默认冷启动通过 ADB 启动目标应用，再选择读取后端。指定 Activity 未导出时退回 launcher 并记录。冷启动允许在 launchTimeoutMs 内等待桌面过渡到目标 Activity。current 保留现有页面，在探测读取后端前检查进程与默认显示器的前台包，计划首步应验证业务起点。probe 只探测当前屏幕。对启动、重启、持久化的验收必须保留对应真实动作。
 - 页面过渡允许在预算内重新读取，禁止自动重复发送输入。进入 current 或执行步骤时明确切出目标 App 返回 `LEFT_APP`。暂时无法获取前台或应用层级时，耗尽观测预算返回 `UI_OBSERVATION_UNAVAILABLE`。后端取消和清理可能增加墙钟时间。
 - 断言须在 timeoutMs 内完成采样。缺失断言和 MCP 的 expect、waitAll 还需确认前台。确认预算取剩余时间与 min(timeoutMs, 1500 ms) 中的较大值，仅用于查前台，不能补做断言。
 
 ## 步骤、证据和失败语义
+
+Android CLI 1.1 的窗口树同时包含应用与系统窗口，二者可能同包。3.24 的带包名定位同时检查窗口类型、窗口包名与节点继承后的包名。诊断 dump 保留其他窗口的节点和归属，点击判冲突仍使用同一帧的全部节点。仅有系统窗口时，不能据此证明业务控件缺失或跳过可选操作。旧版平铺输出沿用原有定位规则。详见 [两代布局样本与契约](roadmap.md#android-cli-布局对照)。
 
 | 业务要求 | 选择 | 拒绝条件或限制 |
 |---|---|---|

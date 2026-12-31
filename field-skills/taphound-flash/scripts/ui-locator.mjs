@@ -72,10 +72,30 @@ export function parseUiXml(xml, packageName, {appium=false,includeOtherPackages=
   }
   return packageName && !includeOtherPackages ? nodes.filter(node=>!node.pkg || node.pkg===packageName) : nodes;
 }
+// A launcher can own both an APPLICATION window and system navigation controls.
+// Keep every window in the frame for diagnostics and competing-point checks.
+function belongsToApp(element, packageName) {
+  if (!packageName) return true;
+  if (element.resourcePackage !== undefined && element.resourcePackage !== packageName) return false;
+  if (element.windowType !== undefined &&
+      (element.windowType !== 'APPLICATION' || element.windowPackage !== packageName)) return false;
+  return !element.pkg || element.pkg === packageName;
+}
+// Flat MCP lists can omit all package IDs. Once a frame exposes ownership,
+// anonymous wrappers cannot establish that the requested app is visible.
+export function hasAppContent(nodes, pkg) {
+  // A framework-only dialog may coexist with a scoped activity. Ignoring it
+  // would let the underlying page prove a false absence or optional skip.
+  if (nodes.some(node => node.visible !== false && node.resourcePackage === null
+    && (node.id || node.text || node.desc || node.clickable))) return false;
+  const scoped = pkg && nodes.some(node => node.pkg);
+  return nodes.some(node => node.visible !== false && belongsToApp(node, pkg)
+    && (!scoped || node.pkg === pkg) && (node.id || node.text || node.desc));
+}
 export function targetMatches(element, target, packageName) {
   validateTarget(target);
   if (element.visible === false) return false;
-  if (packageName && element.pkg && element.pkg !== packageName) return false;
+  if (!belongsToApp(element,packageName)) return false;
   const key = KEYS.find(name => target[name] !== undefined);
   const desired = target[key];
   const actual = String(element[key] ?? '');

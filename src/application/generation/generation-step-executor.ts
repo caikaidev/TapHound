@@ -990,6 +990,7 @@ export class GenerationStepExecutor {
           deviceSerial: session.target.deviceSerial
         }).run({
           trigger: {
+            layout: preAction.layout,
             step: JourneyStepSchema.parse({
               action: "click",
               locator: provisional.triggerLocator,
@@ -1071,6 +1072,7 @@ export class GenerationStepExecutor {
           throwIfCancelled(input.signal);
           const actionStartedAt = this.dependencies.clock.now();
           const action = await actionExecutor.execute(
+            preAction.layout,
             provisional,
             target,
             input.signal

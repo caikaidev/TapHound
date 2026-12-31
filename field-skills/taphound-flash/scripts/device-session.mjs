@@ -3,7 +3,7 @@ import {appendFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {adb} from './ui-backends.mjs';
-import {coordinateMatches,coordinateTap,validateTarget,dispatchTap} from './ui-locator.mjs';
+import {hasAppContent,coordinateMatches,coordinateTap,validateTarget,dispatchTap} from './ui-locator.mjs';
 import {observeUi,readBeforeDeadline,waitForTarget} from './ui-observation.mjs';
 
 export const compact=({parent,children,...node})=>node;
@@ -20,11 +20,8 @@ const point=value=>{
   return parts.map(s=>String(integer(s,0,65535)));
 };
 
-// Flat MCP lists may not expose package IDs. Once a hierarchy exposes
-// packages, an anonymous wrapper cannot establish that our app is visible.
 export function requireAppFrame(nodes,pkg){
-  const scoped=pkg && nodes.some(node=>node.pkg);
-  if(!nodes.some(node=>node.visible!==false && (!scoped||node.pkg===pkg) && (node.id||node.text||node.desc))){
+  if(!hasAppContent(nodes,pkg)){
     throw Object.assign(Error('No visible app nodes'),{code:'UI_OBSERVATION_UNAVAILABLE'});
   }
   return nodes;
@@ -118,7 +115,7 @@ async function perform(reader,pkg,action,v,stats,read,dispatch){
     if(action==='wait')return {element:compact(match.element),observation:result.observation};
   }
   if(action==='tap'&&reader.mobile)return {tap:await reader.mobile.tap(match,dispatch)};
-  const tap=coordinateTap(match,{requireClickable:action==='tap'&&reader.kind!=='mobile-mcp',flat:!!reader.mobile});
+  const tap=coordinateTap(match,{requireClickable:action==='tap',flat:reader.mobile?.raw===false});
   const {x,y}=tap.point;
   const p=[String(x),String(y)];
   return {tap:await dispatch(()=>dispatchTap(tap,()=>action==='tap'?input('tap',...p):input('swipe',...p,...p,duration)),match.nodes)};

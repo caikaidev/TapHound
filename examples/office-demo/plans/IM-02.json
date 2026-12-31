@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "packageName": "dev.taphound.office",
+  "launchMode": "current",
+  "steps": [
+    {"action":"expect","target":{"id":"workspace"}},
+    {"action":"tap","target":{"id":"reset_sample"}},
+    {"action":"tap","target":{"id":"open_thread"}},
+    {"action":"waitAll","targets":[{"id":"message_7"},{"text":"我们周五在一号会议室见。"},{"id":"member_3"},{"text":"@林夏  ·  U03"}]},
+    {"action":"tap","target":{"id":"edit_message"}},
+    {"action":"tap","target":{"id":"revision"}},
+    {"action":"type","text":"RoomB-1730"},
+    {"action":"tap","target":{"id":"save_message"}},
+    {"action":"waitAll","targets":[{"id":"message_7"},{"text":"RoomB-1730"},{"id":"member_3"}]},
+    {"action":"tap","target":{"id":"home"}},
+    {"action":"tap","target":{"id":"open_thread"}},
+    {"action":"waitAll","scenario":"IM-02","targets":[{"id":"message_7"},{"text":"RoomB-1730"},{"id":"member_3"},{"text":"@林夏  ·  U03"}]}
+  ]
+}

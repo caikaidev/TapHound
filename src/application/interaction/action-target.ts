@@ -6,7 +6,7 @@ import {
   type LocatedTarget,
   type LocatorFailure
 } from "../locator/locator-resolver.js";
-import type { ActionTarget } from "./action-executor.js";
+import { touchIsCovered, type ActionTarget } from "./action-executor.js";
 
 export type TargetedAction = "click" | "longClick" | "swipe";
 
@@ -39,6 +39,12 @@ export function resolveActionTarget(
   });
   if (located.status !== "found") {
     return located;
+  }
+  if (action !== "swipe" && touchIsCovered(layout, located.point)) {
+    return {
+      status: "failed", code: "ACTION_FAILED", covered: true,
+      message: "Touch point is covered by another window"
+    };
   }
   const element = located.element;
   if (visibleElement) {

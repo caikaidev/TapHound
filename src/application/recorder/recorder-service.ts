@@ -298,6 +298,7 @@ export class RecorderService {
       );
       if (prepared.draft.action !== "scrollTo") {
         const execution = await executor.execute(
+          layout,
           prepared.draft as JourneyStep,
           actionTarget(prepared.target),
           input.signal
@@ -520,6 +521,7 @@ export class RecorderService {
         return undefined;
       }
       const swipe = await executor.swipeBounds(
+        currentLayout,
         resolved.element.bounds,
         direction,
         options.distancePercent,
@@ -619,6 +621,7 @@ export class RecorderService {
         deviceSerial: input.deviceSerial
       }).run({
         trigger: {
+          layout,
           step: {
             action: "click",
             locator: triggerTarget.locator,

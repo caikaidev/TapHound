@@ -21,7 +21,7 @@
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync,
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync,
   statSync, writeFileSync
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -158,7 +158,14 @@ class Redactor {
       packageName.split(".").slice(0, 2).join("."),
       ...orgPrefixes
     ])].filter((prefix) => prefix.includes("."));
-    this.paths = [[projectRoot, "<project>"], [homedir(), "~"]]
+    // cwd resolves symlinks, while captured paths may retain the spelling
+    // passed to --project or macOS's /var and /tmp aliases.
+    const physical = realpathSync(projectRoot);
+    const roots = new Set([projectRoot, physical]);
+    if (process.platform === "darwin") {
+      roots.add(physical.replace(/^\/private(?=\/(?:var|tmp|etc)\/)/, ""));
+    }
+    this.paths = [...Array.from(roots, root => [root, "<project>"]), [homedir(), "~"]]
       .filter(([path]) => path.length > 1);
     this.maps = {
       package: new Map([[packageName, "com.example.app"]]),

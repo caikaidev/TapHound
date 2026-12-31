@@ -37,6 +37,15 @@ class McpClient {
     this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     return work;
   }
+  async supportsRawHierarchy() {
+    // Legacy Android robots advertise the same tool schema but implement only the flat list.
+    if (process.env.MOBILEMCP_LEGACY_ROBOT === '1') return false;
+    const listing = await this.request('tools/list');
+    if (!Array.isArray(listing?.tools)) throw fail('UI_UNAVAILABLE','Invalid Mobile MCP tool list');
+    const reader = listing.tools.find(tool => tool?.name === 'mobile_list_elements_on_screen');
+    const formats = reader?.inputSchema?.properties?.format?.enum;
+    return Array.isArray(formats) && formats.includes('raw');
+  }
   async tool(name, args = {}, timeoutMs=20000) {
     const r = await this.request('tools/call', { name, arguments: args }, Math.min(timeoutMs,20000));
     const text = (r.content ?? []).filter(x => x.type === 'text').map(x => x.text).join('\n');
@@ -60,6 +69,45 @@ function parseMcpElements(raw) {
       visible:e.visible !== false && e.displayed !== false,clickable:e.clickable,bounds};
   });
 }
+// mobilecli's raw Android hierarchy preserves ancestry and the clickability
+// missing from its compact list. Every root stays in the hit-test frame.
+export function parseMobileHierarchy(raw) {
+  const invalid=()=>{throw fail('UI_UNAVAILABLE','Invalid Mobile MCP Android hierarchy');};
+  let payload;
+  try { payload=JSON.parse(raw); } catch { invalid(); }
+  if(!payload||typeof payload!=='object'||Array.isArray(payload))invalid();
+  const {hierarchy}=payload;
+  if(!Array.isArray(hierarchy)||!hierarchy.length)invalid();
+  const nodes=[];
+  function visit(item,parent,owners){
+    if(!item||typeof item!=='object'||(item.children!=null&&!Array.isArray(item.children)))invalid();
+    if(item.visible===false)return;
+    const {x,y,width,height}=item.rect??{};
+    if(![x,y,width,height].every(Number.isSafeInteger)||width<0||height<0||
+       typeof item.clickable!=='boolean'||typeof item.enabled!=='boolean'||item.visible!==true)invalid();
+    if(!width||!height)return;
+    const id=item['resource-id']??'';
+    if([id,item.text??'',item['content-desc']??''].some(v=>typeof v!=='string'))invalid();
+    const owner=/^([\w.]+):id\//.exec(id)?.[1];
+    if(owner&&owner!=='android')owners.add(owner);
+    const node={id,text:item.text??'',desc:item['content-desc']??'',enabled:item.enabled,
+      clickable:item.clickable,visible:true,bounds:[x,y,x+width,y+height],parent,children:[]};
+    parent?.children.push(node);
+    nodes.push(node);
+    for(const child of item.children??[])visit(child,node,owners);
+  }
+  for(const root of hierarchy){
+    const owners=new Set(),start=nodes.length;
+    visit(root,undefined,owners);
+    // There is no package field on this wire format. Only a single resource
+    // namespace can scope a root. An unscoped tree cannot establish absence.
+    const resourcePackage=owners.size===1?[...owners][0]:null;
+    for(let i=start;i<nodes.length;i++)nodes[i].resourcePackage=resourcePackage;
+  }
+  if(!nodes.length)invalid();
+  return nodes;
+}
+
 export async function openMobile(opts, plan, adbSerial, adbActivity) {
   const client = new McpClient(process.env.TAPHOUND_MCP_COMMAND || 'mcp-server-mobile');
   try {
@@ -70,13 +118,21 @@ export async function openMobile(opts, plan, adbSerial, adbActivity) {
       throw fail('DEVICE_CONFLICT', `ADB selected ${adbSerial}, but Mobile MCP lists other Android devices. Specify --device SERIAL`);
     }
     const bound = opts.device ?? adbSerial;
-    const chosen = bound ? android.find(x => x.id === bound) : android.length === 1 ? android[0] : undefined;
+    let chosen = bound ? android.find(x => x.id === bound) : android.length === 1 ? android[0] : undefined;
+    // mobilecli can expose an AVD name in place of the ADB serial. Only the
+    // ADB-backed reader can independently verify that alias for this session.
+    const verifiedAvd=!chosen && android.length===1 && android[0].type==='emulator' &&
+      android[0].state==='online' && await opts.verifyAvd?.(android[0].id);
+    if (verifiedAvd) chosen=android[0];
     if (!chosen) throw fail('MCP_DEVICE_UNAVAILABLE', 'Mobile MCP requires one Android device; use --device if several are connected');
     const serial = chosen.id;
     const crashSerial = adbSerial === serial ? serial : undefined;
     if ((opts.requireCrashCheck || plan.logChecks?.length) && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Crash/Logcat evidence');
     if (plan.steps.some(x => x.action === 'expectActivity') && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Activity assertions');
-    const readElements = ms => client.tool('mobile_list_elements_on_screen', { device: serial, format: 'json' },ms);
+    // Negotiate once, before the first observation. Never downgrade a failed raw frame.
+    const raw=opts.preferRaw===true && await client.supportsRawHierarchy();
+    const parse=raw?parseMobileHierarchy:parseMcpElements;
+    const readElements = ms => client.tool('mobile_list_elements_on_screen', { device: serial, format: raw?'raw':'json' },ms);
     // Keep validation and freshness failures outside the transport boundary.
     const input=async(name,args)=>{
       try { return await client.tool(name,{device:serial,...args}); }
@@ -84,13 +140,13 @@ export async function openMobile(opts, plan, adbSerial, adbActivity) {
         throw Object.assign(Error('Mobile MCP input was not confirmed',{cause}),{code:'INPUT_DISPATCH_UNCONFIRMED'});
       }
     };
-    const initialElements=parseMcpElements(await readElements());
+    const initialElements=parse(await readElements());
     return {
-      kind: 'mobile-mcp', device: serial, crashSerial, initialElements, close: () => client.close(),
+      kind: 'mobile-mcp', device: serial, crashSerial, raw, initialElements, close: () => client.close(),
       start: async () => { await client.tool('mobile_terminate_app', { device: serial, packageName: plan.packageName }).catch(() => undefined); await client.tool('mobile_launch_app', { device: serial, packageName: plan.packageName }); },
-      elements: async ms => parseMcpElements(await readElements(ms)),
+      elements: async ms => parse(await readElements(ms)),
       tap: (hit,dispatch) => {
-        const tap=coordinateTap(hit,{requireClickable:false,flat:true});
+        const tap=coordinateTap(hit,{requireClickable:raw,flat:!raw});
         return dispatch(()=>dispatchTap(tap,
           ({point}) => client.tool('mobile_click_on_screen_at_coordinates', { device:serial, ...point })),hit.nodes);
       },

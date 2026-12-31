@@ -56,6 +56,28 @@ const target = {
 };
 
 describe("ActionExecutor", () => {
+  it("blocks covered dispatch points and crossing swipes before any mutation", async () => {
+    const adb = adbPort();
+    const invalidate = vi.fn();
+    const executor = new ActionExecutor(adb, "emulator-5554", invalidate);
+    const layout = [{
+      id: "window", enabled: true, children: [],
+      occludingWindows: [{ left: 45, top: 90, right: 55, bottom: 110 }]
+    }];
+    const common = { locator: { text: "target" }, activity: checkpoint };
+    const failed = { status: "failed", code: "ACTION_FAILED" };
+    await expect(executor.execute(layout, { ...common, action: "click" }, target))
+      .resolves.toMatchObject(failed);
+    await expect(executor.execute(layout, { ...common, action: "longClick", durationMs: 500 }, target))
+      .resolves.toMatchObject(failed);
+    await expect(executor.execute(layout, {
+      ...common, action: "swipe", direction: "up", distancePercent: 0.6, durationMs: 300
+    }, target)).resolves.toMatchObject(failed);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(adb.tap).not.toHaveBeenCalled();
+    expect(adb.longClick).not.toHaveBeenCalled();
+    expect(adb.swipe).not.toHaveBeenCalled();
+  });
   it("invalidates UI observations before mutation even when ADB fails", async () => {
     const adb = adbPort(result(1));
     const beforeMutation = vi.fn();
@@ -65,7 +87,7 @@ describe("ActionExecutor", () => {
       beforeMutation
     );
 
-    await executor.execute({
+    await executor.execute([], {
       action: "click",
       locator: { resourceId: "target" },
       activity: checkpoint
@@ -85,12 +107,12 @@ describe("ActionExecutor", () => {
     const adb = adbPort();
     const executor = new ActionExecutor(adb, "emulator-5554");
 
-    await executor.execute({
+    await executor.execute([], {
       action: "click",
       locator: { resourceId: "search" },
       activity: checkpoint
     }, target);
-    await executor.execute({
+    await executor.execute([], {
       action: "longClick",
       locator: { resourceId: "search" },
       durationMs: 800,
@@ -114,12 +136,12 @@ describe("ActionExecutor", () => {
     const adb = adbPort();
     const executor = new ActionExecutor(adb, "emulator-5554");
 
-    await executor.execute({
+    await executor.execute([], {
       action: "inputText",
       text: "hello world",
       activity: checkpoint
     });
-    await executor.execute({ action: "back", activity: checkpoint });
+    await executor.execute([], { action: "back", activity: checkpoint });
 
     expect(vi.mocked(adb.inputText)).toHaveBeenCalledWith(
       "hello world",
@@ -136,7 +158,7 @@ describe("ActionExecutor", () => {
     const adb = adbPort();
     const executor = new ActionExecutor(adb, "emulator-5554");
 
-    await executor.execute({
+    await executor.execute([], {
       action: "swipe",
       locator: { resourceId: "results" },
       direction: "up",
@@ -161,7 +183,7 @@ describe("ActionExecutor", () => {
       point: { x: 540, y: 1200 }
     } as ActionTarget;
 
-    const execution = await executor.execute({
+    const execution = await executor.execute([], {
       action: "swipe",
       locator: { resourceId: "button" },
       direction: "up",
@@ -183,7 +205,7 @@ describe("ActionExecutor", () => {
     const adb = adbPort();
     const executor = new ActionExecutor(adb, "emulator-5554");
 
-    await expect(executor.execute({
+    await expect(executor.execute([], {
       action: "wait",
       activity: checkpoint
     })).resolves.toEqual({ status: "succeeded" });
@@ -195,7 +217,7 @@ describe("ActionExecutor", () => {
   it("fails target-based Actions without a resolved target", async () => {
     const executor = new ActionExecutor(adbPort(), "emulator-5554");
 
-    await expect(executor.execute({
+    await expect(executor.execute([], {
       action: "click",
       locator: { resourceId: "search" },
       activity: checkpoint
@@ -212,7 +234,7 @@ describe("ActionExecutor", () => {
       activity: checkpoint
     };
 
-    await expect(executor.execute(step)).resolves.toMatchObject({
+    await expect(executor.execute([], step)).resolves.toMatchObject({
       status: "failed",
       code: "ACTION_FAILED"
     });
@@ -223,7 +245,7 @@ describe("scrollTo defensive case", () => {
   it("returns ACTION_FAILED because scrollTo is not executed here", async () => {
     const adb = adbPort();
     const executor = new ActionExecutor(adb, "emulator-5554");
-    const outcome = await executor.execute({
+    const outcome = await executor.execute([], {
       action: "scrollTo",
       locator: { resourceId: "x" },
       container: { resourceId: "list" },
@@ -247,6 +269,7 @@ describe("swipeBounds", () => {
     const adb = { swipe } as unknown as AdbPort;
     const executor = new ActionExecutor(adb, "emulator-5554");
     const result = await executor.swipeBounds(
+      [],
       { left: 0, top: 0, right: 100, bottom: 200 },
       "up",
       0.6,

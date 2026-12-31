@@ -366,6 +366,50 @@ describe("ProposedStepValidator", () => {
     });
   });
 
+  it("does not use element touch to bypass a covered clickable point", () => {
+    const row = element({
+      clickable: true,
+      center: { x: 50, y: 95 },
+      bounds: { left: 0, top: 0, right: 100, bottom: 100 },
+      occludingWindows: [{ left: 0, top: 90, right: 100, bottom: 100 }]
+    });
+    expect(() => validate(snapshot([row]), {
+      action: "click",
+      locator: { resourceId: "target" },
+      touchPolicy: "element",
+      expect: { type: "element", locator: { resourceId: "detail" }, timeoutMs: 500 }
+    })).toThrow(expect.objectContaining({
+      code: "ACTION_UNSUPPORTED",
+      message: "click target already reports its capability; omit touchPolicy"
+    }));
+  });
+
+  it("rejects a covered swipe path only when a swipe is needed", () => {
+    const container = element({
+      scrollable: true,
+      bounds: { left: 0, top: 0, right: 100, bottom: 100 },
+      occludingWindows: [{ left: 0, top: 65, right: 100, bottom: 70 }]
+    });
+    const layout = snapshot([container]);
+    const swipe = {
+      action: "swipe", locator: { resourceId: "target" },
+      direction: "up", distancePercent: 0.6, durationMs: 300
+    } as const;
+    const scroll = {
+      ...swipe, action: "scrollTo", container: swipe.locator,
+      locator: { text: "later" }, maxSwipes: 2
+    } as const;
+    for (const step of [swipe, scroll]) {
+      expect(() => validate(layout, step)).toThrow(expect.objectContaining({
+        code: "ACTION_UNSUPPORTED", message: "Swipe path is covered by another window"
+      }));
+    }
+    expect(validate(layout, { ...swipe, direction: "left" }).action).toBe("swipe");
+    expect(validate(snapshot([container, element({
+      id: "next", resourceId: "next", text: "later"
+    })]), scroll).action).toBe("scrollTo");
+  });
+
   it("accepts touchPolicy element only for a target no ancestor claims", () => {
     const expectDetail = {
       type: "element" as const,

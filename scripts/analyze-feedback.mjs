@@ -7,14 +7,13 @@ import {join} from 'node:path';
 import {parseArgs,isDeepStrictEqual} from 'node:util';
 import {shareReport} from './feedback-share.mjs';
 import {digest,readFeedback,requireEvidence} from './feedback-archive.mjs';
-import {reason,stepSummary} from '../field-skills/taphound-flash/scripts/feedback-diagnostics.mjs';
+import {diagnosticBackends as drivers,probeSummary,reason,stepSummary} from '../field-skills/taphound-flash/scripts/feedback-diagnostics.mjs';
 import {analyzeTiming} from '../field-skills/taphound-flash/scripts/timing.mjs';
 import {evidenceStatus} from '../field-skills/taphound-flash/scripts/feedback-pack-policy.mjs';
 import {coverageProjection,missingLinks} from '../field-skills/taphound-flash/scripts/feedback-projections.mjs';
 
 const allowed=(value,list,fallback=null)=>list.includes(value)?value:fallback;
 const number=value=>Number.isSafeInteger(value)&&value>=0?value:null;
-const drivers=['mobile-mcp','android-cli','adb','appium'];
 const backend=value=>allowed(value,drivers);
 function counts(values){
   const result={};
@@ -29,8 +28,7 @@ function median(values){
 
 function summarizeBackend(run){
   const ui=run.ui;
-  const probes=(ui?.probes??run.probes??[]).map(p=>({backend:backend(p.backend),code:reason(p.code),
-    warning:p.code==='MCP_BENCHMARK_INELIGIBLE'}));
+  const probes=(ui?.probes??run.probes??[]).map(p=>({...probeSummary(p),warning:p?.code==='MCP_BENCHMARK_INELIGIBLE'}));
   const selected=backend(ui?.backend);
   return {id:run.name,requested:allowed(ui?.requestedBackend??run.requestedBackend,['auto',...drivers]),
     selected,preference:allowed(ui?.preference,['explicit','pinned','default']),capabilityPin:ui?.capabilityPin===true,
@@ -242,11 +240,12 @@ async function main(){
   }});
   if(values.share&&!positionals.length)throw new ShareError('请指定本地 ZIP 或反馈目录。');
   requireEvidence(positionals.length,'Usage: node scripts/analyze-feedback.mjs [--out NEW_DIR | --share [--attempt 001,002]] [--parts] [--receipt FILE] feedback.zip [...]');
-  requireEvidence(!values.share||values.out===undefined,'Choose --share or --out');
+  if(values.share&&values.out!==undefined)throw new ShareError('--share 和 --out 不能同时使用。');
   const attempts=[...new Set((values.attempt??[]).flatMap(arg=>arg.split(',')))];
   if(attempts.length&&(!values.share||!attempts.every(id=>/^\d{3,4}$/.test(id))||(!values.parts&&positionals.length!==1)))
     throw new ShareError('单个案例使用 --share --attempt 001,002，编号为三至四位数字。');
-  requireEvidence(!values.receipt||values.parts||positionals.length===1,'Use one receipt for one case');
+  if(values.receipt!==undefined&&!values.parts&&positionals.length>1)
+    throw new ShareError('--receipt 仅适用于单个案例。分析同一案例的多个分片时请加 --parts。');
   const receipt=values.receipt?JSON.parse(await readFile(values.receipt,'utf8')):undefined;
   if(values.receipt)requireEvidence(number(receipt?.packagingDurationMs)!==null,'Invalid export receipt');
   const cases=[],seen=new Set();

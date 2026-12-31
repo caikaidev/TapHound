@@ -393,13 +393,16 @@ test('Plan v2 refuses to combine two different screens or tap ambiguous hints',a
   const a=item('A',1),b=item('B',50);
   for(const [first,frames,code] of [
     [{action:'waitAll',targets:[{text:'A'},{text:'B'}],timeoutMs:900},[[a],[b]],'EXPECT_FAILED'],
-    [{action:'tapIfPresent',target:{text:'A'}},[[a,a]],'TARGET_AMBIGUOUS']
+    [{action:'tapIfPresent',target:{text:'A'}},[[a,a]],'TARGET_AMBIGUOUS'],
+    [{action:'tapIfPresent',target:{text:'A'}},[[a,item('B',1)]],'TAP_POINT_AMBIGUOUS']
   ]){
     const {launch,path,read}=await planCase(t,[first,{action:'expect',target:{text:'B'}}]);
     await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],sessionFrames:[[a],...frames]}));
     const r=await launch('mobile-mcp');
     assert.equal(r.failure?.code,code,JSON.stringify(r));
     if(code==='EXPECT_FAILED')assert.match(r.hint,/frozen oracle/);
+    if(code==='TAP_POINT_AMBIGUOUS')assert.match(r.hint,/window overlap/);
+    assert.equal(Object.hasOwn(r,'probes'),false);
     assert.doesNotMatch(await read('trace'),/mobile_click/);
   }
 });
@@ -697,6 +700,22 @@ test('Plan v2 reserves time for foreground confirmation after a timely absence c
   assert.equal(r.ui.reads,2);
 });
 
+test('Plan v1 keeps a failed Appium probe in the journal hint and offline summary',async t=>{
+  const ctx=await planCase(t,[title],{version:1,launchMode:'launcher'});
+  // Rejected by the local URL check before any request.
+  ctx.env.TAPHOUND_APPIUM_URL='https://localhost/PRIVATE_URL';
+  const result=await ctx.launch('appium');
+  assert.equal(result.status,'error');
+  assert.equal(result.failure?.code,'NO_BACKEND');
+  assert.match(result.hint,/bound device/);
+  assert.deepEqual(result.probes,[{backend:'appium',code:'APPIUM_URL_INVALID'}]);
+  await ctx.journal('finish','--status','INCONCLUSIVE','--summary','No reader');
+  const cli=join(import.meta.dirname,'../../scripts/analyze-feedback.mjs');
+  const {stdout}=await invoke(process.execPath,[cli,'--share',ctx.path('journal/feedback.zip')]);
+  assert.match(stdout,/appium APPIUM_URL_INVALID/);
+  assert.doesNotMatch(stdout,/PRIVATE_URL|FAKE123|localhost/);
+});
+
 test('current mode checks app before probing and preserves failed backend diagnostics',async t=>{
   for(const code of ['APP_NOT_RUNNING','LEFT_APP','NO_BACKEND']){
     const ctx=await planCase(t,[title]);
@@ -708,6 +727,12 @@ test('current mode checks app before probing and preserves failed backend diagno
     assert.ok(r.evidence.screenshot);
     assert.deepEqual(JSON.parse(await ctx.read('out/field-result.json')),r);
     assert.deepEqual(r.probes.map(p=>p.backend),code==='NO_BACKEND'?['android-cli']:[]);
+    if(code==='NO_BACKEND'){
+      const attempt=await ctx.launch('android-cli');
+      assert.equal(attempt.failure.code,code);
+      assert.match(attempt.hint,/bound device/);
+      assert.deepEqual(attempt.probes.map(p=>p.backend),['android-cli']);
+    }
   }
 });
 

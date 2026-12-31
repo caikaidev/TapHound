@@ -2,6 +2,7 @@
 import {keyFrame} from './review-media.mjs';
 import {validatePlan} from './plan-schema.mjs';
 import {openPlanSession} from './plan-v2.mjs';
+import {probeSummary,reason} from './feedback-diagnostics.mjs';
 /** TapHound portable field runner. Uses the bundled Flash ADB runner.
  *  Plan v2 shares the script session. V1 auto uses mobile-mcp, Appium, then Flash. Never switch after a test has begun.
  *  Node 22+; no required npm dependency (MCP protocol uses stdio JSON-RPC).
@@ -170,11 +171,13 @@ async function choose(opts, plan) {
       }
     } catch (error) {
       if (error.code === 'DEVICE_CONFLICT') throw error;
-      probed.push({ backend: choice, unavailable: message(error) });
+      probed.push({backend:choice,code:reason(error.code),unavailable:message(error)});
       if (opts.backend !== 'auto') break;
     }
   }
-  throw fail('NO_BACKEND', 'No backend with required capabilities. ' + probed.map(x => `${x.backend}: ${x.unavailable}`).join('; '));
+  const error=fail('NO_BACKEND', 'No backend with required capabilities. ' + probed.map(x => `${x.backend}: ${x.unavailable}`).join('; '));
+  error.probes=probed;
+  throw error;
 }
 async function find(runner, target,ms) {
   if (runner.find) return observeUi(() => runner.find(target,ms));
@@ -413,4 +416,13 @@ async function main() {
   } finally { await observer?.finish(opts.out).catch(()=>undefined); await runner.close?.(); }
 }
 try { await main(); }
-catch (error) { console.log(JSON.stringify({ status:'error', code:error.code || 'RUNNER_ERROR', message: message(error) },null,2)); process.exitCode = error.code === 'PLAN_INVALID' || error.code === 'USAGE' ? 2 : 3; }
+catch (error) {
+  const result={status:'error',code:error.code||'RUNNER_ERROR',message:message(error)};
+  // Selection can fail before a runner exists to write field-result.json.
+  if(error.code==='NO_BACKEND'&&Array.isArray(error.probes)&&error.probes.length){
+    result.probes=error.probes.map(probeSummary);
+    result.failure={code:error.code,message:'No backend with required capabilities.'};
+  }
+  console.log(JSON.stringify(result,null,2));
+  process.exitCode=error.code==='PLAN_INVALID'||error.code==='USAGE'?2:3;
+}

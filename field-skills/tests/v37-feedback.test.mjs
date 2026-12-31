@@ -118,11 +118,13 @@ test('oracle replacements retain changed requirements and potential coverage los
 test('explicit phase changes pair existing events, avoid duplicates and preserve sealed journals',()=>sandbox(async root=>{
   const fb=join(root,'case');
   const phase=name=>call(root,fb,'phase','--to',name);
+  assert.equal(call(root,fb,'start','--skill','tap-fix','--task','Fix','--phase','build').code,'USAGE');
   assert.equal(call(root,fb,'start','--skill','tap-fix','--task','Fix','--phase','source-analysis').exit,0);
   assert.equal(phase('coding').previous,'source-analysis');
   assert.equal(phase('coding').status,'unchanged');
   assert.equal(phase('PRIVATE').code,'USAGE');
   assert.equal(phase('stop').previous,'coding');
+  assert.equal(phase('stop').status,'unchanged');
   const events=(await readFile(join(fb,'timeline.jsonl'),'utf8')).trim().split('\n').map(JSON.parse).filter(e=>e.type.startsWith('phase-'));
   assert.deepEqual(events.map(e=>[e.type,e.phase]),[
     ['phase-started','source-analysis'],['phase-finished','source-analysis'],['phase-started','coding'],['phase-finished','coding']

@@ -10,7 +10,7 @@ import {searchHistory,remember} from './case-history.mjs';
 import {validatePlan} from './plan-schema.mjs';
 import {checkCapabilities} from './plan-v2.mjs';
 import {timingReport,gateFailures,timingKeys,workPhases} from './timing.mjs';
-import {reason} from './feedback-diagnostics.mjs';
+import {probeSummary} from './feedback-diagnostics.mjs';
 import {gradlePlan,reportStamp,protectPipeline} from './gradle-tests.mjs';
 import {savePerformance,home} from './local-history.mjs';
 import {startSession} from './ui-session.mjs';
@@ -401,9 +401,7 @@ async function summary(dir,output=dir,checkpoint=false) {
     if(Object.hasOwn(hints,code)){
       diagnostic.hint=hints[code];
       const probes=latest.ui?.probes??latest.probes;
-      if(Array.isArray(probes))diagnostic.probes=probes.map(p=>({
-        backend:backends.includes(p?.backend)?p.backend:null,code:reason(p?.code)
-      }));
+      if(Array.isArray(probes)&&probes.length)diagnostic.probes=probes.map(probeSummary);
     }
     return {...(warning?{performanceWarning:warning}:{}),...diagnostic};
   }

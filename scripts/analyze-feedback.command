@@ -6,6 +6,11 @@ function review_feedback_archives() {
     print -u2 '未找到 Node.js，请使用已安装 Node.js 22 或更新版本的终端。'
     return 1
   fi
+  local node_version
+  if ! node_version=$(node --version 2>/dev/null) || [[ "$node_version" != v<22->.* ]]; then
+    print -u2 '分析器需要 Node.js 22 或更新版本。请在已启用该版本的终端运行分析命令。'
+    return 1
+  fi
   local selected
   selected=$(osascript 2>/dev/null <<'APPLESCRIPT'
 try

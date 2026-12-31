@@ -217,9 +217,19 @@ test('share rejects invalid requests without partial output or sensitive errors'
   const {cwd,start,finish,analyze}=await fixture(t);
   for(const dir of ['first','second']){start(dir);finish(dir);}
   const file='first/feedback.zip',other='second/feedback.zip';
+  for(const [args,message] of [
+    [['--out','PRIVATE_PATH',file],/--share.*--out/],
+    [['--receipt','PRIVATE_PATH',file,other],/--receipt.*单个案例/]
+  ]){
+    const result=analyze('--share',...args);
+    assert.equal(result.status,1);
+    assert.equal(result.stdout,'');
+    assert.match(result.stderr,message);
+    assert.doesNotMatch(result.stderr,/PRIVATE_PATH|归档校验失败/);
+  }
   for(const args of [
     [file,join(cwd,'PRIVATE_PATH')],[file,file],['--receipt','second/export-metrics.json',file],
-    ['--out','PRIVATE_PATH',file],['--attempt','PRIVATE_INPUT',file],['--attempt','001',file],
+    ['--attempt','PRIVATE_INPUT',file],['--attempt','001',file],
     ['--attempt','001',file,other],['--attempt']
   ]){
     const result=analyze('--share',...args);
@@ -289,12 +299,13 @@ test('one offline pass covers several attempts, Gradle switches and case directo
   start(dir);
   await writeFile(join(cwd,'gradlew'),'#!/bin/sh\nexit 0\n',{mode:0o700});
   run(dir,'exec','--phase','existing-tests','--','./gradlew',':PRIVATE:test','--rerun-tasks','--no-build-cache','--tests','PRIVATE.Test','--tests=PRIVATE.Second');
-  run(dir,'exec','--phase','regression','--',process.execPath,'-e','');
+  run(dir,'exec','--phase','existing-tests','--','sh','-c','./gradlew :PRIVATE:test --rerun --tests PRIVATE.Test');
   finish(dir);
   const result=analyze('--share','--attempt','002,001','--attempt','002',dir);
   assert.equal(result.status,0,result.stderr);
   assert.deepEqual(result.stdout.match(/尝试 #\d+ ·/g),['尝试 #002 ·','尝试 #001 ·']);
   assert.match(result.stdout,/既有测试 #001 .*命令 \d+ ms.*Gradle --tests 2 次，--rerun-tasks，--no-build-cache/);
+  assert.doesNotMatch(result.stdout,/最长既有测试|既有测试 #002 .*Gradle/);
   assert.doesNotMatch(result.stdout,/PRIVATE/);
   const summary=analyze('--share',dir);
   assert.match(summary.stdout,/间隔 建案 → #001/);
@@ -306,12 +317,14 @@ test('one offline pass covers several attempts, Gradle switches and case directo
   const multi=analyze('--share',dir,'other');
   assert.match(multi.stdout,/案例 1 · tap-check/);
   assert.match(multi.stdout,/案例 2 · tap-check/);
+  assert.match(multi.stdout,/最长既有测试 #00[12]/);
   assert.match(multi.stdout,/间隔 建案 → 判定/);
   assert.doesNotMatch(multi.stdout,/PRIVATE/);
   assert.equal(analyze(dir).status,0);
   const [{timing,gaps,existingTests}]=JSON.parse(await readFile(join(cwd,'analysis/timing.json')));
   assert.equal(gaps.reduce((sum,g)=>sum+g.unattributedMs,0),timing.unattributedMs);
   assert.deepEqual(existingTests[0].gradle,{rerunTasks:true,rerun:false,noBuildCache:true,filters:2});
+  assert.equal(existingTests[1].gradle,null);
   assert.doesNotMatch(JSON.stringify(existingTests),/PRIVATE/);
   for(const [args,message] of [
     [['--attempt','001,999',dir],/编号不存在/],
@@ -329,4 +342,21 @@ test('one offline pass covers several attempts, Gradle switches and case directo
     assert.equal(invalid.stdout,'');
     assert.doesNotMatch(invalid.stderr,/PRIVATE/);
   }
+});
+
+test('macOS launcher requires Node 22 before opening the archive picker',{skip:process.platform!=='darwin'},async t=>{
+  const {cwd}=await fixture(t);
+  const launcher=join(import.meta.dirname,'../../scripts/analyze-feedback.command');
+  await writeFile(join(cwd,'node'),'#!/bin/sh\n[ "$1" = --version ] || exit 2\necho "$TEST_NODE_VERSION"\n',{mode:0o700});
+  await writeFile(join(cwd,'osascript'),'#!/bin/sh\ntouch picker-opened\n',{mode:0o700});
+  const launch=version=>spawnSync('/bin/zsh',['-f',launcher],{cwd,encoding:'utf8',timeout:5000,
+    env:{...process.env,PATH:cwd+':'+process.env.PATH,TEST_NODE_VERSION:version}});
+  for(const version of ['v18.20.0','v20.19.1','unknown']){
+    const result=launch(version);
+    assert.equal(result.status,1);
+    assert.match(result.stderr,/Node\.js 22/);
+    await assert.rejects(readFile(join(cwd,'picker-opened')),{code:'ENOENT'});
+  }
+  assert.equal(launch('v22.0.0').status,0);
+  assert.equal(await readFile(join(cwd,'picker-opened'),'utf8'),'');
 });

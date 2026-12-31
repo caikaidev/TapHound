@@ -97,7 +97,7 @@ function timingLines(c){
   }
   if(c.existingTests.length){
     const longest=c.existingTests.reduce((a,b)=>a.durationMs>=b.durationMs?a:b);
-    lines.push(testLine(longest));
+    lines.push('最长'+testLine(longest));
   }
   if(c.sessions.length){
     const selected=[...new Set(c.sessions.map(s=>s.selected).filter(Boolean))];

@@ -20,6 +20,11 @@ const reasons=['APK_IDENTITY_REQUIRED','APP_CRASHED','APP_NOT_INSTALLED','APP_NO
   'TEST_REPORT_EMPTY','TEST_REPORT_INVALID','GATE_SCENARIO_EVIDENCE','CUSTOM_ASSERTION_UNVERIFIED'];
 
 export const reason=value=>reasons.includes(value)?value:'OTHER';
+// Plan v1 also probes Appium. This list is for reporting only, never reader selection.
+export const diagnosticBackends=Object.freeze(['mobile-mcp','android-cli','adb','appium']);
+export function probeSummary(probe){
+  return {backend:diagnosticBackends.includes(probe?.backend)?probe.backend:null,code:reason(probe?.code)};
+}
 const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
 
 export function stepSummary(step){

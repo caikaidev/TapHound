@@ -4,7 +4,7 @@
 
 ## 先分享本地摘要
 
-macOS 用户可以直接在 Finder 中双击 [analyze-feedback.command](../scripts/analyze-feedback.command)，按住 Command 选择一份或多份完整的本地 ZIP。它只调用系统文件选择器和仓库中的 Node.js 分析器。结果显示在终端，按回车结束。分片请使用下方的 `--parts` 命令。
+macOS 用户可以直接在 Finder 中双击 [analyze-feedback.command](../scripts/analyze-feedback.command)，按住 Command 选择一份或多份完整的本地 ZIP。启动器先检查 Node.js 版本。若 Finder 找不到 Node.js 22 或更新版本，请在已启用该版本的终端中执行下方命令。结果显示在终端，按回车结束。分片请使用下方的 `--parts` 命令。
 
 在 TapHound 仓库根目录用 Node.js 22+ 运行。把 `FB` 换成反馈目录。已有 Field 3.26 独立包可以直接使用，分析器只需更新仓库代码。
 

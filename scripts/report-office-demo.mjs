@@ -57,7 +57,7 @@ function audit(row){
       check(before,'urgent_body','会议地点已变更，请确认。');
       check(before,'acknowledge','我已知晓');
       check(after,'acknowledged','已确认提醒');
-      assert.ok(!after.some(n=>n.pkg===pkg && n.id?.endsWith('urgent_body')));
+      assert.ok(!after.some(n=>n.pkg===pkg && n.id?.split('/').at(-1)==='urgent_body'));
     }else{
       check(nodes,'subject','Weekly-42');
       check(nodes,'body','Meet-at-1730');

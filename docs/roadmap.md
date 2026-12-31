@@ -1,6 +1,6 @@
 # TapHound 跨会话交接与路线图
 
-**下一步在完整工作流复测 Mobile MCP 的收益。** 3.22 与 3.23 是固定基线，3.24 是本地候选。当前虚拟机没有办公 IM 应用，已使用独立的[小组办公室 Demo](../examples/office-demo/README.md) 完成三版本轮转实测。3.24 的 journal 中位数比 3.22 降低 11.08%。另在 Demo 1.2 的 GlassInput 发送计划上，Mobile MCP 比 Android CLI 少用 36.98% 时间。两次实验的 APK 和计量范围不同，结果不能合并。真实办公应用和端到端 50% 目标仍未验证。
+**下一步在完整工作流复测 Mobile MCP 的收益。** 3.22 与 3.23 是固定基线，3.24 是 PR #30 的候选版本。当前虚拟机没有办公 IM 应用，已使用独立的[小组办公室 Demo](../examples/office-demo/README.md) 完成三版本轮转实测。3.24 的 journal 中位数比 3.22 降低 11.08%。另在 Demo 1.2 的 GlassInput 发送计划上，Mobile MCP 比 Android CLI 少用 36.98% 时间。两次实验的 APK 和计量范围不同，结果不能合并。真实办公应用和端到端 50% 目标仍未验证。
 
 ## 新会话从这里开始
 
@@ -12,9 +12,9 @@
 git status -sb
 git log -1 --oneline
 gh pr list --state open
-gh pr view codex/field-324-office-mcp --json number,url,state,headRefOid,baseRefName,mergeCommit,statusCheckRollup
+gh pr view 30 --json number,url,state,headRefOid,baseRefName,mergeCommit,statusCheckRollup
 gh pr view 29 --json state,headRefName,headRefOid,baseRefName,mergeCommit
-gh pr checks 29
+gh pr checks 30
 ```
 
 ### 可核实的交接基线
@@ -23,7 +23,7 @@ gh pr checks 29
 |---|---|---|
 | [PR #28](https://github.com/caikaidev/TapHound/pull/28) 合并提交 `cf1441c`，Field 3.22 | 双独立包、受管会话、Android CLI 窗口读取、按任务重跑 Gradle、计时和上传分片 | 可用于对照的旧版本，不能当作已测的新性能基准 |
 | [PR #29](https://github.com/caikaidev/TapHound/pull/29) 已合并，最终分支提交 `dac2941`，合并提交 `00f3ffb`，Field 3.23 | Plan v2、共享设备操作、可选点击、同屏断言、中文输入选择、按断言标记回归、前台重试和日志派发窗口。[PR 最终检查](https://github.com/caikaidev/TapHound/actions/runs/52876575652/job/163694752730) 通过 | 只作为固定对照版本。存在下述同包系统窗口误匹配 |
-| 2026-12-31，[分支 PR](https://github.com/caikaidev/TapHound/pulls?q=head%3Acodex%2Ffield-324-office-mcp) 基于 `00f3ffb`，Field 3.24 / feedbackRevision 3.24 | 修复窗口定位范围、Core 窗口解析、Core feedback-pack 对项目符号链接及 macOS 临时路径别名的脱敏。新增 Mobile MCP 模拟器校验和离线办公 Demo。更新两包与安装器测试 | 用上方命令核对最新提交、CI 和合并状态。升级前先用原版本完成或导出旧任务，新版新建目录，重新测速 |
+| 2026-12-31，[PR #30](https://github.com/caikaidev/TapHound/pull/30) 基于 `00f3ffb`，Field 3.24 / feedbackRevision 3.24 | 修复窗口定位范围、Core 窗口解析、Core feedback-pack 对项目符号链接及 macOS 临时路径别名的脱敏。新增 Mobile MCP 模拟器校验和离线办公 Demo。更新两包与安装器测试 | 用上方命令核对最新提交、CI 和合并状态。升级前先用原版本完成或导出旧任务，新版新建目录，重新测速 |
 
 PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输入未确认、断言后前台校验和 current 模式探测顺序的回归测试。第二轮复审修复覆盖启动闪退 RED、持续采样预算、dump 异常、被拦截点击和 ADB 输入未确认。详见 [失败分类表](plan-v2-design.md)。真机对照时额外核对启动进程、首次前台切换耗时、Compose 点击能力和 /data/local/tmp 的 dump 权限。
 
@@ -41,7 +41,7 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 | Field 3.24 两个独立 ZIP | 8 | 0 | (333, 1852) |
 | Core Android CLI 适配器修复前 → 后 | 0 → 8 | 0 | 无 → (333, 1852) |
 
-复现旧版时将 `git archive <基线 SHA> field-skills/taphound-flash/scripts` 解到独立临时目录。对同一窗口样本调用该版本的 `parseAndroidLayout(raw, 'example.app2')`，用 `coordinateMatches` 按 ID、文本或描述核对原节点身份，再用 `coordinateTap` 计算点。未发送输入。3.24 的全窗口 dump 保留诊断与冲突检查。业务定位排除同包系统控件及嵌入的其他包控件。Core 遇到多个应用窗口或其他窗口覆盖应用控件中心会保守拒绝，仍需观察浮窗和输入法下的可用性。旧版只有 center 的节点在 Core 可用，Field 缺 bounds 时继续拒绝点击。
+复现旧版时将 `git archive <基线 SHA> field-skills/taphound-flash/scripts` 解到独立临时目录。对同一窗口样本调用该版本的 `parseAndroidLayout(raw, 'example.app2')`，用 `coordinateMatches` 按 ID、文本或描述核对原节点身份，再用 `coordinateTap` 计算点。未发送输入。3.24 的全窗口 dump 保留诊断与冲突检查。业务定位排除同包系统控件及嵌入的其他包控件。Core 仍拒绝多个应用窗口。单应用窗口可与输入法、系统栏共存，允许空窗口省略 `content`。快照保留其他可见窗口的边界，实际点击点或滑动路径与其相交时拒绝派发。读到控件不代表它可触达。旧版只有 center 的节点在 Core 可用，Field 缺 bounds 时继续拒绝点击。
 
 ### 本轮检查与边界
 
@@ -84,15 +84,16 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 2026-12-31 仅原位更新办公 Demo。保留独立 GlassInput 示例，未修改其源码仓库。使用本机相邻的 `android-input-view-demo` 项目（`71fd3c0`）及其 Gradle 缓存，构建时传 `--glassinput ../android-input-view-demo`。无参数仍构建 SDK 基础版。详见 [Demo 构建与后端对照](../examples/office-demo/README.md#im-01-本地发送与后端对照)。
 
 - 已全局安装 `mcp-server-mobile`，TapHound 按需通过 stdio 调用。npm 提示 MCP SDK peer 依赖范围冲突，实测枚举、读取、点击和输入均可用。未修改客户端配置或全局后端偏好。Mobile MCP 和 Android CLI 的测试服务会争用 UiAutomation，按组运行并在切换前释放本轮服务。启动受阻的样本已保留，未计入成功耗时。
-- 本机 MCP 返回 AVD 名称，新增共享 reader 的序列号核验和 raw 层级解析，保留点击冲突拦截。见 [设计边界](plan-v2-design.md) 和 [测试](../field-skills/tests/mobile-avd.test.mjs)。不涉及 Journey Core 和 Plan v1。暂未验证无资源 ID 的纯 Compose 页面、多个模拟器或实体设备。
+- 本机 MCP 返回 AVD 名称。PR #30 复审后，设备核验与格式协商独立。共享 reader 根据 `tools/list` 选择 raw，序列号直连与 AVD 别名规则相同。旧测速记录需重测（`readerRevision=4`）。见 [设计边界](plan-v2-design.md) 和 [测试](../field-skills/tests/mobile-avd.test.mjs)。不涉及 Journey Core 和 Plan v1。直连序列号仅经模拟服务验证。尚需在实体设备、多模拟器、无资源 ID 的纯 Compose 页面及嵌入第三方组件的混合命名空间上复测。无法判定唯一资源包名的根继续排除在业务定位之外。
 - 同一 11 步 IM-01，分组预热后各 3/3 通过。Mobile MCP 与 Android CLI 计划中位数分别为 7.659 s 和 12.154 s，步骤读屏分别为 4.686 s 和 8.457 s。另用 MCP 验证了中文输入重进、短语插入和全部四份 CROSS-02 计划（86 步）。Android CLI 原四场景独立包回归 4/4 通过。证据在本地忽略目录 `examples/office-demo/build/im01-*`、`glass-mcp-*` 和 `benchmark-T4GsHi/`。
+- 复审回归使用 Demo 1.2 和本机 Mobile MCP 1.0.25。开启崩溃检查，`IM-01-zh` 11 步通过，重进可见中文本地回复。证据在 `examples/office-demo/build/review-zh-1798685983/`。此轮未重新计入性能对照。Core 遮挡检查使用单测和布局样本，尚未执行 Core 设备验收。
 - 下轮优先固定同一 APK 和独立包，分别测冷服务启动和热服务的完整 journal。记录启动失败、切换成本、遮挡负例以及可观测的窗口范围，再决定是否调整推荐策略。
 
 ## 当前优先级与完成条件
 
 | 顺序 | 工作 | 完成条件 |
 |---|---|---|
-| 1 | 真机复测并保存基线 | 同一业务版本上比较 3.22 与 3.23，执行下列首批场景，报告不稳定项、完整证据与耗时。没有设备时只做模拟检查并注明缺口 |
+| 1 | 真机复测并保存基线 | 在同一 APK 上先比较 3.24 的 Mobile MCP 与 Android CLI 完整 journal。具备真实办公环境后，再用 3.22、3.23 基线对照 3.24，报告首批场景的证据、耗时与不稳定项 |
 | 2 | 按真实瓶颈优化 | 对最大可避免耗时给出步骤级证据。优先减少无效 attempt、重复冷启动、独立 dump 和 Agent 往返。相同业务断言及门禁继续通过，故意制造的失败仍被拦截 |
 | 3 | 逐步共享底层实现 | 已加入两代布局样本与 Core / Field 契约。继续补多窗口与遮挡边界，再迁移解析器、定位器和观测逻辑。保持独立安装、零额外 npm 运行依赖与可诊断性 |
 | 4 | 项目经验复用与中断恢复 | 小范围试点导航和定位器复用，确认失效回退、隐私隔离和新鲜证据。具备操作幂等性判断后再设计恢复 |
@@ -124,7 +125,7 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 
 历史用户报告约 34.7 分钟，26 次 attempt。构建 318 秒、目标 319 秒、回归 278 秒、既有单测 76 秒、安装 19 秒。余下约 1072 秒是按五项相减的未归因差额，不能视为 Agent 思考时间或实测 outsideMs。原 worktree 已删除，缺少完整计时数据。Mobile MCP 的 1849 ms 是三次读取的中位数。Android CLI 后来在桌面单独读通，不能推出业务页上的成功率。
 
-- 固定设备、系统与工具版本、应用源码与 APK、账号、联网条件、测试数据、起始页面、Agent 模型、覆盖范围和门禁。对比同类任务，区分单纯验收和包含代码修复的任务。3.22 使用等价脚本，3.23 使用 v2，保留新旧步骤对照。
+- 固定设备、系统与工具版本、应用源码与 APK、账号、联网条件、测试数据、起始页面、Agent 模型、覆盖范围和门禁。对比同类任务，区分单纯验收和包含代码修复的任务。3.22 使用等价脚本，3.23 与 3.24 使用 v2，保留新旧步骤对照。
 - 建议每组至少三轮，交替顺序，首次冷启动与后续热运行分开。保留每次原始记录和失败原因。报告完成率、错误 PASS 数、端到端耗时中位数和范围。失败提前退出不得算作更快完成。
 - 分别报告用户请求到最终答复的墙钟耗时、journal 的 `totalMs` 和导出时间。用同口径中位数计算 `1 − 新版耗时 / 基线耗时`。目标至少 50%，若基线确实为 34.7 分钟则目标至多 17.35 分钟。**尚无真机达标结论。**
 - [timing.mjs](../field-skills/taphound-flash/scripts/timing.mjs) 的 `totalMs` 从建案到最终判定，未完成时计算到当前。只比较 final 为 true 的报告。检查 `unmeasured`、`insideMs`、`outsideMs`、`gapBeforeMs`、`phaseMs`、`uiReads`、`uiReadMs`、`retryMs` 和 `gateFailures`。阶段与读取、重试、采证时间重叠，不可相加。UI 统计只覆盖被记录的读取。Agent 调用数、重启次数和工具等待需另从宿主记录与设备轨迹核对。

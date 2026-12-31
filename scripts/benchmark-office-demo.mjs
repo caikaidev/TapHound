@@ -67,8 +67,15 @@ for(let round=0;round<rounds;round++){
     const journal=(op,...args)=>{
       const child=spawnSync(process.execPath,[runtimes.get(version),op,'--dir',dir,...args],{cwd,timeout:180000,
         encoding:'utf8',env:{...process.env,TAPHOUND_HOME:join(output,'history')},maxBuffer:16000000});
-      const result=JSON.parse(child.stdout||'{}');
-      if(child.status!==0 || result.failure) throw Error(result.failure?.code??result.code??child.error?.code??'Journal failed');
+      let result;
+      try { result=JSON.parse(child.stdout); } catch { /* Never print raw journal output. */ }
+      const invalid=!result || typeof result!=='object' || Array.isArray(result);
+      if(invalid || child.status!==0 || result.failure){
+        const reason=child.error?.code??(invalid?'Invalid journal JSON':result.failure?.code??result.code??'Journal failed');
+        const log=join(output,version,'round-'+(round+1)+'-'+op+'-stderr.log');
+        if(child.stderr)writeFileSync(log,child.stderr,{mode:0o600});
+        throw Error(op+' ('+(child.signal??child.status)+') '+reason+(child.stderr?' — stderr: '+log:''));
+      }
       return result;
     };
     const row={version,round:round+1,completed:false,scenarios:[]};

@@ -5,6 +5,7 @@ export default tseslint.config(
   {
     ignores: [
       "coverage/**",
+      "examples/office-demo/build/**",
       "dist/**",
       ".build-tools/**",
       "eslint.config.js",

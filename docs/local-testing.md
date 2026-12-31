@@ -115,6 +115,8 @@ node dist/cli/main.js doctor \
 
 When there are no online devices, exit code 3 and `DEVICE_UNAVAILABLE` are acceptable; this does not count as passing real-device acceptance. When multiple devices are online, subsequent commands must explicitly select one using `--device <serial>`.
 
+For the separate Field Skills IM and draft benchmark and the layered message-to-task flow, follow the [offline office demo guide](../examples/office-demo/README.md). It runs on a dedicated emulator using its own APK and test data.
+
 ## 5. Run the Android Demo Journey
 
 TapHound does not compile or install the APK. Before running real-device acceptance, install the demo app onto the device first:

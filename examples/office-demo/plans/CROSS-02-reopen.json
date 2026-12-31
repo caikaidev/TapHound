@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "packageName": "dev.taphound.office",
+  "launchMode": "activity",
+  "activity": ".OfficeActivity",
+  "steps": [
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"workspace"},{"id":"task_state"},{"text":"待处理 · #7"},{"id":"task_summary"},{"text":"林夏 · U04   /   高优先级"},{"id":"open_task"}]},
+    {"action":"tap","target":{"id":"open_task"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"task_source"},{"text":"我们周五在一号会议室见。"},{"id":"task_summary"},{"text":"林夏 · U04   /   高优先级"},{"id":"goto_source"},{"text":"标记完成"}]},
+    {"action":"tap","target":{"id":"toggle_done"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"task_source"},{"text":"我们周五在一号会议室见。"},{"id":"task_summary"},{"text":"林夏 · U04   /   高优先级"},{"id":"goto_source"},{"text":"重新打开待办"}]},
+    {"action":"tap","target":{"id":"goto_source"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"message_7"},{"id":"member_3"},{"id":"message_more"},{"text":"我们周五在一号会议室见。"},{"id":"task_state"},{"text":"已完成 · #7"},{"text":"林夏 · U04   /   高优先级"}]},
+    {"action":"tap","target":{"id":"open_task"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"task_source"},{"text":"我们周五在一号会议室见。"},{"id":"task_summary"},{"text":"林夏 · U04   /   高优先级"},{"id":"goto_source"},{"text":"重新打开待办"}]},
+    {"action":"tap","target":{"id":"home"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"workspace"},{"id":"open_task"},{"text":"已完成 · #7"},{"text":"林夏 · U04   /   高优先级"}]}
+  ]
+}

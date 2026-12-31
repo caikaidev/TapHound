@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "packageName": "dev.taphound.office",
+  "launchMode": "current",
+  "steps": [
+    {"action":"expect","target":{"id":"workspace"}},
+    {"action":"tap","target":{"id":"new_draft"}},
+    {"action":"tap","target":{"id":"subject"}},
+    {"action":"type","text":"Weekly-42"},
+    {"action":"tap","target":{"id":"body"}},
+    {"action":"type","text":"Meet-at-1730"},
+    {"action":"tap","target":{"id":"save_draft"}},
+    {"action":"waitAll","targets":[{"id":"workspace"},{"id":"draft_42"}]},
+    {"action":"tap","target":{"id":"draft_42"}},
+    {"action":"waitAll","scenario":"MAIL-02","targets":[{"id":"subject"},{"text":"Weekly-42"},{"id":"body"},{"text":"Meet-at-1730"},{"id":"draft_state"},{"text":"草稿 · 未发送"}]}
+  ]
+}

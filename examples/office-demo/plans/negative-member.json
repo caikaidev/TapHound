@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "packageName": "dev.taphound.office",
+  "launchMode": "activity",
+  "activity": ".OfficeActivity",
+  "steps": [
+    {"action":"expect","target":{"id":"workspace"}},
+    {"action":"tap","target":{"id":"open_thread"}},
+    {"action":"waitAll","targets":[{"id":"message_7"},{"text":"RoomB-1730"},{"id":"member_3"}]},
+    {"action":"expect","target":{"id":"member_4"},"timeoutMs":3500}
+  ]
+}

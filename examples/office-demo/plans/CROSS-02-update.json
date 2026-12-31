@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "packageName": "dev.taphound.office",
+  "launchMode": "activity",
+  "activity": ".OfficeActivity",
+  "steps": [
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"workspace"},{"text":"已完成 · #7"},{"text":"林夏 · U04   /   高优先级"}]},
+    {"action":"tap","target":{"id":"open_thread"}},
+    {"action":"tap","target":{"id":"message_more"}},
+    {"action":"tap","target":{"id":"menu_task"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"sheet_title"},{"id":"selection"},{"text":"林夏 · U04   /   高优先级"}]},
+    {"action":"tap","target":{"id":"owner_3"}},
+    {"action":"tap","target":{"id":"high_priority"}},
+    {"action":"tap","target":{"id":"review_task"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"confirm_task"},{"id":"review_summary"},{"text":"林夏 · U03   /   普通优先级"}]},
+    {"action":"tap","target":{"id":"confirm_task"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"member_3"},{"id":"message_7"},{"id":"task_state"},{"text":"已完成 · #7"},{"id":"task_summary"},{"text":"林夏 · U03   /   普通优先级"}]},
+    {"action":"tap","target":{"id":"message_more"}},
+    {"action":"tap","target":{"id":"menu_edit"}},
+    {"action":"tap","target":{"id":"revision"}},
+    {"action":"type","text":"Studio-7"},
+    {"action":"tap","target":{"id":"save_message"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"member_3"},{"id":"message_7"},{"text":"Studio-7"},{"text":"已完成 · #7"},{"text":"林夏 · U03   /   普通优先级"}]},
+    {"action":"tap","target":{"id":"open_task"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"task_source"},{"text":"Studio-7"},{"id":"task_summary"},{"text":"林夏 · U03   /   普通优先级"},{"text":"重新打开待办"}]},
+    {"action":"tap","target":{"id":"toggle_done"}},
+    {"action":"tap","target":{"id":"goto_source"}},
+    {"action":"waitAll","scenario":"CROSS-02","targets":[{"id":"member_3"},{"id":"message_7"},{"text":"Studio-7"},{"id":"task_state"},{"text":"待处理 · #7"},{"text":"林夏 · U03   /   普通优先级"},{"id":"open_task"}]}
+  ]
+}

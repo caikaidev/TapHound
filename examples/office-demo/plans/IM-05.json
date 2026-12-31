@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packageName": "dev.taphound.office",
+  "launchMode": "activity",
+  "activity": ".OfficeActivity",
+  "steps": [
+    {"action":"expect","target":{"id":"workspace"}},
+    {"action":"tap","target":{"id":"open_thread"}},
+    {"action":"waitAll","scenario":"IM-05","targets":[{"id":"message_7"},{"text":"RoomB-1730"},{"id":"member_3"},{"text":"@林夏  ·  U03"}]}
+  ]
+}

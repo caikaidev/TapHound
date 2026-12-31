@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "packageName": "dev.taphound.office",
+  "launchMode": "activity",
+  "activity": ".OfficeActivity",
+  "steps": [
+    {"action":"tap","target":{"id":"reset_sample"}},
+    {"action":"tap","target":{"id":"open_thread"}},
+    {"action":"waitAll","scenario":"IM-01","targets":[{"id":"chat_editor"},{"id":"message_7"}]},
+    {"action":"tap","target":{"id":"chat_editor"}},
+    {"action":"type","text":"周五见42"},
+    {"action":"waitAll","scenario":"IM-01","targets":[{"id":"chat_editor"},{"text":"周五见42"}]},
+    {"action":"tap","target":{"text":"本地发送"}},
+    {"action":"waitAll","scenario":"IM-01","targets":[{"id":"latest_reply"},{"text":"周五见42"},{"text":"我   ·   仅本机   #8"},{"id":"chat_editor"}]},
+    {"action":"tap","target":{"id":"home"}},
+    {"action":"tap","target":{"id":"open_thread"}},
+    {"action":"waitAll","scenario":"IM-01","targets":[{"id":"latest_reply"},{"text":"周五见42"},{"text":"我   ·   仅本机   #8"},{"id":"member_3"}]}
+  ]
+}

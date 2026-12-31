@@ -1,6 +1,6 @@
 # TapHound 跨会话交接与路线图
 
-**下一步先做 3.23 真机对照验证。** 用户只上传独立 Skill，当前优先服务一款含 IM、日程、邮件和 Todo 的 Android 办公应用。重点是减少端到端验收时间和无效重试。无需用户安装完整 TapHound，也不要让用户在每个提示词里重复说明后端和证据格式。
+**下一步在完整工作流复测 Mobile MCP 的收益。** 3.22 与 3.23 是固定基线，3.24 是本地候选。当前虚拟机没有办公 IM 应用，已使用独立的[小组办公室 Demo](../examples/office-demo/README.md) 完成三版本轮转实测。3.24 的 journal 中位数比 3.22 降低 11.08%。另在 Demo 1.2 的 GlassInput 发送计划上，Mobile MCP 比 Android CLI 少用 36.98% 时间。两次实验的 APK 和计量范围不同，结果不能合并。真实办公应用和端到端 50% 目标仍未验证。
 
 ## 新会话从这里开始
 
@@ -11,6 +11,8 @@
 ```bash
 git status -sb
 git log -1 --oneline
+gh pr list --state open
+gh pr view codex/field-324-office-mcp --json number,url,state,headRefOid,baseRefName,mergeCommit,statusCheckRollup
 gh pr view 29 --json state,headRefName,headRefOid,baseRefName,mergeCommit
 gh pr checks 29
 ```
@@ -20,11 +22,71 @@ gh pr checks 29
 | 基线 | 已完成 | 仍需确认 |
 |---|---|---|
 | [PR #28](https://github.com/caikaidev/TapHound/pull/28) 合并提交 `cf1441c`，Field 3.22 | 双独立包、受管会话、Android CLI 窗口读取、按任务重跑 Gradle、计时和上传分片 | 可用于对照的旧版本，不能当作已测的新性能基准 |
-| [PR #29](https://github.com/caikaidev/TapHound/pull/29) 已验证提交 `222c759`，分支 `codex/skills-plan-v2`，Field 3.23 | Plan v2、共享设备操作、可选点击、同屏断言、中文输入选择、按断言标记回归、前台重试和日志派发窗口。216 项 Field 测试通过，[该提交 CI](https://github.com/caikaidev/TapHound/actions/runs/52871942091) 通过 | 写入本记录时 PR 尚未合并。后续以实时 PR 状态为准。两个独立包只在模拟后端跑通过 7 步邮件草稿示例 |
+| [PR #29](https://github.com/caikaidev/TapHound/pull/29) 已合并，最终分支提交 `dac2941`，合并提交 `00f3ffb`，Field 3.23 | Plan v2、共享设备操作、可选点击、同屏断言、中文输入选择、按断言标记回归、前台重试和日志派发窗口。[PR 最终检查](https://github.com/caikaidev/TapHound/actions/runs/52876575652/job/163694752730) 通过 | 只作为固定对照版本。存在下述同包系统窗口误匹配 |
+| 2026-12-31，[分支 PR](https://github.com/caikaidev/TapHound/pulls?q=head%3Acodex%2Ffield-324-office-mcp) 基于 `00f3ffb`，Field 3.24 / feedbackRevision 3.24 | 修复窗口定位范围、Core 窗口解析、Core feedback-pack 对项目符号链接及 macOS 临时路径别名的脱敏。新增 Mobile MCP 模拟器校验和离线办公 Demo。更新两包与安装器测试 | 用上方命令核对最新提交、CI 和合并状态。升级前先用原版本完成或导出旧任务，新版新建目录，重新测速 |
 
 PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输入未确认、断言后前台校验和 current 模式探测顺序的回归测试。第二轮复审修复覆盖启动闪退 RED、持续采样预算、dump 异常、被拦截点击和 ADB 输入未确认。详见 [失败分类表](plan-v2-design.md)。真机对照时额外核对启动进程、首次前台切换耗时、Compose 点击能力和 /data/local/tmp 的 dump 权限。
 
 上述是代码基线，文档提交可能在它之后。不要用旧 CI 代表新提交。仓库中的 `docs/v3.7-revision-plan.md` 是历史设计，旧版 Journey 工作流也不决定当前 Field 默认入口。
+
+## Android CLI 布局对照
+
+2026-12-31 在一台在线设备的当前屏幕执行 4 次 `android layout --device="$SERIAL" --no-idle`，工具版本 1.1.17205650。只读授权到采集脱敏布局为止，未启动、切换或操作应用。首次调用 1028 ms，随后 839、854、844 ms，中位数 844 ms。4 次均读到 3 个窗口、18 个视图。只统计这条命令的墙钟时间，不能外推到业务页或替代 journal。
+
+首帧在内存中按字段白名单处理，包名、窗口名、类名、资源 ID、文本和描述替换为别名，保留几何、层级、部分交互标记和别名相等关系。见 [1.1 窗口树](../test/fixtures/android-cli/layout-windows.json) 与已有的 [1.0 平铺样本](../test/fixtures/android-cli/layout-output.json)。原始布局、序列号和截图均未入库。
+
+| 同帧离线回放 | 包名限定后的可识别节点 | 同包 SYSTEM 控件 `item4` 命中数 | 应用 `item32` 的计算坐标 |
+|---|---:|---:|---|
+| Field 3.22 / 3.23 | 11 | 1 | (333, 1852) |
+| Field 3.24 两个独立 ZIP | 8 | 0 | (333, 1852) |
+| Core Android CLI 适配器修复前 → 后 | 0 → 8 | 0 | 无 → (333, 1852) |
+
+复现旧版时将 `git archive <基线 SHA> field-skills/taphound-flash/scripts` 解到独立临时目录。对同一窗口样本调用该版本的 `parseAndroidLayout(raw, 'example.app2')`，用 `coordinateMatches` 按 ID、文本或描述核对原节点身份，再用 `coordinateTap` 计算点。未发送输入。3.24 的全窗口 dump 保留诊断与冲突检查。业务定位排除同包系统控件及嵌入的其他包控件。Core 遇到多个应用窗口或其他窗口覆盖应用控件中心会保守拒绝，仍需观察浮窗和输入法下的可用性。旧版只有 center 的节点在 Core 可用，Field 缺 bounds 时继续拒绝点击。
+
+### 本轮检查与边界
+
+- Node 26.15.1，`npm run coverage` 通过 169 个文件、2342 项测试，跳过 4 项。最近完整复跑语句覆盖率 85.89%，分支 77.02%。`npm run typecheck`、`npm run lint`、`npm run build`、品牌重绘无差异和 CLI 帮助检查通过。构建和打包按序运行，Vitest 启动时会重建 dist。
+- `npm run check:field` 通过 231 项 Field 测试，包含 Demo 计划契约及模拟器别名测试。沙箱内模拟服务监听回环地址遇到 EPERM，沙箱外全量复跑、npm 文件清单、隔离安装和重装冲突检查均通过。独立 ZIP 用下方命令生成，两包均通过 `unzip -tq`。重点复查 [Field 布局测试](../field-skills/tests/android-layout.test.mjs)、[Core 窗口测试](../test/adapters/android-cli/window-layout.test.ts) 和 [Plan v2 系统窗口负例](../field-skills/tests/ui-session.test.mjs)。
+- `node --test field-skills/tests/office-layout.test.mjs` 在独立包中运行四项模拟。IM-02 检查重进后成员标识，故意换成同名不同 ID 时失败。IM-04 保留窗口归属和可见文本，拦截被遮挡的点击。IM-05 核对模拟 force-stop、launcher 和重新定位顺序。MAIL-02 校验输入、保存、重新打开和草稿内容，检查未点击发送。模拟帧按模拟 ADB 操作推进，不证明真实成员绑定、弹窗消失、进程持久化或未发信，也未完成业务三道门禁。
+- 真正的办公项目仍需测试 APK、专用账号、可清理数据和授权动作。迁移共享代码前继续补 [Core 适配器](../src/adapters/android-cli/layout-parser.ts) 和 [Field 解析器](../field-skills/taphound-flash/scripts/android-layout.mjs) 的多窗口与遮挡样本。
+
+## 2026-12-31 Android 虚拟机基线 · Demo 1.0
+
+用户另行授权在当前虚拟机安装和操作独立 Demo。应用 `dev.taphound.office` 仅保存本地样本，无网络权限。原 Journey Demo 保持原样。首个横屏 APK 的还原按钮超出视口，IM-02 超时退出。固定手机竖屏后重新开始完整对照。见 [构建、复现命令和逐轮脱敏结果](../examples/office-demo/README.md)。
+
+| Field | 4 场景轮次 | journal 中位数与范围 | 相对 3.22 降幅 |
+|---|---:|---:|---:|
+| 3.22 受管脚本 | 3/3 | 44.542 s（43.935–44.589） | 基线 |
+| 3.23 Plan v2 | 3/3 | 39.797 s（39.124–40.025） | 10.65% |
+| 3.24 Plan v2 | 3/3 | 39.606 s（38.433–40.179） | 11.08% |
+
+- API 36 虚拟机，Android CLI 1.1.17205650。相同 APK、相同四份计划、每个版本使用独立 tap-check 包。36 次 attempt 的 APK 均匹配。IM-02 核对重进后提及 U03，IM-05 验证 PID 变化和持久化，IM-04 采集应用 Dialog 确认前后帧，MAIL-02 重开草稿。3.24 故意改查 U04，在第 4 步得到 `EXPECT_FAILED`，退出码 1。五项 office-layout 测试通过。全量检查首次遇到 GenerationFinalizer 临时锁目录清理 ENOTEMPTY，单文件 44 项及全量 2342 项复跑通过。该偶发问题未改动。
+- [采样脚本](../scripts/benchmark-office-demo.mjs) 每轮以 INCONCLUSIVE 封存，保留 final 计时和完整反馈包。只比较完整采样，不声称完成三道业务门禁。原始记录保留在本地忽略目录 `examples/office-demo/build/benchmark-aowo87/`，运行 [报告脚本](../scripts/report-office-demo.mjs) 可复核每轮证据。横屏失败记录在同级 `benchmark-HmMDFl/`。勿提交原始记录。
+- 3.24 每轮 31 次步骤读屏，中位合计 26.929 s。下一步在 [ui-backends.mjs](../field-skills/taphound-flash/scripts/ui-backends.mjs) 分开测量连接、工具进程启动和实际读取。优先核对 16 次点击定位及 8 次同屏断言，保留每次动作后的新鲜读取、弹窗前后帧、真实重启和错误成员负例。三版本的步骤读取次数相同，不能把耗时差归因于读屏次数下降。
+
+### Demo 1.1 多层窗口与待办回归
+
+同一 API 36 虚拟机上安装新版离线 Demo。见 [CROSS-02 计划与重跑步骤](../examples/office-demo/README.md#cross-02-群消息转待办)。Field 3.24 工作树使用 Android CLI 和崩溃检查，四份计划顺序通过，共 86 步。原有四场景计时不包含这些步骤。
+
+另用独立 tap-check 3.24 包在新版 APK 复跑原四场景一轮，4/4 通过，报告复核通过。记录在本地 `examples/office-demo/build/benchmark-sIVp90/`。三版本性能对照仍以 Demo 1.0 为准。
+
+| 计划 | 步数 | 已观察的结果 |
+|---|---:|---|
+| CROSS-02-cancel | 26 | 长按消息打开 PopupWindow，返回关闭。底部面板拦截空负责人。核对 Dialog 返回后选择仍在，退出面板后工作区无待办 |
+| CROSS-02 | 27 | 从 U03 普通改为 U04 高优先级，确认后消息仍提及 U03。放弃第二次编辑后待办不变 |
+| CROSS-02-reopen | 11 | 强停重启后核对内容，完成待办并回到消息 #7，重进后同一条待办仍已完成 |
+| CROSS-02-update | 22 | 再次重启，修改负责人和优先级，编辑来源正文。待办同步显示 Studio-7，完成状态保留，重新打开后恢复待处理 |
+
+另按实测把手位置做了 18 步拖动检查。短拉回弹，长拉关闭，再打开时选择已清空。仅在本机坐标下验证。原始证据在本地 `examples/office-demo/build/layers-*-1/`。菜单、底部面板和核对框三份 dump 的 Demo 控件均属于 APPLICATION，各帧只暴露了最上层的业务控件。后续仍需补同帧可见多个应用窗口的遮挡样本。底部面板用原生 Dialog 与拖动手势实现，尚未验证 Material 组件和系统悬浮窗。
+
+### Demo 1.2 与 Mobile MCP 1.0.25
+
+2026-12-31 仅原位更新办公 Demo。保留独立 GlassInput 示例，未修改其源码仓库。使用本机相邻的 `android-input-view-demo` 项目（`71fd3c0`）及其 Gradle 缓存，构建时传 `--glassinput ../android-input-view-demo`。无参数仍构建 SDK 基础版。详见 [Demo 构建与后端对照](../examples/office-demo/README.md#im-01-本地发送与后端对照)。
+
+- 已全局安装 `mcp-server-mobile`，TapHound 按需通过 stdio 调用。npm 提示 MCP SDK peer 依赖范围冲突，实测枚举、读取、点击和输入均可用。未修改客户端配置或全局后端偏好。Mobile MCP 和 Android CLI 的测试服务会争用 UiAutomation，按组运行并在切换前释放本轮服务。启动受阻的样本已保留，未计入成功耗时。
+- 本机 MCP 返回 AVD 名称，新增共享 reader 的序列号核验和 raw 层级解析，保留点击冲突拦截。见 [设计边界](plan-v2-design.md) 和 [测试](../field-skills/tests/mobile-avd.test.mjs)。不涉及 Journey Core 和 Plan v1。暂未验证无资源 ID 的纯 Compose 页面、多个模拟器或实体设备。
+- 同一 11 步 IM-01，分组预热后各 3/3 通过。Mobile MCP 与 Android CLI 计划中位数分别为 7.659 s 和 12.154 s，步骤读屏分别为 4.686 s 和 8.457 s。另用 MCP 验证了中文输入重进、短语插入和全部四份 CROSS-02 计划（86 步）。Android CLI 原四场景独立包回归 4/4 通过。证据在本地忽略目录 `examples/office-demo/build/im01-*`、`glass-mcp-*` 和 `benchmark-T4GsHi/`。
+- 下轮优先固定同一 APK 和独立包，分别测冷服务启动和热服务的完整 journal。记录启动失败、切换成本、遮挡负例以及可观测的窗口范围，再决定是否调整推荐策略。
 
 ## 当前优先级与完成条件
 
@@ -32,10 +94,10 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 |---|---|---|
 | 1 | 真机复测并保存基线 | 同一业务版本上比较 3.22 与 3.23，执行下列首批场景，报告不稳定项、完整证据与耗时。没有设备时只做模拟检查并注明缺口 |
 | 2 | 按真实瓶颈优化 | 对最大可避免耗时给出步骤级证据。优先减少无效 attempt、重复冷启动、独立 dump 和 Agent 往返。相同业务断言及门禁继续通过，故意制造的失败仍被拦截 |
-| 3 | 逐步共享底层实现 | 先把两代 Android CLI 脱敏输出加入 Core / Field 契约测试，再迁移解析器、定位器和观测逻辑。保持独立安装、零额外 npm 运行依赖与可诊断性 |
+| 3 | 逐步共享底层实现 | 已加入两代布局样本与 Core / Field 契约。继续补多窗口与遮挡边界，再迁移解析器、定位器和观测逻辑。保持独立安装、零额外 npm 运行依赖与可诊断性 |
 | 4 | 项目经验复用与中断恢复 | 小范围试点导航和定位器复用，确认失效回退、隐私隔离和新鲜证据。具备操作幂等性判断后再设计恢复 |
 
-第 2–4 项是后续工作，未承诺版本号。完整 TypeScript 打包、项目 App Profile、跨 worktree 共享流程、自动合并相邻断言、全自动门禁和断点续跑均未交付。保留当前自动上传分片、脱敏耗时记录和脚本扩展能力。无近期 Windows、全局 Daemon 或多设备调度要求。
+后续工作未承诺版本号。完整 TypeScript 打包、项目 App Profile、跨 worktree 共享流程、自动合并相邻断言、全自动门禁和断点续跑均未交付。保留当前自动上传分片、脱敏耗时记录和脚本扩展能力。无近期 Windows、全局 Daemon 或多设备调度要求。
 
 ## 真机基准场景
 

@@ -318,7 +318,9 @@ test('one offline pass covers several attempts, Gradle switches and case directo
     [['--attempt','001,',dir],/编号为/],
     [['PRIVATE_MISSING'],/找不到输入文件/],
     [[''],/输入路径为空/],
+    [['\x1b[200~'+dir],/粘贴控制符/],
     [[dir+'\x1b[201~'],/粘贴控制符/],
+    [['^[[200~'+dir],/粘贴控制符/],
     [[dir+'^[[201~'],/粘贴控制符/]
   ]){
     const invalid=analyze('--share',...args);

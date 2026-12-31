@@ -6,6 +6,7 @@
 
 ## Field 3.29 · 间隔归因与离线分析
 
+- [PR #36](https://github.com/caikaidev/TapHound/pull/36) 的[首轮 CI](https://github.com/caikaidev/TapHound/actions/runs/52936653979/job/163892366420) 在 ESLint 的 `no-control-regex` 检查失败。分析器改用字符串识别粘贴起止标记，覆盖实际 ESC 和可见的 `^[` 两种形式。本地 `npm run lint` 和 `node --test field-skills/tests/analyze-feedback.test.mjs` 的 12 项测试通过。
 - `codex/field-329-feedback` 基于 PR #34 合并提交 `243968d`。两个工作流共用 `start --phase source-analysis` 和 `phase --to NAME|stop`。Agent 在实际阶段变化时标记时间，仍写入原来的成对事件。若操作被中断，未闭合阶段不计时。运行遇到预检失败、断言失败或点击点冲突时提供排查提示，不重放输入。新包使用新目录，已有任务先用原包完成或导出。
 - 两份 3.26 摘要分别显示较长的未标记间隔和既有测试。尚未复核原始归档。下次先看未归因最大的三段间隔、相邻尝试、命令耗时和 Gradle 参数。对照宿主等待记录与实际任务列表，确认哪些时间可以减少。保持测试范围、复现、复验和回归门禁，暂不调整后端优先级、超时或点击规则。
 - 合入主分支的环境诊断改动前，本地 `npm run check:field` 通过 302 项测试和打包安装检查，安装器单测通过 15 项。两份 3.29 独立 ZIP 在临时目录分别模拟建案、切换阶段、执行、封存和分析。原版 3.26（`5e2d62a`）模拟包及 9 份 3.24 / 3.25 Demo 包可离线读取。macOS 选择器通过脚本编译，模拟多选和取消。未操作设备。

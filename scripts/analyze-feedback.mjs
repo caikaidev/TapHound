@@ -233,7 +233,9 @@ async function inputFile(file){
 }
 
 async function main(){
-  if(process.argv.slice(2).some(arg=>/\x1b\[20[01]~|\^\[\[20[01]~/.test(arg)))
+  // Terminals can pass bracketed paste markers as ESC bytes or visible caret notation.
+  const pasteMarkers=['\x1b[200~','\x1b[201~','^[[200~','^[[201~'];
+  if(process.argv.slice(2).some(arg=>pasteMarkers.some(marker=>arg.includes(marker))))
     throw new ShareError('检测到终端粘贴控制符，请按 Ctrl+C 后重新输入单行命令。');
   const {values,positionals}=parseArgs({allowPositionals:true,options:{
     out:{type:'string'},parts:{type:'boolean'},receipt:{type:'string'},share:{type:'boolean'},attempt:{type:'string',multiple:true}

@@ -61,7 +61,16 @@ TapHound Core 不调用 AI 模型。外部 Agent 可以分析源码并提出操�
 
 单独使用 `taphound-flash` 只需要 Node.js 18+ 与 ADB。
 
-先执行环境诊断：
+无需安装 TapHound CLI 或 npm 依赖。在仓库根目录运行第一条命令，或在解压后的 `tap-check` 或 `tap-fix` 目录运行第二条。也可以单独复制 [doctor.mjs](field-skills/taphound-flash/scripts/doctor.mjs) 后运行 `node doctor.mjs`。
+
+```bash
+node scripts/doctor.mjs
+node taphound-flash/scripts/doctor.mjs
+```
+
+脚本检查 Node.js、ADB、在线设备与 Shell 访问。多台在线时加 `--device SERIAL`，检查应用安装状态加 `--package com.example.app`，机器读取加 `--json`。Mobile MCP 和 Android CLI 只检查可执行文件，缺少时给出提示。脚本不会启动应用或读取屏幕。
+
+已安装 CLI 的 Journey 项目仍可运行：
 
 ```bash
 taphound doctor --project /path/to/android-project

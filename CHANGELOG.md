@@ -2,6 +2,8 @@
 
 - The offline Field analyzer writes `share.md` alongside local reports. Use `--share` to print a summary without creating files and `--attempt 001` to focus on a single attempt. Review the output before sharing.
 
+- Both standalone Skills include a single-file `doctor.mjs` for checking Node.js, ADB, device access and optional APK installation without installing the CLI. Run `node scripts/doctor.mjs` from the repository.
+
 - Core waits for queued replay progress writes before recording a verification failure or cancellation. A failed progress write leaves the original replay error intact.
 
 - Field 3.26 retains allowlisted actions, errors and detailed timings in slow-step summaries. Offline review checks mandatory timing and retention records from revision 3.26 onward, distinguishes skipped preflight from missing measurements and reports invalid verdict snapshots.

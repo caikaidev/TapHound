@@ -14,6 +14,8 @@ When asked to diagnose/fix a specific Android bug or crash, **first prove the re
 
 Use the bundled `./taphound-flash/scripts/feedback.mjs` for every attempt. Resolve paths from this SKILL.md. Use a fresh feedback directory for each case. No global CLI, sibling Skill or npm install is needed.
 
+For optional environment diagnostics, run `node ./taphound-flash/scripts/doctor.mjs [--device SERIAL] [--package APP] [--json]`. It checks ADB shell access without reading the screen. A successful check provides no acceptance evidence.
+
 Start the journal before source analysis. Label attempts with --phase build, install, target-validation, existing-tests or regression. For substantial work outside attempts, pair phase-started and phase-finished events using the [journal timing guide](./taphound-flash/references/feedback-workflow.md#timing-and-diagnostics). Record retry-decision with the failed attempt and changed input. Leave unknown intervals unattributed.
 
 ## Workflow

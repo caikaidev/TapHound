@@ -206,6 +206,8 @@ test -f "$FB/manifest.json" && node "$SKILL_ROOT/taphound-flash/scripts/timing.m
 
 ## 开发者复核步骤
 
+无需安装 CLI 即可运行 `node scripts/doctor.mjs`。两个独立包均内置[单文件诊断脚本](../field-skills/taphound-flash/scripts/doctor.mjs)，支持 `--device`、`--package` 和 `--json`。本地运行 `node --test field-skills/tests/doctor.test.mjs field-skills/tests/isolated-skills.test.mjs`，10 项测试和两个 ZIP 完整性检查通过。在一台 API 36 设备上验证了 ADB Shell 访问和系统设置包的安装状态。可选 UI 后端只检查可执行文件，读屏与业务验收仍需单独验证。
+
 在 TapHound 仓库根目录执行。用户只上传 ZIP，开发和发布检查才需要仓库依赖。
 
 ```bash

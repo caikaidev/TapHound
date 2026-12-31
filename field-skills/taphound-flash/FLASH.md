@@ -12,6 +12,8 @@ Internal runtime for tap-check and tap-fix. Always use the copy inside the activ
 
 The runner is `scripts/field-runner.mjs`, invoked via the **required** feedback wrapper `scripts/feedback.mjs` for business verification. Every test attempt produces a separate preserved evidence directory. Read `references/v36-oracle-evidence.md`, `references/v35-reliability.md`, `references/feedback-workflow.md` and `references/impact-regression.md` before using this Skill to verify a change or bug fix. For v1 only, ADB-only UI operations are delegated to the bundled `scripts/flash.mjs`. Node 22+; no mandatory npm dependencies for these scripts. Mobile MCP requires `mcp-server-mobile`; Appium requires a working UiAutomator2 server. For v1, `auto` tries **Mobile MCP → Appium → ADB**; after a test begins, a failed assertion does not cause a backend switch.
 
+For optional environment diagnostics, run `node ./scripts/doctor.mjs [--device SERIAL] [--package APP] [--json]`. It checks ADB shell access without reading the screen. A successful check provides no acceptance evidence.
+
 ## Device sessions for scripts
 
 Label attempts with --phase build, install, target-validation, regression or existing-tests. For a genuine retry retain its original phase and add --label retry. In the final answer summarize the finish response's performance totals, UI reads, retry time, unassigned gaps and report path or warning. Do not attribute gaps to the agent without evidence.

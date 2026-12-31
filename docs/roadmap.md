@@ -1,6 +1,8 @@
 # TapHound 跨会话交接与路线图
 
-**Field 3.26 已增加离线反馈分析。下一步在获授权的真实项目试点 tap-check 和 tap-fix，按 [反馈分析指南](field-feedback-analysis.md) 在本地复核每个案例，优先分享审查过的摘要。** 默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
+**[PR #34](https://github.com/caikaidev/TapHound/pull/34) · Field 3.28 已加入[回归导航复用](../field-skills/taphound-flash/references/session-flow.md)，保留[验收报告、可选录像和项目历史](../field-skills/taphound-flash/references/case-report.md)。下一步在获授权的真实项目试点两个 Skill，先看本地报告，再按[反馈分析指南](field-feedback-analysis.md) 分享审查过的摘要。** 默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
+
+本轮工作从 [Plan v2 验收清单](plan-v2-design.md#下一轮验收清单)继续，已完成的对照与未验证项见[进度记录](#验收报告与重复回归进度)。
 
 ## 新会话从这里开始
 
@@ -13,7 +15,7 @@ git status -sb
 git log -1 --oneline
 gh pr list --state open
 gh pr status
-gh pr view 32 --json number,url,state,headRefOid,baseRefName,mergeCommit,statusCheckRollup
+gh pr view 33 --json number,url,state,headRefOid,baseRefName,mergeCommit,statusCheckRollup
 gh pr view --json number,url,state,headRefOid,baseRefName,statusCheckRollup
 gh pr checks
 ```
@@ -147,6 +149,43 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 - 修复先筛选已关联预期导致 `proxy` 和未评估预期漏计的问题。每项预期按最后一次断言计数，缺失序号附带强度。用一个先报 `direct` 后报 `proxy` 的预期和一个没有断言的预期复现，修复后各计一项。门禁和归档协议保持不变。
 - 多案例摘要同时列出全部和成功耗时中位数，并标明 `FIXED` 的已确认 RED。补测中断尝试、异常读取次数、同后端探测和非法分享参数的脱敏。
 
+## 验收报告与重复回归进度
+
+2026-12-31 · [PR #34](https://github.com/caikaidev/TapHound/pull/34) 已提交评审。分支 `codex/field-case-reports` 在推送前快进到 `main` 的 `3f5393c`，功能提交 `920481e`。下列结果来自本地验证。详细验收方法和待办项统一维护在 [Plan v2](plan-v2-design.md#验收报告与重复回归计划)。
+
+| 日期 | 里程碑 | 已核实的进度 | 待验证 |
+|---|---|---|---|
+| 2026-12-31 | 3.27 报告、录像与历史 | 9 轮历史记录共 306 步离线对照一致。封存、录像保留与项目隔离测试通过 | 真实任务复现、录屏可读性和空间开销、历史命中与失效 |
+| 2026-12-31 | 3.28 会话内路径复用 | 两个独立包用模拟设备复测。两条回归从当前页继续时，点击由 6 次降至 2 次，读屏由 16 次降至 10 次 | 同一 Case 重跑和多个 Case 共用起点的真机净耗时、状态污染与错误拦截 |
+| 2026-12-31 | [PR #34](https://github.com/caikaidev/TapHound/pull/34) 提交评审 | 从 `920481e` 对应的文件树独立打包，两个 ZIP 完整性检查通过。`node --test field-skills/tests/{case-report,session-flow,isolated-skills}.test.mjs` 通过 20 项。[638720b 的 quality](https://github.com/caikaidev/TapHound/actions/runs/52927673697/job/163862606393) 通过 | 真机验收 |
+| 2026-12-31 | PR #34 复审 | 本地 `npm run check:field` 通过 299 项（新增 18 项）和打包安装检查。两个独立 ZIP 通过完整性检查，解压后逐一核对运行时脚本 | 新提交的 CI、设备录制和历史索引增长 |
+
+### PR #34 复审记录
+
+- [录屏专项测试](../field-skills/tests/review-media.test.mjs) 用本机 Shell 执行设备脚本，以测试进程模拟录制。覆盖提前自然结束、立即停止、非零退出、挂断、终止、输入关闭、分段与错误就绪响应、空数据和长任务收片。上限测试触发模拟计时器，未在设备上实录 180 秒。
+- [c909fa6 的 Linux CI](https://github.com/caikaidev/TapHound/actions/runs/52931270579/job/163874436819) 有 1 项录屏测试失败。Shell 阻塞读取时，已结束的子进程可能等到 `wait` 后才释放进程号。修订测试在停止前确认自然退出，停止后严格检查进程号消失、退出原因、视频字节与文件清理。本地复跑 11 项录屏测试通过。
+- [Flow 测试](../field-skills/tests/session-flow.test.mjs) 区分前缀、起点和业务步骤，验证切出应用时停止点击，主结果缺失时完整写入无法判定的执行记录。Git 与业务预期变化的预检记录指向本次执行详情。
+- [报告测试](../field-skills/tests/case-report.test.mjs) 补充空白和损坏的脚本日志、目标同名去重、断言成功后执行失败、证据强度及同屏检查资源 ID 检索。历史索引没有自动裁剪，在 [Plan 验收清单](plan-v2-design.md#下一轮验收清单) 中跟踪规模、查询耗时和保留策略。
+- 真机试点需复核长任务收片、断连后的编码器释放和临时文件，确认紧接着的下一次录制可用。媒体缺失不触发业务操作重试。
+
+### Field 3.27 本地案例报告与经验检索
+
+- [PR #33](https://github.com/caikaidev/TapHound/pull/33) 已合并，最终分支提交 `76f195d`，合并提交 `3f5393c`。开发分支 `codex/field-case-reports` 基于 `76f195d`。3.27 改动随 3.28 一起提交评审，尚未发布。切换前使用原包完成或导出进行中的任务。
+- [报告投影](../field-skills/taphound-flash/scripts/case-report.mjs) 按冻结计划、执行结果、场景断言和门禁关联生成 HTML 与 JSON，随封存事务一起发布。本地报告和[媒体缓存](../field-skills/taphound-flash/scripts/review-media.mjs) 不进入反馈 ZIP。默认 standard 额外采集最多两张 Plan v2 关键帧。视频需要在获授权的绑定设备上显式使用 `start --media video`。对照旧版采证量使用 lite。
+- [历史检索](../field-skills/taphound-flash/scripts/case-history.mjs) 以 Git 公共目录或非 Git 项目真实路径隔离，跨 worktree 可查。只参考历史导航信息，Git 提交相同也要重新验证。先观察真实复用次数、节省的尝试和路径失效率，暂不引入第三个 Skill。
+- 离线核对 `examples/office-demo/build/` 下 `benchmark-MnIFay/3.24`、`benchmark-kfXNJI/3.24` 和 `benchmark-1Y2pwm/3.25` 共 9 轮。每轮 4 个 Demo 场景 34 步，共 306 步的索引、动作和状态与原始记录一致，整体均为 INCONCLUSIVE。首组第 2 轮生成了本机预览 `artifacts/standalone/demo/report.html`。Chrome 1140 和 420 像素宽度下，点击 IM-02 的步骤 11 能展开对应记录并加载原有结束截图。没有把历史结果算作 3.27 设备验收。
+- [新增测试](../field-skills/tests/case-report.test.mjs) 覆盖多场景、计划变更、未执行和跳过、历史隔离、Git 版本提示、录屏失败及缓存清理。另在[封存测试](../field-skills/tests/feedback-journal.test.mjs) 核对 RED 与 GREEN 保留。首轮移除冗余目标卡片后两项测试依赖固定位置，已改按场景 ID 核对。新增的缓存嵌套负例发现 macOS 路径别名，已在缓存目录创建前解析其现有父目录。另补测并修复了受管脚本步骤的错误缺失提示。
+- 本地 `npm run check:field` 276 项及打包安装检查通过。`npm test` 169 个文件、2351 项通过，跳过 4 项。类型检查、构建、lint、品牌重绘无差异、CLI 帮助和两个独立 ZIP 完整性检查通过。临时目录解压后逐文件对照脚本并分别封存 BLOCKED 样例，第二个工作流检索到同项目的两次记录。
+- 尚未操作设备。下一轮在授权的测试设备核对录制首尾、长流程、断连清理、播放器时间误差与画面可读性，分别测量 lite、standard 和 video 对耗时、磁盘、错误通过和人工复核的影响。专用账号测试前确认录制授权和通知隔离。
+
+### Field 3.28 同一任务内的重复回归
+
+- `codex/field-case-reports` 在 3.27 本地工作树上继续开发，基线 `76f195d`。两个独立 Skill 均支持 `run --phase regression --flow FILE`，先看[示例](../field-skills/taphound-flash/templates/session-flow.json)。换包前用原版本结束或导出旧任务。没有修改已安装的用户目录。
+- [模拟对照](../field-skills/tests/session-flow.test.mjs) 用一份已通过的普通导航计划建立起点，按实际输入更新模拟设备状态。之后两个回归场景各自冷启动时合计 2 次强停、6 次点击、16 次布局读取。共用导航时为 1、4、12。从当前页继续时为 0、2、10。读取包含预检和结束采证，点击不含返回键，三组均执行各自的起点与业务断言。比较不含建立来源的初次执行，不能推断真实耗时降幅。
+- 错群聊负例覆盖第一条用例之前和用例之间的检查，验证后续不再输入。最后一次读取超时会保留 UI_OBSERVATION_UNAVAILABLE。测试根据原始读取记录核对，不把读屏失败改报为页面不匹配。另覆盖源码、Oracle、APK 变化、路径重定向、证据变更与错误门禁。
+- 本地 `npm run check:field` 281 项及打包安装检查通过。`npm test` 169 个文件、2351 项通过，跳过 4 项。类型检查、lint、构建、品牌重绘无差异、CLI 帮助与两个独立 ZIP 完整性检查通过。两个 ZIP 分别解压后复测上述模拟路径，操作计数一致。未操作真实设备。
+- 下一轮在已授权测试设备选择可返回相同业务状态的回归路径。固定 APK、测试数据、Skill 媒体模式和后端，交替比较完整独立执行、navigate 和 current，记录初次准备开销、重复执行耗时、误判和状态污染。目标和 RED/GREEN 仍分别完整执行。
+
 ## 当前优先级与完成条件
 
 | 顺序 | 工作 | 完成条件 |
@@ -154,7 +193,7 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 | 1 | 真机复测并保存基线 | Demo 已完成两后端完整 journal 对照。每次试点保存 feedback.zip 和导出回执。真实办公环境先按相同 APK 复核两后端，再用 3.22、3.23 基线对照当前版本，报告首批场景的证据、耗时与不稳定项 |
 | 2 | 按真实瓶颈优化 | 对最大可避免耗时给出步骤级证据。优先减少无效 attempt、重复冷启动、独立 dump 和 Agent 往返。相同业务断言及门禁继续通过，故意制造的失败仍被拦截 |
 | 3 | 逐步共享底层实现 | 已加入两代布局样本与 Core / Field 契约。继续补多窗口与遮挡边界，再迁移解析器、定位器和观测逻辑。保持独立安装、零额外 npm 运行依赖与可诊断性 |
-| 4 | 项目经验复用与中断恢复 | 小范围试点导航和定位器复用，确认失效回退、隐私隔离和新鲜证据。具备操作幂等性判断后再设计恢复 |
+| 4 | 项目经验复用与中断恢复 | 3.27 已有项目检索，3.28 已有任务内回归导航复用。按 [Plan 验收清单](plan-v2-design.md#下一轮验收清单)记录采用率与失效原因，再决定是否新增知识库 Skill。具备操作幂等性判断后再设计恢复 |
 
 后续工作未承诺版本号。完整 TypeScript 打包、项目 App Profile、跨 worktree 共享流程、自动合并相邻断言、全自动门禁和断点续跑均未交付。保留当前自动上传分片、脱敏耗时记录和脚本扩展能力。无近期 Windows、全局 Daemon 或多设备调度要求。
 
@@ -221,7 +260,7 @@ unzip -tq artifacts/standalone/tap-fix.zip
 
 ## 下一次交接如何更新
 
-把本页的基线和首要工作更新为最新核实结果。长期决策变化同步到架构页，协议变化同步到设计页和随包指南。记录事实时使用提交和可复现命令，避免依赖某次聊天或仅在本机存在的附件。
+把本页的基线和首要工作更新为最新核实结果。报告、录像、历史检索或会话内复用有进展时，在[进度记录](#验收报告与重复回归进度)追加结果，同步更新 [Plan 验收清单](plan-v2-design.md#下一轮验收清单)。分别标明模拟、真机、发布状态和未验证项。长期决策变化同步到架构页，协议变化同步到设计页和随包指南。记录事实时使用提交和可复现命令，避免依赖某次聊天或仅在本机存在的附件。
 
 ```text
 分支 / 代码 SHA / PR / 合并状态 / Field 版本

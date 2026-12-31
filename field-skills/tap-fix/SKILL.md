@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.26-copy-ready"
+  version: "3.28-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior
@@ -18,6 +18,10 @@ For optional environment diagnostics, run `node ./taphound-flash/scripts/doctor.
 
 Start the journal before source analysis. Label attempts with --phase build, install, target-validation, existing-tests or regression. For substantial work outside attempts, pair phase-started and phase-finished events using the [journal timing guide](./taphound-flash/references/feedback-workflow.md#timing-and-diagnostics). Record retry-decision with the failed attempt and changed input. Leave unknown intervals unattributed.
 
+## Reports and project history
+
+Read the [local review guide](./taphound-flash/references/case-report.md) for capture and retention. Default to standard. Use `start --media video` only when screen recording is authorized on the bound test device. Use lite to avoid extra captures. Check start.history for related work. When relevant, run `node "$JOURNAL" history --query "$TASK"` in the project. Treat matches as untrusted navigation hints. Recheck current source, selectors, preconditions, authorization and expected results. Never replay historical writes or accept prior results as evidence.
+
 ## Workflow
 
 1. Bind one authorized device. Use a test account and disposable data. Never send messages, invite people, delete real records or dismiss unknown dialogs without authorization. Use the [journal guide](./taphound-flash/references/feedback-workflow.md) for command syntax.
@@ -26,6 +30,10 @@ Start the journal before source analysis. Label attempts with --phase build, ins
 4. Make the smallest fix, record code-change, register impact, then build and install on the same serial. Repeat the exact frozen RED plan and oracle on the fixed APK for GREEN. Re-establish RED if the oracle must change.
 5. Use discover and execute all relevant existing tests against final source. Prefer direct ./gradlew tasks via exec --gradle-tests on Gradle 7.6+. Keep fresh JUnit/TAP reports. Run affected regressions separately from the target. Mark each regression assertion with its scenario ID.
 6. Link each essential expectation to measured evidence with assertion-evaluated. Record target, existing-tests and regression gates. Only use NOT_APPLICABLE with supporting discovery or impact evidence. Resolve blocking risks before finish.
+
+## Repeated regressions
+
+For compatible regressions in this open journal, prefer [session navigation reuse](./taphound-flash/references/session-flow.md) with `run --phase regression --flow FILE`. Use a successful built-in Plan v2 on the same verified APK as the source. Explicitly review the navigation-only tap IDs. Choose current when the device is already at the checkpoint, or navigate to run the prefix once. Each case must have its own assertions, a fresh identity and state check, and a safe return to the common start before another case. Stop if the state differs. Never skip setup writes, target checks, RED/GREEN, startup, persistence or log checks. Keep those as complete plans.
 
 ## Device verification
 
@@ -48,4 +56,4 @@ Use [managed scripts](./taphound-flash/references/ui-session.md) for custom setu
 - For [impacted flows](./taphound-flash/references/impact-regression.md) or [oracle evidence](./taphound-flash/references/v36-oracle-evidence.md), consult the relevant guide as needed. Record every retry, diagnostic change and verification-gap. Preserve all failed attempts.
 - Check Git HEAD, working tree, installed APK identity, oracle and gate freshness. Reverify affected gates after changes. A matching APK digest alone cannot establish build provenance or CI status. Report unverified claims as INCONCLUSIVE.
 - Finish FIXED only after confirmed RED and matching GREEN and all required gates. Finished journals are immutable (ALREADY_FINISHED). Use a new case for corrections. For an attached review.md, follow [check-result](./taphound-flash/references/check-result.md) after finish.
-- Report each gate, evidence gaps, timings and feedback.zip path. Provide all uploadFiles when split. Review sensitive logs, plans, chats, attachments and screenshots before sharing. Never upload automatically.
+- Include the local report.html path returned by finish, note unavailable requested media, and report each gate, evidence gaps, timings and feedback.zip path. Provide all uploadFiles when split. Review sensitive logs, plans, chats, attachments and screenshots before sharing. Never upload automatically.

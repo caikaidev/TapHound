@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "sourceAttempt": "001",
+  "checkpoint": 2,
+  "start": "current",
+  "navigationIds": ["im", "room"],
+  "cases": [
+    {
+      "id": "members",
+      "steps": [
+        {"action": "tap", "target": {"id": "members"}},
+        {"action": "expect", "target": {"id": "members_panel"}},
+        {"action": "back"},
+        {"action": "expect", "target": {"id": "chat_42"}}
+      ]
+    },
+    {
+      "id": "more",
+      "steps": [
+        {"action": "tap", "target": {"id": "more"}},
+        {"action": "expect", "target": {"id": "more_panel"}},
+        {"action": "back"},
+        {"action": "expect", "target": {"id": "chat_42"}}
+      ]
+    }
+  ]
+}

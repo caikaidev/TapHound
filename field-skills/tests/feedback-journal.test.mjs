@@ -50,9 +50,9 @@ async function publish(dir,home) {
   assert.equal(result.exit,0,JSON.stringify(result));
   return JSON.parse(await read(dir,'check-result.json'));
 }
-async function prep(dir,skill='tap-check'){
+async function prep(dir,skill='tap-check',options=[]){
   const home=join(dir,'feedback');const plan=join(dir,'plan.json');await writeFile(plan,'{"version":1,"packageName":"dev.example.app","steps":[{"action":"expect","target":{"text":"Done"}}]}\n');
-  assert.equal(invoke(dir,['start','--dir',home,'--skill',skill,'--task','Verify form submit']).exit,0);
+  assert.equal(invoke(dir,['start','--dir',home,'--skill',skill,'--task','Verify form submit',...options]).exit,0);
   const impact=join(dir,'impact-plan.json');
   await writeFile(impact,JSON.stringify({version:1,changeIntent:'Verify form submit',target:{id:'form-submit',expected:'Done element visible'},scenarios:[],existingTests:[],risks:[]}));
   assert.equal(invoke(dir,['impact','--dir',home,'--file',impact]).exit,0);
@@ -96,10 +96,11 @@ test('Skill A: failed attempt survives automatic self-repair and final PASS, ZIP
   assert.deepEqual(result.gates,[{name:'target',state:'passed'},{name:'existing_tests',state:'skipped'},{name:'regression',state:'skipped'}]);
 }));
 test('Skill B: FIXED verdict refuses unconfirmed RED or different plan; accepts frozen RED -> GREEN',async()=>context(async dir=>{
-  const {home,plan}=await prep(dir,'tap-fix');
-  let r=invoke(dir,['run','--dir',home,'--plan',plan,'--runner',fake],{TAPHOUND_TEST_STATUS:'failed'});
+  const {home,plan}=await prep(dir,'tap-fix',['--device','sim-5554','--media','video']);
+  const recording={FAKE_RECORDING:'1',ADB:join(root,'fixtures','fake-adb.mjs')};
+  let r=invoke(dir,['run','--dir',home,'--plan',plan,'--runner',fake],{...recording,TAPHOUND_TEST_STATUS:'failed'});
   assert.equal(r.exit,1);
-  r=invoke(dir,['run','--dir',home,'--plan',plan,'--runner',fake],{TAPHOUND_TEST_STATUS:'passed'});
+  r=invoke(dir,['run','--dir',home,'--plan',plan,'--runner',fake],{...recording,TAPHOUND_TEST_STATUS:'passed'});
   assert.equal(r.exit,0);
   assert.equal(invoke(dir,['finish','--dir',home,'--status','FIXED','--summary','Crash resolved']).code,'GATE_INCOMPLETE');
   assert.equal(invoke(dir,['event','--dir',home,'--type','reproduction-confirmed','--summary','Crash signature matches original report','--attempt','001','--evidence','attempts/001/evidence/field-result.json']).exit,0);
@@ -107,6 +108,11 @@ test('Skill B: FIXED verdict refuses unconfirmed RED or different plan; accepts 
   assert.equal(linkTarget(dir,home,'002').exit,0);
   r=invoke(dir,['finish','--dir',home,'--status','FIXED','--summary','Same frozen scenario now passes']);assert.equal(r.exit,0);
   assert.match(await read(home,'summary.md'),/Final verdict: \*\*FIXED\*\*/);
+
+  const report=JSON.parse(await readFile(r.reportJson));
+  assert.deepEqual(report.attempts.map(x=>[x.role,x.video.keep]),[['RED','red'],['GREEN','pass']]);
+  for(const a of report.attempts)assert.equal((await readFile(new URL(a.video.url))).length,a.video.bytes);
+  assert.doesNotMatch(await read(home,'zip-manifest.json'),/\.mp4|report\.html/);
   const result=await publish(dir,home);
   assert.deepEqual(JSON.parse(await read(home,'manifest.json')).final.evidenceSnapshot.reproduction,{red:'001',green:'002'});
   await checkAnalysis(dir,home);

@@ -45,7 +45,7 @@ async function lock(dir){
 }
 
 const outputs=['summary.md','index.json','metrics.json','timing.json','coverage.json','zip-manifest.json',
-  'zip-omissions.txt','feedback.zip','export-metrics.json','timeline.jsonl'];
+  'zip-omissions.txt','feedback.zip','export-metrics.json','timeline.jsonl','report.json','report.html'];
 const missing=e=>{if(e.code!=='ENOENT')throw e;};
 async function snapshot(src,dst){
   try{await link(src,dst);}

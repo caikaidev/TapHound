@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import {timingReport} from './timing.mjs';
-export const feedbackRevision='3.26';
+export const feedbackRevision='3.28';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function optionalDocument(path){
   try{return await readFile(path);}

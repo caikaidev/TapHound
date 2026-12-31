@@ -204,6 +204,15 @@ async function saveGateSnapshot(dir,gate,record){
   await writeFile(join(root,'history',`${Date.now()}-${gate}-${randomUUID().slice(0,8)}.json`),JSON.stringify(record,null,2)+'\n',{flag:'wx',mode:0o600});
   await writeJsonAtomic(join(root,`${gate}.json`),record);
 }
+async function checkFlowGate(dir,id,attempt,key){
+  if(!attempt.flow)return;
+  if(key!=='regression')throw error('FLOW_REGRESSION_ONLY','Shared flows can only prove regressions');
+  const root=join(dir,'attempts',id);
+  for(const [file,hash] of [['plan.snapshot.json',attempt.planSha256],['evidence/field-result.json',attempt.resultSha256]]){
+    if(!hash||await fileDigest(join(root,file)).catch(()=>null)!==hash)
+      throw error('FLOW_STALE','Missing or changed regression flow evidence');
+  }
+}
 export async function gate(dir,input,git,deviceBinding,scope){
   if(!gates.has(input.gate)||!statuses.has(input.status))throw error('GATE_INVALID','gate needs --gate target|existing-tests|regression and --status PASS|FAIL|INCONCLUSIVE|BLOCKED|NOT_APPLICABLE');
   const {index,plan}=await currentImpact(dir);
@@ -233,6 +242,7 @@ export async function gate(dir,input,git,deviceBinding,scope){
   if(isPass&&deviceBinding && attempts.some(a=>a.device && a.device!==deviceBinding))throw error('DEVICE_CONFLICT','Gate attempt used a different device');
   if(isPass){
     for(let i=0;i<selected.length;i++){
+      await checkFlowGate(dir,selected[i],attempts[i],input.gate);
       await validateArtifactAttempt(dir,selected[i],attempts[i]);
       await verifySourceAtAttempt(dir,selected[i],fingerprint,scope);
     }
@@ -321,7 +331,7 @@ export async function gate(dir,input,git,deviceBinding,scope){
 export async function readGates(dir){
   const result={};for(const key of gates)result[key]=await readJson(join(dir,'gates',`${key}.json`)).catch(()=>null);return result;
 }
-async function verifySourceAtAttempt(dir,id,fingerprint,scope){
+export async function verifySourceAtAttempt(dir,id,fingerprint,scope){
   for(const name of ['git-before.json','git-after.json']){
     const snapshot=await readJson(join(dir,'attempts',id,name)).catch(()=>null);
     requireSource(snapshot,scope);
@@ -367,6 +377,7 @@ export async function validateCompletion(dir,mode,git,attempts,events,deviceBind
     if(g.status==='PASS'){
       for(const a of g.attempts){
         const actual=await readAttempt(dir,a);
+        await checkFlowGate(dir,a,actual,key);
         requirePassingAttempt(actual,key==='existing-tests'?null:oracle.current.sha256);
         await verifySourceAtAttempt(dir,a,fingerprint,scope);
         const identity=await validateArtifactAttempt(dir,a,actual);

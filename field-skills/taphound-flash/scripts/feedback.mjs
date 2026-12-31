@@ -2,7 +2,7 @@
 /** TapHound append-only local feedback journal and evidence packager.
  * No npm dependencies. Does not transmit any data; ZIP is local and may contain secrets.
  */
-import {sessionFlow,checkFlowBindings} from './session-flow.mjs';
+import {sessionFlow,checkFlowBindings,isFlowCheckpointFailure} from './session-flow.mjs';
 import {caseReport} from './case-report.mjs';
 import {renderReport} from './report-html.mjs';
 import {pruneMedia,startVideo,settleVideos} from './review-media.mjs';
@@ -750,7 +750,7 @@ async function commandRun(o) {
           ui:{requestedBackend:uiRequest,backend:null,probes:cause.probes??[],...cause.selection}}:{}),
         failureCode:failure.code,failure,apkAgreement:apk.agreement,deviceEvidence:'notRequested'
       });
-      await timeline(o.dir,{type:'verification-gap',attempt:number,summary:message,evidence:`attempts/${number}/${cause?'attempt':'apk-identity'}.json`});
+      await timeline(o.dir,{type:'verification-gap',attempt:number,summary:message,evidence:`attempts/${number}/${basis==='apk-preflight'?'apk-identity':'attempt'}.json`});
       await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:basis+' inconclusive; verification did not start'});
       const checkpoint=await summary(o.dir,o.dir,true);
       return {...checkpoint,status:'inconclusive',attempt:number,exitCode:4,failure,evidenceDir,zip:join(o.dir,'feedback.zip')};
@@ -886,8 +886,7 @@ async function commandRun(o) {
   const undeclaredDevice=scopeMarker && await stat(scopeMarker).catch(e=>{if(e.code!=='ENOENT')throw e;});
   let scopeFailure;
   const failedStep=runnerResult?.failure?.stepIndex;
-  if(flow&&Number.isInteger(failedStep)&&runnerResult.failure.code==='EXPECT_FAILED'&&
-    (failedStep<flow.boundaries[0].index||flow.boundaries.some(b=>b.index===failedStep))){
+  if(flow&&isFlowCheckpointFailure(flow,runnerResult?.failure)){
     scopeFailure={code:'FLOW_CHECKPOINT_MISMATCH',stepIndex:failedStep,basis:'flow-checkpoint',
       message:'Shared setup could not be verified. Check the current screen and data before another attempt.'};
     status='inconclusive';code=4;
@@ -927,6 +926,15 @@ async function commandRun(o) {
       status='inconclusive';code=4;
     }
   }
+  // Bind the exact built-in evidence before later calls can reuse a route.
+  const resultSha256=inputPlan?.version===2&&!o.flags.runner&&status==='passed'&&apk.agreement==='matched'
+    ?await fileDigest(join(evidenceDir,'field-result.json')).catch(()=>null):null;
+  const flowSource=resultSha256&&!flow&&!setupAttempt(o.flags)&&!inputPlan.logChecks&&inputPlan.verificationMode!=='full'
+    ?{runId:manifest.runId,apkSha256:apk.apk.sha256,resultSha256}:null;
+  if(flow&&status==='passed'&&!resultSha256){
+    scopeFailure={code:'FLOW_STALE',basis:'flow-result',message:'Cannot verify the saved Flow result'};
+    status='inconclusive';code=4;
+  }
   if(command[0]==='gradlew'&&code===127)spawnError=(spawnError??'gradlew unavailable')+'. Use ./gradlew from the project root.';
   const {classification,failureDomain,classificationBasis,failureCode}=scopeFailure
     ? {classification:'INCONCLUSIVE',failureDomain:'verification',classificationBasis:scopeFailure.basis??(scopeFailure.code==='CRASH_CHECK_UNAVAILABLE'?'crash-check':'apk-preflight'),failureCode:scopeFailure.code}
@@ -951,12 +959,6 @@ async function commandRun(o) {
   }
   const effectiveBackend=uiStats?.backend===null?null:runnerResult?.backend??uiStats?.backend??
     (type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown');
-  // Bind the exact built-in evidence before later calls can reuse a route.
-  const resultSha256=inputPlan?.version===2&&!o.flags.runner&&status==='passed'&&apk.agreement==='matched'
-    ?await fileDigest(join(evidenceDir,'field-result.json')).catch(()=>null):null;
-  const flowSource=resultSha256&&!flow&&!setupAttempt(o.flags)&&!inputPlan.logChecks&&inputPlan.verificationMode!=='full'
-    ?{runId:manifest.runId,apkSha256:apk.apk.sha256,resultSha256}:null;
-  if(flow&&status==='passed'&&!resultSha256)throw fault('FLOW_STALE','Missing flow result');
   const detail={
     ...(flowSource?{flowSource}:{}),...(flow?{flow,resultSha256}:{}),
     schemaVersion:3,type,status,...(video?{video}:{}),allocatedAt,startedAt,finishedAt:now(),timingsMs,exitCode:code,

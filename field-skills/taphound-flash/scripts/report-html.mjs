@@ -62,7 +62,7 @@ function attempt(a){
   const video=a.video?.url;
   const body=a.steps.map(s=>{
     const offset=(s.startedAtMs-a.video?.startedAtMs)/1000;
-    const seek=video&&Number.isFinite(offset)&&offset>=0?`<button data-time="${offset.toFixed(2)}">▶ ${offset.toFixed(1)}s</button>`:'';
+    const seek=video&&Number.isFinite(offset)&&offset>=0&&s.startedAtMs<a.video.stopAtMs?`<button data-time="${offset.toFixed(2)}">▶ ${offset.toFixed(1)}s</button>`:'';
     return `<tr id="a${a.id}-${esc(s.index)}"><td>${esc(s.index)} ${seek}</td>
 <td>${esc(Object.hasOwn(verbs,s.action)?verbs[s.action]:s.action)} ${esc(s.details)} <small>${esc(s.scenario)}</small></td>
 <td>${badge(s.status)} ${esc(s.observed)} ${s.frameMissing?'· 关键截图缺失':''}</td><td>${esc(s.durationMs??'—')}</td></tr>`;
@@ -71,7 +71,7 @@ function attempt(a){
 <summary>#${a.id}&emsp;${role(a.role)}&emsp;${badge(a.status)}&emsp;<small>${esc(a.backend)} · ${esc(a.launch)} ${esc(a.failure)}</small></summary>
 ${flowSummary(a.flow,a.id)}
 ${a.gap?`<aside>${esc(a.gap)}</aside>`:''}
-${video?`<video controls preload="metadata" src="${esc(video)}"></video><small>按步骤跳转的时间为估算值。视频仅供人工复核。</small>`:a.video?`<p class="sub">${a.video.cached?'本次录像不保留':'录屏不可用'}</p>`:''}
+${video?`<video controls preload="metadata" src="${esc(video)}"></video><small>${a.video.limited?'已达到 180 秒录制上限，后续步骤未录制。':''}按步骤跳转的时间为估算值。视频仅供人工复核。</small>`:a.video?`<p class="sub">${a.video.cached?'本次录像不保留':'录屏不可用'}</p>`:''}
 <div class="strip">${a.images.filter(p=>p.includes('/before-')).map(p=>picture(p,'开始前')).join('')}
 ${a.steps.filter(s=>s.frame).map(s=>picture(s.frame,'步骤 '+s.index+' 后')).join('')}
 ${a.images.filter(p=>!p.includes('/before-')).map(p=>picture(p,'结束时')).join('')}</div>
@@ -81,7 +81,8 @@ ${body?`<table><thead><tr><th>步骤</th><th>操作与预期</th><th>执行记�
 
 export function renderReport(r){
   const cases=r.cases.map(c=>`<article><div class="row"><strong>${esc(c.id)}&emsp;${esc(c.description===c.id?'':c.description)}</strong><small>${role(c.scope)}</small></div>
-${c.links.map(l=>`<p><a href="#a${esc(l.attempt)}">#${esc(l.attempt)} · ${role(l.role)}</a>&emsp;${l.assertions?'关联断言':'执行'} ${badge(l.status)}
+${c.links.map(l=>`<p><a href="#a${esc(l.attempt)}">#${esc(l.attempt)} · ${role(l.role)}</a>&emsp;执行 ${badge(l.assertions?l.attemptStatus:l.status)}
+${l.assertions?'&emsp;关联断言 '+badge(l.status):''}
 ${(l.assertions??[]).map(i=>`<a href="#a${esc(l.attempt)}-${esc(i)}">步骤 ${esc(i)}</a>`).join('&emsp;')}</p>`).join('')||'<small>没有关联执行记录</small>'}</article>`).join('');
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -94,7 +95,7 @@ ${r.gaps.map(g=>`<aside>${esc(g)}</aside>`).join('')}
 <h2>测试场景</h2><p class="sub">场景显示关联执行或断言的结果。整体验收以页首封存结论为准。</p>${cases}
 ${r.expectations.length?'<h2>业务预期与证据</h2>':''}
 ${r.expectations.map(e=>`<article><strong>${esc(e.id)} · ${esc(e.when)}</strong><p>${esc(e.then)}</p>
-${e.assertions.map(a=>`<p>Agent 记录 <a href="#a${esc(a.attempt)}">#${esc(a.attempt)}</a> ${badge(a.status)} ${esc(a.summary)}</p>`).join('')}
+${e.assertions.map(a=>`<p>Agent 记录 <a href="#a${esc(a.attempt)}">#${esc(a.attempt)}</a> ${badge(a.status)} <small>证据强度 ${esc(a.strength)}${a.strength==='proxy'?'（间接信号，无法单独证明业务结果）':''}</small> ${esc(a.summary)}</p>`).join('')}
 ${r.missingLinks.includes(e.id)?'<aside>缺少有效证据关联</aside>':''}</article>`).join('')}
 <h2>操作与复现步骤</h2><p class="sub">步骤编号从 0 开始，与冻结计划一致。点击场景链接可定位到相应步骤。</p>
 ${r.attempts.map(attempt).join('')||'<p>本次未记录执行。</p>'}

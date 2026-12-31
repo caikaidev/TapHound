@@ -5,7 +5,7 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdtempSync,writeFileSync,readFileSync,rmSync,symlinkSync,renameSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {expandFlow} from '../taphound-flash/scripts/session-flow.mjs';
+import {expandFlow,isFlowCheckpointFailure} from '../taphound-flash/scripts/session-flow.mjs';
 import {scenarioChecks} from '../taphound-flash/scripts/plan-schema.mjs';
 import {eligibleRed} from '../taphound-flash/scripts/attempt-policy.mjs';
 import {digest} from '../taphound-flash/scripts/local-history.mjs';
@@ -201,5 +201,61 @@ test('one changed tracked file or a replaced Oracle invalidates the session rout
     confidence:'supported',sources:[{kind:'requirement',ref:'new requirement'}]}]});
   f.ok(f.call('oracle','--file','oracle.json'));
   assert.equal(f.flow().failure?.code,'FLOW_STALE');
+  const gaps=f.read('fb/timeline.jsonl').trim().split('\n').map(JSON.parse).filter(e=>e.type==='verification-gap');
+  assert.deepEqual(gaps.map(e=>e.evidence),['attempts/002/attempt.json','attempts/003/attempt.json']);
   assert.deepEqual(f.metrics(),before);
+});
+
+test('only observed prefix or checkpoint mismatches are setup gaps',()=>{
+  const {flow}=expandFlow({...spec,start:'navigate'},source);
+  for(const stepIndex of [0,1,2,7,3,8,-1,null]){
+    for(const code of ['ACTIVITY_MISMATCH','LEFT_APP','EXPECT_FAILED','UI_OBSERVATION_UNAVAILABLE','APP_CRASHED','TARGET_AMBIGUOUS']){
+      const mismatch=['ACTIVITY_MISMATCH','LEFT_APP','EXPECT_FAILED'].includes(code);
+      assert.equal(isFlowCheckpointFailure(flow,{stepIndex,code}),mismatch&&[0,1,2,7].includes(stepIndex));
+    }
+  }
+  assert.equal(isFlowCheckpointFailure(flow),false);
+});
+
+test('navigation foreground mismatch preserves raw LEFT_APP and stops before dispatch',t=>{
+  const f=fixture(t);
+  f.seed();f.ok(f.run(source));
+  const before=f.metrics();
+  const calls=f.read('trace').trim().split('\n').map(JSON.parse).filter(args=>args[3]==='dumpsys').length;
+  // One package check and one launcher foreground sample precede the first tap.
+  f.env.FAKE_ACTIVITIES=JSON.stringify([...Array(calls+2).fill('topResumedActivity: dev.taphound.demo/.MainActivity'),
+    'topResumedActivity: dev.other.app/.OtherActivity']);
+  const result=f.flow({...spec,start:'navigate'});
+  const raw=f.json('fb/attempts/002/evidence/field-result.json');
+  assert.equal(raw.failure?.code,'LEFT_APP');
+  assert.equal(raw.failure.stepIndex,0);
+  assert.equal(result.failure.code,'FLOW_CHECKPOINT_MISMATCH');
+  assert.equal(result.status,'inconclusive');
+  assert.equal(result.exit,4);
+  assert.equal(f.metrics()[1],before[1]);
+});
+
+test('missing primary Flow result closes the attempt as inconclusive with a verification gap',t=>{
+  const f=fixture(t);
+  f.seed();f.ok(f.run(source));
+  // Simulate loss after the runner wrote both files. The redundant result
+  // still reports success, but cannot supply the required primary digest.
+  writeFileSync(f.path('lose-result.cjs'),`
+if(process.argv[1]?.endsWith('field-runner.mjs')){
+  const fs=require('node:fs');
+  process.once('exit',()=>fs.unlinkSync(process.env.TAPHOUND_EVIDENCE_DIR+'/field-result.json'));
+}`);
+  f.env.NODE_OPTIONS='--require ./lose-result.cjs';
+  const result=f.flow({...spec,cases:[cases[0]]});
+  assert.equal(result.exit,4,JSON.stringify(result));
+  assert.equal(result.failure.code,'FLOW_STALE');
+  const attempt=f.json('fb/attempts/002/attempt.json');
+  assert.equal(attempt.status,'inconclusive');
+  assert.equal(attempt.exitCode,4);
+  assert.equal(attempt.classificationBasis,'flow-result');
+  assert.equal(f.json('fb/attempts/002/evidence/result.json').status,'passed');
+  const entries=f.read('fb/timeline.jsonl').trim().split('\n').map(JSON.parse).filter(e=>e.attempt==='002');
+  assert.deepEqual(entries.slice(-2).map(e=>e.type),['attempt-finished','verification-gap']);
+  f.ok(f.call('finish','--status','INCONCLUSIVE','--summary','lost result'));
+  assert.equal(f.json('fb/report.json').attempts[1].status,'inconclusive');
 });

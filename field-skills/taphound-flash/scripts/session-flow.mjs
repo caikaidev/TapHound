@@ -17,6 +17,13 @@ function fields(value,allowed){
     invalid('Expected an object with only '+allowed.join(', '));
 }
 
+export function isFlowCheckpointFailure(flow,failure){
+  const index=failure?.stepIndex;
+  return Number.isInteger(index)&&index>=0&&
+    (index<flow.boundaries[0].index||flow.boundaries.some(b=>b.index===index))&&
+    ['EXPECT_FAILED','ACTIVITY_MISMATCH','LEFT_APP'].includes(failure.code);
+}
+
 export function expandFlow(spec,source){
   fields(spec,['version','sourceAttempt','checkpoint','start','navigationIds','cases']);
   const {sourceAttempt,checkpoint,start,navigationIds,cases}=spec;

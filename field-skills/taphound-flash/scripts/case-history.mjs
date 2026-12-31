@@ -24,20 +24,23 @@ function keys(text){
   return [...new Set(tokens)].slice(0,256).map(w=>digest(w).slice(0,24));
 }
 
+const resource=id=>identifier(id?.split(':id/').at(-1));
+
 export async function remember(scope,report){
   if(process.env.TAPHOUND_HISTORY==='off')return 'disabled';
   const root=await project(scope);
   if(!/^[a-f0-9-]{36}$/.test(report.runId))throw Error('Invalid run');
   const attempts=report.attempts.flatMap(a=>{
     const steps=a.steps.filter(s=>s.status==='passed'&&actions.has(s.action)).map(s=>({
-      index:s.index,action:s.action,scenario:identifier(s.scenario),resource:identifier(s.resource?.split(':id/').at(-1))
+      index:s.index,action:s.action,scenario:identifier(s.scenario),resource:resource(s.resource),
+      resources:s.resources?.map(resource).filter(Boolean)
     }));
     if(!steps.length)return [];
     return [{id:a.id,head:a.head,role:identifier(a.role),status:a.status,steps}];
   });
   const cases=report.cases.map(c=>identifier(c.id)).filter(Boolean);
   const searchable=[report.task,...cases,...report.cases.map(c=>c.description),
-    ...attempts.flatMap(a=>a.steps.map(s=>s.resource))].join(' ');
+    ...attempts.flatMap(a=>a.steps.flatMap(s=>s.resources??[s.resource]))].join(' ');
   await save(join(root,report.runId+'.json'),{runId:report.runId,skill:report.skill,
     verdict:report.verdict,finishedAt:report.finishedAt,cases,attempts,keys:keys(searchable)});
   return 'saved';

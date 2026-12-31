@@ -185,3 +185,71 @@ test('script UI records preserve skipped commands without claiming independent m
   assert.deepEqual(report.attempts[0].steps.map(s=>s.status),['skipped','recorded']);
   assert.equal(report.attempts[0].gap,undefined);
 });
+
+test('whitespace-only UI journals are empty, malformed entries remain gaps',async t=>{
+  const f=await fixture(t);
+  f.start('lite');
+  for(const entry of [' \n\t\n','{broken']){
+    const code='require("node:fs").writeFileSync(process.env.TAPHOUND_EVIDENCE_DIR+"/ui-steps.jsonl",'+JSON.stringify(entry)+')';
+    assert.equal(f.run('exec','--phase','target-validation','--',process.execPath,'-e',code).status,'passed');
+  }
+  const report=JSON.parse(await readFile(f.finish().reportJson));
+  assert.deepEqual(report.attempts[0].steps,[]);
+  assert.equal(report.attempts[0].gap,undefined);
+  assert.match(report.attempts[1].gap,/不完整/);
+});
+
+test('a shared target and scenario link shows both assertion success and a later attempt failure',async t=>{
+  const f=await fixture(t);
+  f.start('lite');
+  f.plan.steps=[
+    {action:'expect',scenario:'target',target:{id:'message_editor'}},
+    {action:'expect',target:{id:'absent'},timeoutMs:900}
+  ];
+  await writeFile(f.path('plan.json'),JSON.stringify(f.plan));
+  assert.notEqual(f.execute().status,'passed');
+  const result=f.finish();
+  const report=JSON.parse(await readFile(result.reportJson));
+  const c=report.cases.find(c=>c.id==='target');
+  assert.equal(c.links.length,1);
+  assert.deepEqual(c.links[0].assertions,[0]);
+  assert.equal(c.links[0].status,'passed');
+  assert.equal(c.links[0].attemptStatus,report.attempts[0].status);
+  const html=await readFile(result.report,'utf8');
+  assert.match(html,/执行 <b class="(bad)?">(失败|无法判定)<\/b>\s*&emsp;关联断言 <b class="good">通过<\/b>/);
+});
+
+test('review displays evidence strength and explains why a proxy cannot prove the outcome',async t=>{
+  const f=await fixture(t);
+  f.start('lite');
+  const oracle={version:1,uncertainties:[],expectations:[{id:'edit',when:'open',then:'visible',scope:'target',
+    confidence:'supported',sources:[{kind:'requirement',ref:'edit task'}]}]};
+  await writeFile(f.path('oracle.json'),JSON.stringify(oracle));
+  f.run('oracle','--file','oracle.json');
+  assert.equal(f.execute().status,'passed');
+  for(const strength of ['direct','composite','proxy']){
+    f.run('event','--type','assertion-evaluated','--attempt','001','--expectation','edit','--status','passed',
+      '--strength',strength,'--summary','observed','--evidence','attempts/001/evidence/field-result.json');
+  }
+  const html=await readFile(f.finish().report,'utf8');
+  assert.match(html,/证据强度 direct/);
+  assert.match(html,/证据强度 composite/);
+  assert.match(html,/证据强度 proxy（间接信号，无法单独证明业务结果）/);
+  assert.match(html,/缺少有效证据关联/);
+});
+
+test('waitAll records checkpoint IDs in the report and indexes only safe IDs in history',async t=>{
+  const f=await fixture(t);
+  f.start('lite');
+  f.env.FAKE_UI_XML=f.env.FAKE_UI_XML.replace('</hierarchy>',
+    '<node package="dev.taphound.demo" resource-id="dev.taphound.demo:id/room42" text="confidential" bounds="[0,130][120,240]" enabled="true" /></hierarchy>');
+  f.plan.steps=[{action:'waitAll',targets:[{id:'message_editor'},{id:'dev.taphound.demo:id/room42'},{text:'confidential'}]}];
+  await writeFile(f.path('plan.json'),JSON.stringify(f.plan));
+  assert.equal(f.execute().status,'passed');
+  const report=JSON.parse(await readFile(f.finish().reportJson));
+  assert.deepEqual(report.attempts[0].steps[0].resources,['message_editor','dev.taphound.demo:id/room42']);
+  const history=f.cliAt(f.root,'history','--query','room42');
+  assert.deepEqual(history.matches[0].attempts[0].steps[0].resources,['message_editor','room42']);
+  assert.doesNotMatch(JSON.stringify(history),/confidential|dev\.taphound/);
+  assert.deepEqual(f.cliAt(f.root,'history','--query','confidential').matches,[]);
+});

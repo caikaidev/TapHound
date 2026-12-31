@@ -157,7 +157,15 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 |---|---|---|---|
 | 2026-12-31 | 3.27 报告、录像与历史 | 9 轮历史记录共 306 步离线对照一致。封存、录像保留与项目隔离测试通过 | 真实任务复现、录屏可读性和空间开销、历史命中与失效 |
 | 2026-12-31 | 3.28 会话内路径复用 | 两个独立包用模拟设备复测。两条回归从当前页继续时，点击由 6 次降至 2 次，读屏由 16 次降至 10 次 | 同一 Case 重跑和多个 Case 共用起点的真机净耗时、状态污染与错误拦截 |
-| 2026-12-31 | [PR #34](https://github.com/caikaidev/TapHound/pull/34) 提交评审 | 从 `920481e` 对应的文件树独立打包，两个 ZIP 完整性检查通过。`node --test field-skills/tests/{case-report,session-flow,isolated-skills}.test.mjs` 通过 20 项 | 远端 CI、评审与真机验收 |
+| 2026-12-31 | [PR #34](https://github.com/caikaidev/TapHound/pull/34) 提交评审 | 从 `920481e` 对应的文件树独立打包，两个 ZIP 完整性检查通过。`node --test field-skills/tests/{case-report,session-flow,isolated-skills}.test.mjs` 通过 20 项。[638720b 的 quality](https://github.com/caikaidev/TapHound/actions/runs/52927673697/job/163862606393) 通过 | 真机验收 |
+| 2026-12-31 | PR #34 复审 | 本地 `npm run check:field` 通过 299 项（新增 18 项）和打包安装检查。两个独立 ZIP 通过完整性检查，解压后逐一核对运行时脚本 | 新提交的 CI、设备录制和历史索引增长 |
+
+### PR #34 复审记录
+
+- [录屏专项测试](../field-skills/tests/review-media.test.mjs) 用本机 Shell 执行设备脚本，以测试进程模拟录制。覆盖提前自然结束、立即停止、非零退出、挂断、终止、输入关闭、分段与错误就绪响应、空数据和长任务收片。上限测试触发模拟计时器，未在设备上实录 180 秒。
+- [Flow 测试](../field-skills/tests/session-flow.test.mjs) 区分前缀、起点和业务步骤，验证切出应用时停止点击，主结果缺失时完整写入无法判定的执行记录。Git 与业务预期变化的预检记录指向本次执行详情。
+- [报告测试](../field-skills/tests/case-report.test.mjs) 补充空白和损坏的脚本日志、目标同名去重、断言成功后执行失败、证据强度及同屏检查资源 ID 检索。历史索引没有自动裁剪，在 [Plan 验收清单](plan-v2-design.md#下一轮验收清单) 中跟踪规模、查询耗时和保留策略。
+- 真机试点需复核长任务收片、断连后的编码器释放和临时文件，确认紧接着的下一次录制可用。媒体缺失不触发业务操作重试。
 
 ### Field 3.27 本地案例报告与经验检索
 

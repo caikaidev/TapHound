@@ -24,7 +24,9 @@ function stepView(s,index,result,prefix){
     s.from&&s.to?s.from+' → '+s.to:null,s.holdMs?'持续 '+s.holdMs+' ms':null,
     s.ms?s.ms+' ms':null].filter(Boolean).join(' · ');
   return {index,action:s.action,scenario:s.scenario,details,status,
-    resource:result?s.target?.id:undefined,startedAtMs:result?.startedAtMs,durationMs:result?.durationMs,
+    resource:result?s.target?.id:undefined,
+    resources:result&&s.action==='waitAll'?list(s.targets).map(t=>t.id).filter(Boolean):undefined,
+    startedAtMs:result?.startedAtMs,durationMs:result?.durationMs,
     observed:result?.failure?.code??(obs?.matched!=null?'命中 '+obs.matched:obs?.activity??result?.tap?.matched?.text??result?.tap?.outcome),
     frame:result?.reviewFrame==='captured'?frameUrl(prefix,index):undefined,
     frameMissing:result?.reviewFrame==='unavailable'||undefined};
@@ -46,6 +48,7 @@ async function execution(dir,run,manifest,gates){
   if(run.video?.status==='pending'){
     const keep=retention(run,manifest.final,gates);
     row.video={cached:true,keep,startedAtMs:run.video.startedAtMs,bytes:run.video.bytes,
+      stopAtMs:run.video.stopAtMs,limited:run.video.limited,
       url:keep?videoUrl(prefix,keep):undefined};
   }else if(run.video)row.video={status:'unavailable'};
   for(const name of ['before-screenshot','screenshot','after-screenshot']){
@@ -55,8 +58,8 @@ async function execution(dir,run,manifest,gates){
     }
   }
   if(run.type==='command'){
-    const lines=await local(join(evidence,'ui-steps.jsonl'));
-    if(lines)for(const line of lines.trim().split('\n')){
+    const lines=(await local(join(evidence,'ui-steps.jsonl')))?.trim();
+    if(lines)for(const line of lines.split('\n')){
       try{
         const s=JSON.parse(line);
         row.steps.push({index:s.index,action:s.action,status:s.error?'failed':s.skipped?'skipped':'recorded',
@@ -109,11 +112,12 @@ export async function caseReport(dir,manifest,runs,gates,impact,coverage,timing,
   const main=add(impact?.target?.id??'target',impact?.target?.expected??manifest.task,'target');
   for(const s of list(impact?.scenarios))add(s.id,s.description,'regression');
   for(const a of attempts){
-    if(['RED','GREEN','target','target-validation'].includes(a.role))main.links.push({attempt:a.id,role:a.role,status:a.status});
+    if(['RED','GREEN','target','target-validation'].includes(a.role)&&!a.checks.some(c=>c.id===main.id))
+      main.links.push({attempt:a.id,role:a.role,status:a.status});
     for(const check of a.checks){
       const c=add(check.id,check.id,'scenario');
       const statuses=list(check.assertionSteps).map(i=>a.steps[i]?.status);
-      c.links.push({attempt:a.id,role:a.role,assertions:check.assertionSteps,
+      c.links.push({attempt:a.id,role:a.role,attemptStatus:a.status,assertions:check.assertionSteps,
         status:statuses.length&&statuses.every(s=>s==='passed')?'passed':statuses.includes('failed')?'failed':'unconfirmed'});
     }
   }

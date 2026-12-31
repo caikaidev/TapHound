@@ -56,45 +56,124 @@ export function frameUrl(prefix,index){
   return pathToFileURL(file(prefix+'-frame-'+index+'.png')).href;
 }
 
-// One serial-bound shell owns its own child. EOF also requests finalization.
-// Never send a device-wide signal or interpolate input into the remote script.
+const readyLine=Buffer.from('ready\n');
+const limitSeconds=180;
+
+// One serial-bound shell owns its child. Never signal other recorders.
+// Closing stdin or losing the transport must also release the encoder.
+function recorderScript(remote){
+  return `umask 077
+f=${remote}
+pid=
+recorder_alive() {
+  kill -0 "$pid" 2>/dev/null || return 1
+  # A naturally exited child may have had its PID reused during a long run.
+  [ ! -r "/proc/$pid/cmdline" ] || tr '\\000' '\\n' <"/proc/$pid/cmdline" | grep -Fxq "$f"
+}
+stop_recording() {
+  [ -n "$pid" ] || return
+  if recorder_alive; then
+    kill -2 "$pid" 2>/dev/null
+    n=0
+    while [ "$n" -lt 40 ] && recorder_alive; do
+      sleep 0.1
+      n=$((n+1))
+    done
+    if recorder_alive; then
+      kill -TERM "$pid" 2>/dev/null
+      sleep 0.2
+      recorder_alive && kill -KILL "$pid" 2>/dev/null
+    fi
+  fi
+  wait "$pid" 2>/dev/null || :
+  pid=
+}
+cleanup() {
+  trap '' HUP INT TERM
+  stop_recording
+  rm -f "$f"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+command -v screenrecord >/dev/null || exit 1
+screenrecord --bit-rate 2000000 --time-limit ${limitSeconds} "$f" </dev/null >/dev/null &
+pid=$!
+n=0
+while [ ! -f "$f" ]; do
+  [ "$n" -lt 30 ] && kill -0 "$pid" 2>/dev/null || exit 1
+  n=$((n+1))
+  sleep 0.1
+done
+sleep 0.2
+kill -0 "$pid" 2>/dev/null || exit 1
+echo ready
+read -r stop || exit 1
+[ "$stop" = stop ] || exit 1
+stop_recording
+[ -s "$f" ] && cat "$f"`;
+}
+
 export async function startVideo(serial,prefix){
   const pending=file(prefix+'-pending.mp4');
   await mediaDirectory();
-  const remote='/data/local/tmp/th-'+randomUUID()+'.mp4';
-  const script=[
-    'umask 077','f='+remote,'trap \'rm -f "$f"\' EXIT',
-    'screenrecord --bit-rate 2000000 --time-limit 180 "$f" </dev/null >/dev/null &',
-    'pid=$!','echo ready','read -r stop','kill -2 "$pid" 2>/dev/null || exit 3',
-    'wait "$pid" || exit 4','cat "$f"'
-  ].join('\n');
+  const script=recorderScript('/data/local/tmp/th-'+randomUUID()+'.mp4');
   let child,ready;
   const started=new Promise(resolve=>{ready=resolve;});
   const recording=new Promise(resolve=>{
     child=execFile(process.env.ADB||'adb',['-s',serial,'shell','-T',script],
-      {encoding:'buffer',timeout:200000,maxBuffer:64*1024*1024,shell:false},(error,data)=>{
+      {encoding:'buffer',maxBuffer:64*1024*1024,shell:false},(error,data)=>{
         ready(false);
         resolve(error?null:data);
       });
-    child.stdin?.on('error',()=>{});
-    child.stdout?.once('data',()=>ready(true));
+    child.stdin.on('error',()=>{});
+    let offset=0;
+    function handshake(chunk){
+      const size=Math.min(chunk.length,readyLine.length-offset);
+      const valid=chunk.subarray(0,size).equals(readyLine.subarray(offset,offset+size));
+      offset+=size;
+      if(!valid||offset===readyLine.length){
+        child.stdout.off('data',handshake);
+        ready(valid);
+      }
+    }
+    child.stdout.on('data',handshake);
   });
-  const timer=setTimeout(()=>{ready(false);child.kill('SIGKILL');},4000);
+  // Ask the shell to stop first. Only bound startup and finalization, never
+  // the lifetime of the business attempt. Long attempts keep the first clip.
+  const timer=setTimeout(()=>ready(false),4000);
   const connected=await started;
   clearTimeout(timer);
-  if(!connected)throw Error('Recorder unavailable');
-  const startedAtMs=Date.now();
-  return async()=>{
-    const stopAtMs=Date.now();
+  async function finish(request){
     const deadline=setTimeout(()=>child.kill('SIGKILL'),12000);
-    child.stdin.end('stop\n');
-    const data=await recording;
-    clearTimeout(deadline);
-    const video=data?.subarray(6);
-    if(data?.subarray(0,6).toString()!=='ready\n'||video.toString('ascii',4,8)!=='ftyp'||
-       !video.includes('moov')||!video.includes('mdat'))throw Error('Incomplete recording');
+    try{
+      child.stdin.end(request);
+      return await recording;
+    }finally{clearTimeout(deadline);}
+  }
+  if(!connected){
+    await finish();
+    throw Error('Recorder unavailable');
+  }
+  const startedAtMs=Date.now();
+  let stopped,stopAtMs,limited=false;
+  function stop(){
+    if(!stopped){
+      stopAtMs=Date.now();
+      stopped=finish('stop\n');
+    }
+    return stopped;
+  }
+  const limit=setTimeout(()=>{limited=true;stop();},limitSeconds*1000);
+  return async()=>{
+    clearTimeout(limit);
+    const data=await stop();
+    if(!data||data.length<readyLine.length+8||!data.subarray(0,readyLine.length).equals(readyLine))
+      throw Error('Incomplete recording');
+    const video=data.subarray(readyLine.length);
+    if(video.toString('ascii',4,8)!=='ftyp'||!video.includes('moov')||!video.includes('mdat'))
+      throw Error('Incomplete recording');
     await writeFile(pending,video,{flag:'wx',mode:0o600});
-    return {status:'pending',startedAtMs,stopAtMs,bytes:video.length};
+    return {status:'pending',startedAtMs,stopAtMs,limited,bytes:video.length};
   };
 }
 

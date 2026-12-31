@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "verificationMode": "full",
   "packageName": "com.example.app",
   "steps": [

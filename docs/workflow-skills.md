@@ -13,9 +13,10 @@ Start either workflow with a natural-language request.
 - `tap-fix` confirms the reported RED before a minimal fix, replays the
   identical GREEN oracle, and checks related existing tests and regressions.
 
-For new device workflows, use [Plan v2](../field-skills/taphound-flash/references/plan-v2.md).
-It requires ADB and supports Mobile MCP, Android CLI and ADB readers.
-Appium remains on the v1 path. Both workflows keep a versioned feedback journal.
+Both Field workflows require [Plan v2](../field-skills/taphound-flash/references/plan-v2.md)
+and an online ADB device for device plans. During preflight, automatic selection
+tries Mobile MCP first, then Android CLI if the plan allows it. ADB screen
+reading requires an explicit pin. Both workflows keep a versioned feedback journal.
 See the [maintainer handoff](roadmap.md) for scope and open verification work.
 
 The **Target / Existing Tests / Regression** gates decide default completion.

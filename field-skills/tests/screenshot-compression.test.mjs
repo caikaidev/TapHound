@@ -201,7 +201,7 @@ test('checks hidden RGB, ICC bytes, and unsupported screenshot metadata', () => 
   }
 });
 
-test('runner returns the selected screenshot path for ADB Flash and Mobile MCP', async (t) => {
+test('runner returns the selected screenshot path for ADB and Mobile MCP', async (t) => {
   const ctx = await setup(t);
   const input = join(ctx.root, 'device.png');
   const plan = join(ctx.root, 'plan.json');
@@ -210,7 +210,7 @@ test('runner returns the selected screenshot path for ADB Flash and Mobile MCP',
   await writeFile(
     plan,
     JSON.stringify({
-      version: 1,
+      version: 2,
       packageName: 'dev.taphound.demo',
       verificationMode: 'smoke',
       steps: [{ action: 'expect', target: { text: 'Hello' } }]
@@ -225,7 +225,7 @@ test('runner returns the selected screenshot path for ADB Flash and Mobile MCP',
       FAKE_SCREENSHOT_FILE: input,
       ADB: join(fixtures, 'fake-adb.mjs'),
       TAPHOUND_MCP_COMMAND: mcp,
-      FAKE_UI_XML: '<hierarchy><node text="Hello" bounds="[0,0][10,10]" /></hierarchy>'
+      FAKE_UI_XML: '<hierarchy><node package="dev.taphound.demo" text="Hello" bounds="[0,0][10,10]" /></hierarchy>'
     };
     const result = JSON.parse(
       execFileSync(
@@ -245,10 +245,7 @@ test('runner returns the selected screenshot path for ADB Flash and Mobile MCP',
       )
     );
     assert.equal(result.status, 'passed');
-    assert.equal(
-      result.evidence.screenshot,
-      backend === 'adb' ? join(out, 'screenshot.webp') : 'screenshot.webp'
-    );
+    assert.equal(result.evidence.screenshot, 'screenshot.webp');
     const stored = await readFile(join(out, 'screenshot.webp'));
     assert.equal(stored.length, result.evidence.screenshotCompression.storedBytes);
   }

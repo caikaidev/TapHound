@@ -1,8 +1,17 @@
 # TapHound 跨会话交接与路线图
 
-**Field 3.30** · 两个独立 Skill 自动选择 Mobile MCP，预检失败且能力允许时回退到官方 Android CLI。 [阶段计时与反馈分析](field-feedback-analysis.md) 支持多案例、多尝试和 macOS 文件选择器。[PR #34](https://github.com/caikaidev/TapHound/pull/34) 的 3.28 [回归导航复用](../field-skills/taphound-flash/references/session-flow.md)、[验收报告、可选录像和项目历史](../field-skills/taphound-flash/references/case-report.md) 继续保留。默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
+**Field 3.31** · 两个独立 Skill 的设备计划统一为 [Plan v2](plan-v2-design.md)。默认选择 Mobile MCP，预检失败且能力允许时回退到官方 Android CLI。 [阶段计时与反馈分析](field-feedback-analysis.md) 支持多案例、多尝试和 macOS 文件选择器。[PR #34](https://github.com/caikaidev/TapHound/pull/34) 的 3.28 [回归导航复用](../field-skills/taphound-flash/references/session-flow.md)、[验收报告、可选录像和项目历史](../field-skills/taphound-flash/references/case-report.md) 继续保留。默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
 
 本轮工作从 [Plan v2 验收清单](plan-v2-design.md#下一轮验收清单)继续，已完成的对照与未验证项见[进度记录](#验收报告与重复回归进度)。
+
+## Field 3.31 · 设备计划统一为 Plan v2
+
+- [PR #37](https://github.com/caikaidev/TapHound/pull/37) 复审后，直接调用 `field-runner.mjs probe` 或 `run` 也会在枚举设备前拒绝固定后端的输入能力冲突。定位器错误带零基步骤编号，`waitAll` 还标出选择器索引。随包文档已区分自动选择、显式 ADB 读屏和结果文件的写入条件。
+- 复审修订通过本地 `npm run check:field` 的 307 项测试及打包安装检查、类型检查和 lint。两个独立 ZIP 解压后分别模拟无设备和多设备，16 组冲突组合均返回 `CAPABILITY_MISSING`，未调用 ADB。未操作真机。
+
+- [PR #36](https://github.com/caikaidev/TapHound/pull/36) 已合并，合并提交 `87ba688`。分支 `codex/field-331-plan-v2-only` 从该提交开始。Field 移除了 v1 执行逻辑和内置 `flash.mjs`。计划必须使用版本 2 并绑定在线 ADB。旧计划在分配尝试编号、调用外部 runner 或访问设备前返回 `PLAN_INVALID`。等待改用条件断言，回归场景直接标在对应断言上。
+- 受管脚本 `exec`、影响计划、Oracle 复核、会话导航文件、独立 legacy Flash 和 Journey Core 保持各自的接口。已有任务先用原包完成或导出，再新建反馈目录。新版分析器可读取旧归档，缺失的读屏计时仍标为未测。
+- 初版 `5bf852f` 本地 `npm run check:field` 通过 305 项测试及打包安装检查，安装器 15 项测试、构建、类型检查和 lint 通过。已解压两个 3.31 独立包，用模拟设备检查拒绝 v1、首选 Mobile MCP、回退 Android CLI 和封存分析。另用两个原版 3.30 独立包生成 v1 归档并离线读取。模拟案例按 INCONCLUSIVE 封存，未操作真实设备。下一步在授权设备上复核冷启动、当前页验证和回归导航。
 
 ## Field 3.30 · 简化 UI 后端
 

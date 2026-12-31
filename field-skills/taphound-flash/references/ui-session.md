@@ -1,4 +1,4 @@
-# 真机操作与测速 · Field Skills 3.30
+# 真机操作与测速 · Field Skills 3.31
 
 自 3.24 起，处理新版 Android CLI 窗口树时，只在目标包的 APPLICATION 窗口里匹配业务控件。系统窗口即使与应用同包也不能证明业务状态。应用内容不可读时，缺失断言和可选点击都不能按“没有找到”处理。其他窗口仍参与点击冲突检查。用 th-ui dump 检查 windowType、windowPackage 和 pkg，结合 th-ui windows 与可见内容单独验证 Overlay。旧版仅报告 center、没有 bounds 的控件可用于查找，Field 不据此点击。
 
@@ -8,7 +8,7 @@
 
 默认保存在 `~/.taphound/`，可将 `TAPHOUND_HOME` 设为工作树外的固定绝对路径。两个目录都只存本地。删除相应 JSON 即可清理。
 
-- `benchmarks/` 按设备序列号保存最新测速结果，特殊字符使用哈希文件名。相同设备、包范围、采样数及选择器在 7 天内复用成功结果，返回 reused。可用 --output 另存一份。测速缓存用于复测、提示和报告，不改变默认顺序。Plan v1、Plan v2 和受管脚本的 auto 均先尝试 Mobile MCP，预检不可用时尝试 Android CLI。显式 --ui-profile 或固定后端优先。每次仍读取当前界面。
+- `benchmarks/` 按设备序列号保存最新测速结果，特殊字符使用哈希文件名。相同设备、包范围、采样数及选择器在 7 天内复用成功结果，返回 reused。可用 --output 另存一份。测速缓存用于复测、提示和报告，不改变默认顺序。Plan v2 和受管脚本的 auto 均先尝试 Mobile MCP，预检不可用时尝试 Android CLI。显式 --ui-profile 或固定后端优先。每次仍读取当前界面。
 - `performance/<runId>.json` 在每次 exec 或 run 返回后更新。finish 成功后返回 performance 摘要和 path，final 为 true。写入失败会给出警告，不改变验收结论。报告只保留数值、预定义分类和尝试编号，不能替代原始证据包。
 - 通过 --phase build、install、target-validation、regression、existing-tests 标记阶段。真正重试的执行保留阶段并加 --label retry。retryMs 是明确标记的执行耗时，retryDecisions 是事件数量。repeatedAfterFailureMs 单列未标记、上次同一命令或计划失败或无结论的重复耗时，可能包含必要验证。UI 读取、重试、取证均与阶段耗时重叠。totalMs 截止最终判定，不含其后打包耗时。
 
@@ -79,7 +79,7 @@ th-ui back
 - 保留原有的业务注入、日志和正向断言。用条件等待替换固定 sleep。旧的 XML 解析代码需要迁移，`th-ui dump` 输出 JSON，节点在 `elements`，字段包含 id、text、desc、bounds。MCP 的平面列表不保证父子关系。直接调用 `adb shell uiautomator dump` 会与会话争用，受管 PATH 会拦截该命令。请勿从绝对路径绕过。旧脚本仍可不带新参数运行。
 - `--no-idle` 可能读取到动画中间帧，关键状态用 `--hold` 确认。普通快照无法保证枚举所有弹窗。窗口记录只能辅助判断，仍需可见内容、截图或业务观测。定向读取优先于整屏返回。
 - 检查 `attempt.json` 中的 `ui`、`timingsMs.uiPreflight` 和 `evidence/ui-steps.jsonl`。每条会话请求记录动作、耗时、读取次数和读取耗时。读取耗时包含在步骤时间内，步骤时间包含在命令时间内。截图由子进程直接写文件，不计入会话步骤。会话请求失败后即使脚本吞掉错误也不能获得 PASS。
-- 对于 Flash v1 计划，可直接用 `feedback.mjs run --backend android-cli --plan plan.json`，同时指定反馈目录和设备。它用 ADB 启动、输入和检查进程，用 Android CLI 读取 UI。使用 auto 时，Mobile MCP 预检失败后才尝试 Android CLI。多设备协作仍需明确分开各设备的操作，单个会话只绑定一台设备。
+- 对于 Plan v2，可直接用 `feedback.mjs run --backend android-cli --plan plan.json`，同时指定反馈目录和设备。它用 ADB 启动、输入和检查进程，用 Android CLI 读取 UI。使用 auto 时，Mobile MCP 预检失败后才尝试 Android CLI。多设备协作仍需明确分开各设备的操作，单个会话只绑定一台设备。
 
 ## 同屏断言与耗时分析
 

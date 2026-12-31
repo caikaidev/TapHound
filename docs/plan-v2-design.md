@@ -49,7 +49,7 @@ Agent 负责说明要做什么、预期从哪里来、需要保护哪些其他�
 
 | 顺序 | 代码入口 | 必须保持的行为 |
 |---|---|---|
-| 1 | `feedback.mjs` 的 commandRun、`plan-schema.mjs`、`plan-v2.mjs` | v2 格式和固定后端能力冲突在分配 attempt 前拒绝。运行期设备故障仍保留记录。冻结原计划并计算摘要 |
+| 1 | `feedback.mjs` 的 commandRun、`plan-schema.mjs`、`plan-v2.mjs` | 只接受版本 2 的设备计划。其他版本、格式错误或固定后端能力冲突都在分配 attempt 和访问设备前拒绝。运行期设备故障仍保留记录。冻结原计划并计算摘要 |
 | 2 | `field-runner.mjs` 的 choose、runUi，`app-launch.mjs` | 检查设备、启动日志观察、按启动策略执行。运行时不能换设备或悄悄换后端重做失败步骤 |
 | 3 | `ui-backends.mjs`、`mobile-session.mjs`、`android-layout.mjs` | 选择一个读取后端。探测与实际操作分开。读速推荐不代表具备中文输入和全窗口能力 |
 | 4 | `device-session.mjs`、`ui-locator.mjs`、`ui-observation.mjs` | Plan 在进程内调用。脚本经 `th-ui.mjs` 和 `ui-session.mjs` 进入同一操作层。每步记录读取次数、耗时和失败 |
@@ -60,7 +60,7 @@ Agent 负责说明要做什么、预期从哪里来、需要保护哪些其他�
 ## 设备选择和启动
 
 - v2 必须有在线 ADB。基础文本以外的输入要求本地可启动的 Mobile MCP。宿主 IDE 中已注册的 MCP 不一定能由脚本直接调用。没有可用后端时返回 `NO_BACKEND`，禁止把输入静默替换成别的内容。
-- Plan v2 省略 `--backend` 或指定 auto、受管脚本使用 `--ui-backend auto` 时，依次尝试 Mobile MCP、Android CLI。ADB 读屏只接受显式指定。只有显式传入 `exec --ui-profile` 才将同设备且包范围适用的推荐后端提前。测速成功结果在 7 天内可供 benchmark 复用和指标导出，不改变默认选择。普通 auto 选中 Mobile MCP 时，若当前设备和包范围适用的有效测速记录将 MCP 标为 `eligible: false` 且推荐其他后端，`probes` 增加 `MCP_BENCHMARK_INELIGIBLE` 警告。只报告推荐后端和概括原因，不复制选择器、包名、序列号或原始错误。历史选择器可能来自其他页面，预检仍以当前帧能否识别目标应用为准。预检不通过时记录 probes，继续尝试下一个可用后端。固定模式、要求非基础输入的计划及已开始执行的会话不自动切换。Appium 留在 v1。
+- Plan v2 省略 `--backend` 或指定 auto、受管脚本使用 `--ui-backend auto` 时，依次尝试 Mobile MCP、Android CLI。ADB 读屏只接受显式指定。只有显式传入 `exec --ui-profile` 才将同设备且包范围适用的推荐后端提前。测速成功结果在 7 天内可供 benchmark 复用和指标导出，不改变默认选择。普通 auto 选中 Mobile MCP 时，若当前设备和包范围适用的有效测速记录将 MCP 标为 `eligible: false` 且推荐其他后端，`probes` 增加 `MCP_BENCHMARK_INELIGIBLE` 警告。只报告推荐后端和概括原因，不复制选择器、包名、序列号或原始错误。历史选择器可能来自其他页面，预检仍以当前帧能否识别目标应用为准。预检不通过时记录 probes，继续尝试下一个可用后端。固定模式、要求非基础输入的计划及已开始执行的会话不自动切换。
 - Mobile MCP 优先精确匹配序列号。部分 mobilecli 以 AVD 名称返回模拟器。共享 reader 仅在 ADB 在线模拟器唯一、MCP 唯一在线 Android 设备为模拟器且其 ID 与 ADB 查询的 AVD 名称完全相同时绑定别名。ADB 启动、前台和崩溃检查继续使用原序列号。
 - Plan v2 和受管脚本在建立会话时通过 `tools/list` 检查读屏工具声明的格式。无论通过序列号还是别名绑定，只要支持 `raw` 就使用 Android 层级、显式 clickable 和父链。未声明支持或显式启用 `MOBILEMCP_LEGACY_ROBOT=1` 时使用平面 JSON。raw 载荷无效时解析器返回 `UI_UNAVAILABLE`，不重试平面列表。每棵根树的唯一非框架资源命名空间记为 resourcePackage。它不证明窗口类型或实际包归属。缺失或混合时记为 null。该根只要含可识别或可点击的可见节点，就不允许用整帧做业务判定。即使底层应用可识别，也不能把仅有 android:id/* 的 AlertDialog 或 PopupMenu 当成不存在。参见 [AVD 契约测试](../field-skills/tests/mobile-avd.test.mjs)。
 - `th-ui benchmark --package APP` 在首帧和每次采样检查包范围，选择器也限定在应用内。缓存以包名摘要区分适用范围。无包名测速也排除上述归属不明的 raw 帧。

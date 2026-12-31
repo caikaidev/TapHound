@@ -17,7 +17,7 @@ An optional top-level `logChecks` array contains predicates. Every check needs `
 
 ```
 {
-  "version": 1,
+  "version": 2,
   "verificationMode": "full",
   "packageName": "com.example.app",
   "steps": [

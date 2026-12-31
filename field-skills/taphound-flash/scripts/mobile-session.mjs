@@ -1,5 +1,4 @@
 import {spawn} from 'node:child_process';
-import {writeFile} from 'node:fs/promises';
 import {coordinateTap,dispatchTap} from './ui-locator.mjs';
 const fail=(code,message)=>Object.assign(Error(message),{code});
 
@@ -109,7 +108,7 @@ export function parseMobileHierarchy(raw) {
   return nodes;
 }
 
-export async function openMobile(opts, plan, adbSerial, adbActivity) {
+export async function openMobile(opts) {
   const client = new McpClient(process.env.TAPHOUND_MCP_COMMAND || 'mcp-server-mobile');
   try {
     const start=performance.now();
@@ -117,21 +116,14 @@ export async function openMobile(opts, plan, adbSerial, adbActivity) {
     const connectMs=Math.round(performance.now()-start);
     const listed = JSON.parse(await client.tool('mobile_list_available_devices'));
     const android = (listed.devices ?? []).filter(d => d.platform?.toLowerCase() === 'android' && d.state !== 'offline');
-    if (!opts.device && adbSerial && android.some(d => d.id !== adbSerial)) {
-      throw fail('DEVICE_CONFLICT', `ADB selected ${adbSerial}, but Mobile MCP lists other Android devices. Specify --device SERIAL`);
-    }
-    const bound = opts.device ?? adbSerial;
-    let chosen = bound ? android.find(x => x.id === bound) : android.length === 1 ? android[0] : undefined;
+    let chosen = android.find(device => device.id === opts.device);
     // mobilecli can expose an AVD name in place of the ADB serial. Only the
     // ADB-backed reader can independently verify that alias for this session.
     const verifiedAvd=!chosen && android.length===1 && android[0].type==='emulator' &&
       android[0].state==='online' && await opts.verifyAvd?.(android[0].id);
     if (verifiedAvd) chosen=android[0];
-    if (!chosen) throw fail('MCP_DEVICE_UNAVAILABLE', 'Mobile MCP requires one Android device; use --device if several are connected');
+    if (!chosen) throw fail('MCP_DEVICE_UNAVAILABLE', 'The selected device is unavailable in Mobile MCP. Check that it is online and matches the selected ADB device.');
     const serial = chosen.id;
-    const crashSerial = adbSerial === serial ? serial : undefined;
-    if ((opts.requireCrashCheck || plan.logChecks?.length) && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Crash/Logcat evidence');
-    if (plan.steps.some(x => x.action === 'expectActivity') && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Activity assertions');
     // Negotiate once, before the first observation. Never downgrade a failed raw frame.
     const raw=opts.preferRaw===true && await client.supportsRawHierarchy();
     const parse=raw?parseMobileHierarchy:parseMcpElements;
@@ -145,8 +137,7 @@ export async function openMobile(opts, plan, adbSerial, adbActivity) {
     };
     const initialElements=parse(await readElements());
     return {
-      kind: 'mobile-mcp', serverVersion:client.serverVersion,connectMs,device: serial, crashSerial, raw, initialElements, close: () => client.close(),
-      start: async () => { await client.tool('mobile_terminate_app', { device: serial, packageName: plan.packageName }).catch(() => undefined); await client.tool('mobile_launch_app', { device: serial, packageName: plan.packageName }); },
+      kind: 'mobile-mcp', serverVersion:client.serverVersion,connectMs,device: serial, raw, initialElements, close: () => client.close(),
       elements: async (ms,_signal,onParse) => {
         const data=await readElements(ms);
         const start=performance.now();
@@ -159,10 +150,7 @@ export async function openMobile(opts, plan, adbSerial, adbActivity) {
           ({point}) => client.tool('mobile_click_on_screen_at_coordinates', { device:serial, ...point })),hit.nodes);
       },
       type: (text,dispatch) => dispatch(() => input('mobile_type_keys', { text, submit: false })),
-      back: async () => input('mobile_press_button', { button: 'BACK' }),
-      activity: ms => adbActivity(crashSerial, plan.packageName,ms),
-      screenshot: async out => { await client.tool('mobile_save_screenshot', { device: serial, saveTo: out }); },
-      evidence: async out => writeFile(out, await readElements())
+      back: async () => input('mobile_press_button', { button: 'BACK' })
     };
   } catch (e) { await client.close(); throw e; }
 }

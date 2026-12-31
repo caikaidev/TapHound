@@ -119,15 +119,15 @@ test('Android CLI runner launches via ADB and uses JSON for all layout reads',as
   env.ADB=fixture('fake-adb.mjs');
   env.FAKE_UI_XML='<hierarchy/>';
   env.FAKE_ADB_TRACE=path('adb.log');
-  await writeFile(path('plan.json'),JSON.stringify({version:1,packageName:'dev.taphound.demo',
+  await writeFile(path('plan.json'),JSON.stringify({version:2,packageName:'dev.taphound.demo',
     steps:[{action:'tap',target:{id:'title'}},{action:'expect',target:{text:'Hello'}}]}));
   const r=await run('field-runner.mjs','run','plan.json','--device','FAKE123','--backend','android-cli','--out','out');
   assert.equal(r.status,'passed',JSON.stringify(r));
   assert.equal(r.backend,'android-cli');
   assert.doesNotMatch(await read('adb.log'),/uiautomator/);
-  assert.match(await read('out/hierarchy.json'),/Hello/);
+  assert.match(await read('out/hierarchy.txt'),/Hello/);
   assert.ok(JSON.parse(await read('out/result.json')).startedAt);
-  assert.equal(JSON.parse(await read('out/field-result.json')).flashExit,0);
+  assert.deepEqual(JSON.parse(await read('out/field-result.json')),r);
 });
 
 test('Android layout preserves ancestors and omits hidden nodes',()=>{
@@ -703,13 +703,29 @@ test('Plan v2 reserves time for foreground confirmation after a timely absence c
 });
 
 test('retired backend pins fail before device access or script execution',async t=>{
-  for(const version of [1,2]){
-    const ctx=await planCase(t,[title],{version,launchMode:'launcher'});
-    assert.equal((await ctx.launch('appium')).code,'USAGE');
-    assert.equal((await ctx.run('field-runner.mjs','probe','plan.json','--backend','appium')).code,'USAGE');
-    assert.equal((await ctx.exec('appium','touch should-not-run')).code,'USAGE');
-    for(const file of ['adb.log','trace','android.log','should-not-run'])await assert.rejects(ctx.read(file),{code:'ENOENT'});
+  const ctx=await planCase(t,[title]);
+  assert.equal((await ctx.launch('appium')).code,'USAGE');
+  assert.equal((await ctx.run('field-runner.mjs','probe','plan.json','--backend','appium')).code,'USAGE');
+  assert.equal((await ctx.exec('appium','touch should-not-run')).code,'USAGE');
+  for(const file of ['adb.log','trace','android.log','should-not-run'])await assert.rejects(ctx.read(file),{code:'ENOENT'});
+});
+
+test('obsolete plans fail before probes, custom runners and attempt allocation',async t=>{
+  const ctx=await planCase(t,[title]);
+  const plan=JSON.parse(await ctx.read('plan.json'));
+  for(const changes of [{version:1},{version:undefined},{version:3},{scenarioIds:['B']},
+    {scenarioChecks:[{id:'B',assertionSteps:[0]}]},{steps:[{action:'wait',ms:1},title]}]){
+    await writeFile(ctx.path('plan.json'),JSON.stringify({...plan,...changes}));
+    const probe=await ctx.run('field-runner.mjs','probe','plan.json');
+    assert.equal(probe.code,'PLAN_INVALID');
+    const journal=await ctx.journal('run','--plan','plan.json','--runner',fixture('fake-field-runner.mjs'));
+    assert.equal(journal.code,'PLAN_INVALID');
+    if(changes.version===1)assert.match(journal.message,/Plan v2/);
   }
+  for(const file of ['adb.log','trace','android.log','journal/attempts/001/plan.snapshot.json'])
+    await assert.rejects(ctx.read(file),{code:'ENOENT'});
+  await writeFile(ctx.path('plan.json'),JSON.stringify(plan));
+  assert.equal((await ctx.launch('android-cli')).attempt,'001');
 });
 
 test('current mode checks app before probing and preserves failed backend diagnostics',async t=>{

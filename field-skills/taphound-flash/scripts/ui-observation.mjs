@@ -1,19 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
-export function validateObservationOptions(step, defaultTimeoutMs) {
-  if (defaultTimeoutMs !== undefined && (!Number.isSafeInteger(defaultTimeoutMs) || defaultTimeoutMs < 1)) {
-    throw Object.assign(new Error('timeoutMs must be a positive integer'), {code:'PLAN_INVALID'});
-  }
-  if (['expectedBounds','boundsKind'].some(key => Object.hasOwn(step,key))) {
-    throw Object.assign(new Error('Flash v1 cannot verify layout bounds'), {code:'PLAN_INVALID'});
-  }
-  if (step.holdMs === undefined) return;
-  const timeoutMs = step.timeoutMs ?? defaultTimeoutMs ?? 10000;
-  if (!['expect','waitAll'].includes(step.action) || !Number.isSafeInteger(step.holdMs) || step.holdMs < 1 || step.holdMs >= timeoutMs) {
-    throw Object.assign(new Error('holdMs requires an expect or waitAll step and a positive duration shorter than its timeout'), {code:'PLAN_INVALID'});
-  }
-}
-
 // Only wrap reads. A failed read cannot establish that a target was absent.
 export async function observeUi(read) {
   try { return await read(); }

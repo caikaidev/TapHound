@@ -1,35 +1,25 @@
 #!/usr/bin/env node
 import {keyFrame} from './review-media.mjs';
 import {validatePlan} from './plan-schema.mjs';
-import {autoBackends,backends} from './local-history.mjs';
-import {openPlanSession} from './plan-v2.mjs';
-import {probeSummary,reason} from './feedback-diagnostics.mjs';
-/** TapHound portable field runner. Uses the bundled Flash ADB runner.
- *  Plan v2 shares the script session. Both plans use the same preflight order. Never switch after a test has begun.
- *  Node 22+; no required npm dependency (MCP protocol uses stdio JSON-RPC).
- */
+import {backends} from './local-history.mjs';
+import {checkCapabilities,openPlanSession} from './plan-v2.mjs';
+import {probeSummary} from './feedback-diagnostics.mjs';
 import {openMobile} from './mobile-session.mjs';
-import {androidLayout} from './android-layout.mjs';
 import { optimizeScreenshot } from './screenshot-compression.mjs';
-import { spawn, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { parseArgs, promisify } from 'node:util';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
 import { LogcatObserver, evaluateLogChecks, logCheckDeadline } from './logcat-evidence.mjs';
 import { appProcessState } from './adb-process.mjs';
 import { defaultDisplayActivity } from './adb-activity.mjs';
-import { validateTarget, coordinateMatches } from './ui-locator.mjs';
+import { validateTarget } from './ui-locator.mjs';
 import { createActionFreshness } from './action-freshness.mjs';
-import { observeUi, readBeforeDeadline, waitForTarget, stepFailureStatus } from './ui-observation.mjs';
+import { stepFailureStatus } from './ui-observation.mjs';
 const execFileAsync = promisify(execFile);
-const HERE = dirname(fileURLToPath(import.meta.url));
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 const message = error => error instanceof Error ? error.message : String(error);
 const fail = (code, explanation) => Object.assign(new Error(explanation), { code });
-const WINDOW_MS = 250;
-
 function parseOptions(argv) {
   const [command, ...rest] = argv;
   if (!['probe', 'run'].includes(command)) throw fail('USAGE', 'Usage: field-runner.mjs probe|run <plan.json> [--out dir] [--backend auto|mobile-mcp|android-cli|adb] [--device serial] [--require-crash-check]');
@@ -61,42 +51,17 @@ async function adbActivity(serial, packageName, ms=5000, signal) {
   const { stdout } = await adbCommand(['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], Math.min(ms,5000),signal);
   return defaultDisplayActivity(stdout, packageName);
 }
-function expectedActivity(activity, packageName) { return activity.startsWith('.') ? packageName + activity : activity; }
-
+// Plan v2 shares the device session with managed scripts. Never switch after preflight.
 async function choose(opts, plan) {
   if(opts.device&&plan.device&&opts.device!==plan.device)throw fail('DEVICE_CONFLICT','Plan device differs from explicitly requested device');
   const specified=opts.device??plan.device;
+  const kind=checkCapabilities(plan,opts.backend);
   const online=await adbDeviceList();
   if(!specified&&online.length>1)throw fail('DEVICE_REQUIRED',`Multiple connected Android devices (${online.join(', ')}); specify --device SERIAL before any test`);
-  const probed = [];
-  const order = opts.backend === 'auto' ? autoBackends : [opts.backend];
-  const adbSerial = specified ? online.find(serial => serial === specified) : online[0];
-  if(plan.version===2)return openPlanSession(plan,opts,adbSerial,adbActivity);
-  for (const choice of order) {
-    try {
-      if (choice === 'mobile-mcp') {
-        const runner = await openMobile({ ...opts, device: opts.device ?? plan.device }, plan, adbSerial, adbActivity);
-        return { runner, probed };
-      }
-      if (choice === 'adb' || choice === 'android-cli') {
-        if (!adbSerial) throw fail('ADB_UNAVAILABLE', 'ADB not found or no uniquely selected online device');
-        if (plan.steps.some(x => x.action === 'type' && /[^\x20-\x7e]/.test(x.text))) throw fail('CAPABILITY_MISSING', 'Flash ADB input supports printable ASCII only');
-        if(choice==='android-cli')await androidLayout(adbSerial);
-        return { runner: { kind: choice, device: adbSerial, crashSerial: adbSerial }, probed };
-      }
-    } catch (error) {
-      if (error.code === 'DEVICE_CONFLICT') throw error;
-      probed.push({backend:choice,code:reason(error.code),unavailable:message(error)});
-      if (opts.backend !== 'auto') break;
-    }
-  }
-  const error=fail('NO_BACKEND', 'No backend with required capabilities. ' + probed.map(x => `${x.backend}: ${x.unavailable}`).join('; '));
-  error.probes=probed;
-  throw error;
+  const serial = specified ? online.find(device => device === specified) : online[0];
+  return openPlanSession(plan,opts,{serial,kind,activity:adbActivity});
 }
-async function find(runner, target,ms) {
-  return coordinateMatches(await observeUi(()=>runner.elements(ms)),target);
-}
+
 async function runUi(runner, opts, plan, probed) {
   const out = opts.out;
   await mkdir(out, { recursive: true });
@@ -106,10 +71,7 @@ async function runUi(runner, opts, plan, probed) {
     ['expect','waitAll','expectActivity'].includes(s.action)?[i]:[]);
   const keySteps=new Set([checkpoints[0],checkpoints.at(-1)]);
   let reviewFrameMs=0;
-  const freshness = createActionFreshness(plan.steps,{
-    packageName:plan.packageName,
-    readNodes:runner.elements && (() => observeUi(runner.elements))
-  });
+  const freshness = createActionFreshness(plan.steps,{packageName:plan.packageName});
   let failure;
   try {
     await runner.start();
@@ -119,45 +81,13 @@ async function runUi(runner, opts, plan, probed) {
       try {
         const timeoutMs = step.timeoutMs ?? plan.timeoutMs ?? 10000;
         const dispatch = (send,nodes,readFrame) => freshness.dispatch(index,send,nodes,time=>{dispatchedAtMs=time;},readFrame);
-        if (runner.execute) {
-          proof = freshness.evidenceFor(index);
-          ({tap, observation} = await runner.execute(step,index,timeoutMs,dispatch));
-        }
-        else if (step.action === 'tap') {
-          const {match} = await waitForTarget(ms => find(runner,step.target,ms),step.target,false,timeoutMs);
-          tap = await runner.tap(match,dispatch);
-        }
-        else if (step.action === 'type') await runner.type(step.text,dispatch);
-        else if (step.action === 'back') await dispatch(runner.back);
-        else if (step.action === 'wait') await sleep(step.ms);
-        else if (step.action === 'expect') {
-          proof = freshness.evidenceFor(index);
-          try {
-            const result = await waitForTarget(ms => find(runner,step.target,ms),step.target,step.absent === true,timeoutMs,step.holdMs);
-            observation = result.observation;
-          }
-          catch (e) { if (e.code === 'TARGET_NOT_FOUND') e.code = 'EXPECT_FAILED'; throw e; }
-        }
-        else if (step.action === 'expectActivity') {
-          const deadline = performance.now() + timeoutMs;
-          for (;;) {
-            const actual = await readBeforeDeadline(ms=>observeUi(()=>runner.activity(ms)),deadline);
-            if (expectedActivity(actual,plan.packageName) === expectedActivity(step.activity,plan.packageName)) break;
-            const remaining = deadline - performance.now();
-            if (remaining <= WINDOW_MS) {
-              if (remaining > 0) await sleep(Math.ceil(remaining));
-              throw fail('ACTIVITY_MISMATCH', `Expected ${step.activity}, observed ${actual}`);
-            }
-            await sleep(WINDOW_MS);
-          }
-        }
+        proof = freshness.evidenceFor(index);
+        ({tap, observation} = await runner.execute(step,index,timeoutMs,dispatch));
       } catch (error) { stepError = error; tap = error.tap; }
-      if (runner.crashSerial) {
-        const state = await appProcessState(runner.crashSerial, plan.packageName);
-        if (state === 'missing') stepError = fail('APP_CRASHED', `App process terminated during ${step.action}`);
-        else if (state === 'unknown' && opts.requireCrashCheck && !stepError) {
-          stepError = fail('CRASH_CHECK_UNAVAILABLE', 'ADB could not verify the app process on the selected device');
-        }
+      const state = await appProcessState(runner.device, plan.packageName);
+      if (state === 'missing') stepError = fail('APP_CRASHED', `App process terminated during ${step.action}`);
+      else if (state === 'unknown' && opts.requireCrashCheck && !stepError) {
+        stepError = fail('CRASH_CHECK_UNAVAILABLE', 'ADB could not verify the app process on the selected device');
       }
       const finished = Date.now();
       const record = { index, action: step.action, startedAtMs:started, finishedAtMs:finished, durationMs:finished-started };
@@ -170,7 +100,7 @@ async function runUi(runner, opts, plan, probed) {
         steps.push({ ...record, status:stepFailureStatus(failure.code), failure });
         break;
       }
-      if(process.env.TAPHOUND_FRAME_PREFIX&&plan.version===2&&keySteps.has(index)){
+      if(process.env.TAPHOUND_FRAME_PREFIX&&keySteps.has(index)){
         const capture=performance.now();
         try{
           await keyFrame(process.env.TAPHOUND_FRAME_PREFIX,index,path=>runner.screenshot(path));
@@ -206,13 +136,11 @@ async function runUi(runner, opts, plan, probed) {
     evidence.screenshot=basename(saved.path);
     if(saved.compression)evidence.screenshotCompression=saved.compression;
   }
-  if (runner.crashSerial) {
-    try {
-      const { stdout } = await measure('crashLog',()=>adbCommand(['-s', runner.crashSerial, 'logcat', '-d', '-b', 'crash', '-t', '1000']));
-      await writeFile(join(out, 'crash.log'), stdout);
-      evidence.crashLog = 'crash.log';
-    } catch (error) { evidence.crashError = message(error); }
-  }
+  try {
+    const { stdout } = await measure('crashLog',()=>adbCommand(['-s', runner.device, 'logcat', '-d', '-b', 'crash', '-t', '1000']));
+    await writeFile(join(out, 'crash.log'), stdout);
+    evidence.crashLog = 'crash.log';
+  } catch (error) { evidence.crashError = message(error); }
   timingsMs.deviceCapture=Math.round(performance.now()-captureStart);
   let status = evidence.screenshot ? 'passed' : 'error';
   if (failure) {
@@ -227,18 +155,6 @@ async function runUi(runner, opts, plan, probed) {
     ...(failure ? { failure } : (!evidence.screenshot ? { failure: { stepIndex: null, code: 'EVIDENCE_MISSING', message: evidence.screenshotError || 'Screenshot capture unavailable' } } : {}))
   };
 }
-async function runFlash(opts, probed, {device:serial,kind}) {
-  const flash = process.env.TAPHOUND_FLASH_SCRIPT || join(HERE, 'flash.mjs');
-  await mkdir(opts.out, { recursive: true });
-  const child = spawn(process.execPath, [flash, 'run', opts.planPath, '--device', serial, '--out', opts.out], { stdio: ['ignore', 'pipe', 'pipe'], env: {...process.env,TAPHOUND_FLASH_LAYOUT:kind} });
-  let stdout = '', stderr = '';
-  child.stdout.setEncoding('utf8').on('data', x => stdout += x);
-  child.stderr.setEncoding('utf8').on('data', x => stderr += x);
-  const exit = await new Promise((done, reject) => { child.on('error', reject); child.on('close', done); });
-  let underlying;
-  try { underlying = JSON.parse(stdout); } catch { throw fail('FLASH_OUTPUT_INVALID', `Flash did not return JSON (exit ${exit}): ${stderr.slice(-800)}`); }
-  return { schemaVersion:1, backend:kind, device:serial, probes:probed, status:underlying.status, failure:underlying.failure, evidence:underlying.evidence, steps:underlying.steps ?? [], flashExit: exit, source:'existing-taphound-flash', plan:opts.planPath };
-}
 // Read-only exploration. Filter the single preflight sample without launching an app.
 async function listElements(args){
   let options;
@@ -251,7 +167,7 @@ async function listElements(args){
     validateTarget({text:options.filter,match:'regex'});
     filter=new RegExp(options.filter);
   }
-  const runner=await openMobile(options,{steps:[]});
+  const runner=await openMobile(options);
   try {
     const elements=runner.initialElements.filter(e=>
       (!options['id-prefix']||String(e.id??'').startsWith(options['id-prefix']))&&
@@ -267,13 +183,12 @@ async function main() {
   let observer;
   try {
     if (opts.command === 'probe') {
-      const selected = { status: 'ready', selected: runner.kind, device: runner.device, crashMonitoring: !!runner.crashSerial, logcatAvailable: !!runner.crashSerial, probes: probed };
+      const selected = { status: 'ready', selected: runner.kind, device: runner.device, crashMonitoring: true, logcatAvailable: true, probes: probed };
       console.log(JSON.stringify(selected,null,2)); return;
     }
     if (plan.logChecks?.length) {
       await mkdir(opts.out, { recursive:true });
-      if (!runner.crashSerial) throw fail('LOGCAT_UNAVAILABLE','Logcat verification requires ADB access to the selected Android device');
-      try { observer = await new LogcatObserver(runner.crashSerial, process.env.ADB, plan.logChecks).start(); }
+      try { observer = await new LogcatObserver(runner.device, process.env.ADB, plan.logChecks).start(); }
       catch (error) {
         // A broken logger must never be reported as a successful full-chain verification.
         const result = { schemaVersion:2, backend:runner.kind, status:'inconclusive',
@@ -282,10 +197,7 @@ async function main() {
         console.log(JSON.stringify(result,null,2));process.exitCode=4;return;
       }
     }
-    const usesFlash = plan.version === 1 && ['adb','android-cli'].includes(runner.kind);
-    const result = usesFlash
-      ? await runFlash(opts,probed,runner)
-      : await runUi(runner,opts,plan,probed);
+    const result = await runUi(runner,opts,plan,probed);
     if (observer !== undefined) {
       const logStart = performance.now();
       const now = Date.now();
@@ -321,11 +233,11 @@ async function main() {
     }
     const report = JSON.stringify(result,null,2)+'\n';
     await writeFile(join(opts.out,'field-result.json'),report);
-    if (!usesFlash) await writeFile(join(opts.out,'result.json'),report);
+    await writeFile(join(opts.out,'result.json'),report);
     console.log(JSON.stringify(result,null,2));
     if (result.status !== 'passed') process.exitCode = result.status === 'inconclusive' ? 4
-      : result.status === 'error' ? (usesFlash && result.flashExit >= 2 ? result.flashExit : 3) : 1;
-  } finally { await observer?.finish(opts.out).catch(()=>undefined); await runner.close?.(); }
+      : result.status === 'error' ? 3 : 1;
+  } finally { await observer?.finish(opts.out).catch(()=>undefined); await runner.close(); }
 }
 try { await main(); }
 catch (error) {

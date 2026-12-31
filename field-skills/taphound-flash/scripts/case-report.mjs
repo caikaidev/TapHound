@@ -21,8 +21,8 @@ function stepView(s,index,result,prefix){
   const details=[s.absent?'应不存在':'',s.newSinceAction?'本次新增':'',
     s.target?target(s.target):list(s.targets).map(target).join(' + '),
     s.activity,s.action==='type'?'〈输入内容已隐藏〉':null,
-    s.from&&s.to?s.from+' → '+s.to:null,s.holdMs?'持续 '+s.holdMs+' ms':null,
-    s.ms?s.ms+' ms':null].filter(Boolean).join(' · ');
+    s.from&&s.to?s.from+' → '+s.to:null,s.holdMs?'持续 '+s.holdMs+' ms':null
+  ].filter(Boolean).join(' · ');
   return {index,action:s.action,scenario:s.scenario,details,status,
     resource:result?s.target?.id:undefined,
     resources:result&&s.action==='waitAll'?list(s.targets).map(t=>t.id).filter(Boolean):undefined,

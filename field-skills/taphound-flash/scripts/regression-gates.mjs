@@ -320,7 +320,7 @@ export async function gate(dir,input,git,deviceBinding,scope){
           verificationSources.push({scenarioId,attempt,method:'external-measurements',attestation:'custom-script'});
         }
       }
-      if((input.scenarios??[]).some(id=>!declared.has(id)))throw error('GATE_SCENARIO_EVIDENCE','Regression scenario IDs must be present in a frozen Plan v2 assertion step (scenario), a v1 plan scenarioIds[] or a passing attempt evidence/scenario-results.json with positive assertions');
+      if((input.scenarios??[]).some(id=>!declared.has(id)))throw error('GATE_SCENARIO_EVIDENCE','Regression scenario IDs must be present in a frozen Plan v2 assertion step (scenario) or a passing attempt evidence/scenario-results.json with positive assertions');
     }
   }
   if(input.gate==='target'&&isPass && (input.scenarios?.length||input.tests?.length))throw error('GATE_INVALID','Target gate does not accept regression scenarios or test ids');

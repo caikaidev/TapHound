@@ -681,7 +681,7 @@ async function commandRun(o) {
   const input=session?Buffer.from(JSON.stringify(session.plan,null,2)+'\n'):
     type==='device'?await readFile(resolve(o.flags.plan)):undefined;
   const inputPlan = input ? JSON.parse(input.toString('utf8')) : undefined;
-  if(inputPlan?.version===2){
+  if(type==='device'){
     validatePlan(inputPlan);
     checkCapabilities(inputPlan,o.flags.backend??'auto');
   }
@@ -832,7 +832,7 @@ async function commandRun(o) {
   let executionEnv={...process.env,TAPHOUND_EVIDENCE_DIR:evidenceDir,TAPHOUND_ATTEMPT:number};
   if (type==='device') executionEnv.TAPHOUND_SCREENSHOT_CASE=o.dir;
   delete executionEnv.TAPHOUND_FRAME_PREFIX;
-  if(type==='device'&&manifest.media!=='lite'&&inputPlan?.version===2)
+  if(type==='device'&&manifest.media!=='lite')
     executionEnv.TAPHOUND_FRAME_PREFIX=manifest.runId+'-'+number;
   let isolation='notRequested';
   // An opaque host wrapper can first reveal device use when it invokes the scoped adb.
@@ -971,7 +971,7 @@ async function commandRun(o) {
     }
   }
   // Bind the exact built-in evidence before later calls can reuse a route.
-  const resultSha256=inputPlan?.version===2&&!o.flags.runner&&status==='passed'&&apk.agreement==='matched'
+  const resultSha256=type==='device'&&!o.flags.runner&&status==='passed'&&apk.agreement==='matched'
     ?await fileDigest(join(evidenceDir,'field-result.json')).catch(()=>null):null;
   const flowSource=resultSha256&&!flow&&!setupAttempt(o.flags)&&!inputPlan.logChecks&&inputPlan.verificationMode!=='full'
     ?{runId:manifest.runId,apkSha256:apk.apk.sha256,resultSha256}:null;
@@ -1015,7 +1015,7 @@ async function commandRun(o) {
     explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,oracleSha256,
     oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),
     requestedBackend:uiRequest??o.flags.backend??(type==='device'?'auto':null),backend:effectiveBackend,
-    ...(inputPlan?.version===2?{
+    ...(type==='device'?{
       forceStopped:runnerResult?.evidence?.forceStopped===true,
       uiPreflightStarted:runnerResult?.uiPreflightStarted
     }:{}),

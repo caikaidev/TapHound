@@ -5,6 +5,7 @@ import {appendFile,cp,mkdir,mkdtemp,readFile,rename,rm,utimes,writeFile} from 'n
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 
 const root=join(import.meta.dirname,'..');
 async function sandbox(t){
@@ -82,6 +83,15 @@ for(const skill of ['tap-check','tap-fix']){
     assert.ok(doc.split('\n').includes('name: '+skill));
     assert.doesNotMatch(doc,/\.\.\/taphound-flash\//);
     const flash=join(hash,'taphound-flash');
+    assert.ok(!files.includes(prefix+'taphound-flash/scripts/flash.mjs'));
+    const {validatePlan,scenarioChecks}=await import(pathToFileURL(join(flash,'scripts','plan-schema.mjs')));
+    for(const file of ['example-plan','full-chain-example','office-plan','regression-plan.example']){
+      const plan=validatePlan(JSON.parse(await readFile(join(flash,'templates',file+'.json'))));
+      assert.equal(plan.version,2);
+      if(file==='regression-plan.example')assert.deepEqual(scenarioChecks(plan),[
+        {id:'normal-chat',assertionSteps:[0]},{id:'switch-chat',assertionSteps:[2]}
+      ]);
+    }
     const help=execFileSync(process.execPath,[join(flash,'scripts','doctor.mjs'),'--help'],{cwd:dir,encoding:'utf8'});
     assert.match(help,/--device SERIAL/);
     const call=journal(dir,flash);
@@ -89,7 +99,7 @@ for(const skill of ['tap-check','tap-fix']){
     const runtime=JSON.parse(await readFile(join(dir,'case/runtime-context.json')));
     assert.equal(runtime.layout,'standalone');
     assert.equal(runtime.skillName,skill);
-    assert.equal(runtime.skillVersion,'3.30-copy-ready');
+    assert.equal(runtime.skillVersion,'3.31-copy-ready');
     assert.equal(runtime.skillVersion,runtime.flashVersion);
     assert.equal(call('exec','--',process.execPath,'--version').status,'passed');
     assert.equal(call('finish','--status','INCONCLUSIVE','--summary','smoke').status,'INCONCLUSIVE');

@@ -174,7 +174,7 @@ test('offline failure projection preserves undetermined failures and known UI co
     'TARGET_UNAVAILABLE','TAP_DISPATCH_UNCONFIRMED','UI_DUMP_FAILED','UI_BUSY','UI_COMMAND_FAILED','ACTIVITY_UNAVAILABLE',
     'EVIDENCE_MISSING','CAPABILITY_MISSING','POSITIVE_LOG_EVIDENCE_MISSING','LOG_ORACLE_NOT_DEFINED','MCP_TOOL_FAILED','MCP_CLOSED'];
   run.probes=[...known,'PRIVATE_CODE'].map(code=>({backend:'mobile-mcp',code}));
-  run.probes.push({backend:'appium',code:'APPIUM_NOT_READY'});
+  run.probes.push({backend:'adb',code:'FLASH_OUTPUT_INVALID'},{backend:'appium',code:'APPIUM_NOT_READY'});
   await writeFile(path,JSON.stringify(run));
   const {included}=JSON.parse(await readFile(join(dir,'zip-manifest.json')));
   await writeArchive(join(cwd,'test.zip'),[...included,'zip-manifest.json','zip-omissions.txt'],name=>join(dir,name));
@@ -183,7 +183,7 @@ test('offline failure projection preserves undetermined failures and known UI co
   const load=async file=>JSON.parse(await readFile(join(cwd,'analysis',file)));
   assert.equal((await load('failures.json'))[0].failures[0].domain,'undetermined');
   const {probes}=(await load('backend.json'))[0].sessions[0];
-  assert.deepEqual(probes.map(p=>p.code),[...known,'OTHER','APPIUM_NOT_READY']);
+  assert.deepEqual(probes.map(p=>p.code),[...known,'OTHER','FLASH_OUTPUT_INVALID','APPIUM_NOT_READY']);
   assert.equal(probes.at(-1).backend,'appium');
 });
 

@@ -64,7 +64,7 @@ export async function chooseReader(device,kind,profile){
       probes.push({backend:candidate,error:error.message.slice(0,240)});
     }
   }
-  throw Object.assign(Error('No usable UI backend. '+JSON.stringify(probes)),{code:'NO_BACKEND'});
+  throw Object.assign(Error('No usable UI backend. '+JSON.stringify(probes)),{code:'NO_BACKEND',probes});
 }
 
 // Sample Mobile MCP last. Its on-device service may outlive the host client.

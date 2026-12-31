@@ -51,13 +51,13 @@ export async function waitActivity(serial,pkg,expect,timeoutMs,{starting=false}=
       timeoutError = fail('ACTIVITY_MISMATCH', `Expected ${expected}; actual ${actual}`);
     } catch (error) {
       // A timed-out final poll supplies no new foreground sample. Preserve the
-      // last launcher diagnostic without ever accepting a late match.
-      if (launcher && timeoutError && error.code === 'UI_OBSERVATION_UNAVAILABLE') throw timeoutError;
+      // last startup diagnostic without ever accepting a late match.
+      if ((launcher || starting) && timeoutError && error.code === 'UI_OBSERVATION_UNAVAILABLE') throw timeoutError;
       if ((launcher || starting) && !observedProcess && error.code === 'APP_CRASHED') {
         timeoutError = fail('ACTIVITY_UNAVAILABLE', `No process observed for ${pkg} after launch`);
       } else if (error.code === 'ACTIVITY_UNAVAILABLE' || error.code === 'ADB_FAILED') {
         timeoutError = launcher ? error : fail('UI_OBSERVATION_UNAVAILABLE', error.message);
-      } else if (launcher && error.code === 'LEFT_APP') {
+      } else if ((launcher || starting) && error.code === 'LEFT_APP') {
         timeoutError = error;
       } else {
         throw error;

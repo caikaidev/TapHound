@@ -574,3 +574,57 @@ test('Plan v2 failed ADB inputs keep stable codes in both reports',async t=>{
     assert.equal(JSON.parse(await ctx.read('out/ui-steps.jsonl')).error,r.failure.code);
   }
 });
+
+test('Plan v2 activity launch waits for resume but never acts on a persistent foreign foreground',async t=>{
+  for(const frames of [[otherApp,resumed],[otherApp]]){
+    const ctx=await planCase(t,[title],{launchMode:'activity',activity:'.MainActivity',launchTimeoutMs:2000});
+    ctx.env.FAKE_ACTIVITIES=JSON.stringify(frames);
+    const r=await runPlan(ctx);
+    if(frames.length===2)assert.equal(r.status,'passed',JSON.stringify(r.failure));
+    else{
+      assert.equal(r.failure.code,'LEFT_APP');
+      assert.deepEqual(r.steps,[]);
+      await assert.rejects(ctx.read('android.log'),{code:'ENOENT'});
+    }
+  }
+});
+
+test('MCP input failures cannot establish RED or retry an unconfirmed mutation',async t=>{
+  for(const [step,failTool] of [[{action:'type',text:'周会'},'mobile_type_keys'],[{action:'back'},'mobile_press_button']]){
+    const ctx=await planCase(t,[step,title]);
+    await writeFile(ctx.path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],failTool}));
+    const attempt=await ctx.launch('mobile-mcp');
+    assert.equal(attempt.exitCode,4,JSON.stringify(attempt));
+    const evidence='attempts/001/evidence/field-result.json';
+    const r=JSON.parse(await ctx.read('journal/'+evidence));
+    assert.equal(r.status,'inconclusive');
+    assert.equal(r.failure.code,'INPUT_DISPATCH_UNCONFIRMED');
+    assert.ok(r.steps[0].dispatchedAtMs);
+    assert.equal((await ctx.read('trace')).split(failTool).length,2);
+    const claim=await ctx.journal('event','--type','reproduction-confirmed','--attempt','001',
+      '--summary','Unconfirmed input','--evidence',evidence);
+    assert.equal(claim.code,'INVALID_REPRO');
+  }
+});
+
+test('Plan v2 reserves time for foreground confirmation after a timely absence check',async t=>{
+  const ctx=await planCase(t,[title,{action:'expect',absent:true,target:{text:'Error'},timeoutMs:1500}]);
+  await wrapAdb(ctx,'if [ "$4" = dumpsys ]; then sleep 0.85; fi');
+  const r=await runPlan(ctx);
+  assert.equal(r.status,'passed',JSON.stringify(r.failure));
+  assert.equal(r.ui.reads,2);
+});
+
+test('current mode checks app before probing and preserves failed backend diagnostics',async t=>{
+  for(const code of ['APP_NOT_RUNNING','LEFT_APP','NO_BACKEND']){
+    const ctx=await planCase(t,[title]);
+    ctx.env.TAPHOUND_ANDROID_COMMAND=ctx.path('missing');
+    if(code==='APP_NOT_RUNNING')ctx.env.FAKE_PID_STATE='missing';
+    if(code==='LEFT_APP')ctx.env.FAKE_ACTIVITIES=JSON.stringify([otherApp]);
+    const r=await runPlan(ctx);
+    assert.equal(r.failure.code,code);
+    assert.ok(r.evidence.screenshot);
+    assert.deepEqual(JSON.parse(await ctx.read('out/field-result.json')),r);
+    assert.deepEqual(r.probes.map(p=>p.backend),code==='NO_BACKEND'?['android-cli']:[]);
+  }
+});

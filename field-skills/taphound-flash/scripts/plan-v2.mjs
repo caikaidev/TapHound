@@ -84,13 +84,16 @@ export async function openPlanSession(plan,opts,serial,activity){
   const launch={},probed=[];
   let reader,session;
   async function connect(){
-    reader=await chooseReader(serial,kind);
+    try { reader=await chooseReader(serial,kind); }
+    catch(error){
+      probed.push(...(error.probes??[]));
+      throw error;
+    }
     probed.push(...reader.probes);
     session=deviceSession(reader,pkg,opts.out);
   }
-  // A probe is read-only. Cold runs first launch under the Logcat observer,
-  // so the unrelated screen present before launch cannot veto a backend.
-  if(opts.command==='probe'||plan.launchMode==='current')await connect();
+  // Probe is read-only. Runs check startup or current state before reading UI.
+  if(opts.command==='probe')await connect();
   const runner={
     device:serial, crashSerial:serial, launch,
     get kind(){return reader?.kind??kind;},
@@ -133,8 +136,11 @@ export async function openPlanSession(plan,opts,serial,activity){
           if(error.code==='TARGET_NOT_FOUND'&&['expect','waitAll'].includes(step.action))error.code='EXPECT_FAILED';
           throw error;
         }
-        if(step.absent || (reader.mobile && ['waitAll','expect'].includes(step.action)))
-          await waitForForeground(readActivity,remaining());
+        if(step.absent || (reader.mobile && ['waitAll','expect'].includes(step.action))){
+          // Only confirm foreground after a timely match. Never extend UI polling.
+          const confirmMs=Math.max(Math.ceil(deadline-performance.now()),Math.min(timeout,1500));
+          await waitForForeground(readActivity,confirmMs);
+        }
         if(step.action==='dump'){
           const file='dump-'+index+'.json';
           await writeFile(join(opts.out,file),JSON.stringify(result.elements),{mode:0o600});

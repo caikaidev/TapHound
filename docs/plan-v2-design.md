@@ -40,8 +40,9 @@ Agent 负责说明要做什么、预期从哪里来、需要保护哪些其他�
 
 - v2 必须有在线 ADB。基础文本以外的输入要求本地可启动的 Mobile MCP。宿主 IDE 中已注册的 MCP 不一定能由脚本直接调用。没有可用后端时返回 `NO_BACKEND`，禁止把输入静默替换成别的内容。
 - 普通 auto 使用有效的设备测速偏好，否则按 Mobile MCP、Android CLI、ADB 尝试。测速是单独的 benchmark 命令，成功偏好有效期为 7 天。auto 消费偏好，不能假设首次运行已经执行完整测速。Appium 留在 v1。
-- 默认冷启动通过 ADB 启动目标应用，再选择读取后端。指定 Activity 未导出时退回 launcher 并记录。current 保留现有页面，检查进程与默认显示器的前台包，计划首步应验证业务起点。probe 只探测当前屏幕。对启动、重启、持久化的验收必须保留对应真实动作。
-- 页面过渡允许在预算内重新读取，禁止自动重复发送输入。明确切出目标 App 返回 `LEFT_APP`。暂时无法获取前台或应用层级时，耗尽观测预算返回 `UI_OBSERVATION_UNAVAILABLE`。后端取消和清理可能增加墙钟时间。
+- 默认冷启动通过 ADB 启动目标应用，再选择读取后端。指定 Activity 未导出时退回 launcher 并记录。冷启动允许在 launchTimeoutMs 内等待桌面过渡到目标 Activity。current 保留现有页面，在探测读取后端前检查进程与默认显示器的前台包，计划首步应验证业务起点。probe 只探测当前屏幕。对启动、重启、持久化的验收必须保留对应真实动作。
+- 页面过渡允许在预算内重新读取，禁止自动重复发送输入。进入 current 或执行步骤时明确切出目标 App 返回 `LEFT_APP`。暂时无法获取前台或应用层级时，耗尽观测预算返回 `UI_OBSERVATION_UNAVAILABLE`。后端取消和清理可能增加墙钟时间。
+- 断言须在 timeoutMs 内完成采样。缺失断言和 MCP 的 expect、waitAll 还需确认前台。确认预算取剩余时间与 min(timeoutMs, 1500 ms) 中的较大值，仅用于查前台，不能补做断言。
 
 ## 步骤、证据和失败语义
 
@@ -67,7 +68,7 @@ Agent 负责说明要做什么、预期从哪里来、需要保护哪些其他�
 | current 模式进入时未运行 | `APP_NOT_RUNNING`，error，退出 3 | 恢复起始页面或改用冷启动 |
 | 冷启动始终没看到进程，或无法核实进程 | `UI_OBSERVATION_UNAVAILABLE` 或 `CRASH_CHECK_UNAVAILABLE`，inconclusive，退出 4 | 核实启动方式和设备连接，不能认定闪退 |
 | 前台检查挤占持续采样预算、dump 空帧或读取失败 | `EXPECT_HOLD_UNVERIFIED` 或 `UI_OBSERVATION_UNAVAILABLE`，inconclusive，退出 4 | 查看 ui-steps.jsonl 的读取次数和耗时，再调整 timeoutMs |
-| ADB 滑动、返回或文本输入未确认 | `INPUT_DISPATCH_UNCONFIRMED`，inconclusive，退出 4 | 核实设备状态，避免重复输入 |
+| ADB 滑动、ADB 或 MCP 返回或文本输入未确认 | `INPUT_DISPATCH_UNCONFIRMED`，inconclusive，退出 4 | 核实设备状态，避免重复输入 |
 
 `newSinceAction` 对 type、back、swipe 的前置读屏计入动作的超时预算和读取统计。点击沿用定位时的同一帧。被拦截的点击没有 dispatchedAtMs。已尝试派发但未确认的操作保留派发时间，该时间不能证明业务成功。
 

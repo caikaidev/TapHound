@@ -21,10 +21,10 @@ node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" -
 
 ## 页面切换与证据边界
 
-- 冷启动先打开目标应用，再选择读取后端。单独执行 probe 只检查当前屏幕，不启动应用。没有可用后端时返回 NO_BACKEND。
+- 冷启动在 launchTimeoutMs 内允许桌面过渡到指定 Activity。current 会先检查应用进程与前台。两种模式都在检查通过后选择读取后端。单独执行 probe 只检查当前屏幕，不启动应用。没有可用后端时返回 NO_BACKEND。
 - 页面切换时，前台信息暂时为空或 ADB 读取失败会在预算内重试读取。确认已切到别的应用时立即停止。持续无法观测返回 INCONCLUSIVE。系统窗口遮住全部可识别的目标应用节点时，不能证明元素存在、缺失或刚刚出现。
 - 正向 expect 使用 newSinceAction 时，锚点必须是必定执行的操作。应在保存后先验证新结果，再处理可选提示。如果最近的操作是 tapIfPresent，预检会拒绝这条断言。
 - Logcat 变更动作窗口从实际派发开始。跳过的 tapIfPresent 没有派发时间，以它为起点的检查会标记为 notRun，无法支持通过结论。
 - Android CLI 和 ADB 的 tap 要求目标或祖先可点击。Compose 或自定义视图未暴露 CLICKABLE 时，检查布局并选择真实可点击的控件。不要用猜测坐标绕过 NOT_CLICKABLE。
 - current 模式下 APP_NOT_RUNNING 表示起始条件不满足。只有冷启动后观测到进程再消失，才可据此判断启动闪退。无法核实进程或 dump 读取失败时，先排查设备和观测条件。
-- timeoutMs 需覆盖前台检查、前置读屏和持续采样。剩余时间不足以验证 holdMs 时返回 EXPECT_HOLD_UNVERIFIED。点击被拦截时没有派发时间。遇到 INPUT_DISPATCH_UNCONFIRMED 或 TAP_DISPATCH_UNCONFIRMED 时先核实实际结果，禁止直接重复发送。
+- timeoutMs 需覆盖前台检查、前置读屏和持续采样。剩余时间不足以验证 holdMs 时返回 EXPECT_HOLD_UNVERIFIED。断言及时命中后，必要的前台确认可额外使用最多 1500 毫秒，且额外时间不超过 timeoutMs。点击被拦截时没有派发时间。遇到 INPUT_DISPATCH_UNCONFIRMED 或 TAP_DISPATCH_UNCONFIRMED 时先核实实际结果，禁止直接重复发送。

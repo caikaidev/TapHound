@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Field 3.30 removes the Appium integration from both standalone Skills. Plan v1, Plan v2 and managed scripts now try Mobile MCP then Android CLI during automatic preflight. Use an explicit ADB pin for diagnostic layout dumps. The offline analyzer still recognizes archived Appium results. Finish or export open journals with the original package before upgrading.
+
 - Field 3.29 adds explicit work phase switches and diagnostic hints for failed UI checks. The offline analyzer ranks unattributed gaps, summarizes direct Gradle options and reads multiple attempt IDs in one pass. On macOS, double-click `scripts/analyze-feedback.command` to select local archives. Existing sealed 3.26 archives work without repackaging.
 
 - Field 3.28 adds `run --phase regression --flow FILE` to both standalone Skills. Reuse an explicitly reviewed navigation prefix within one journal, or start on the current page. Every regression gets a fresh checkpoint and its own assertions. Reports link to the source and show avoided navigation steps. Finish or export existing journals with their original package before upgrading.

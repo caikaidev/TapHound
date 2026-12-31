@@ -2,10 +2,10 @@
 name: tap-fix
 description: >-
   复现并修复 Android Bug / Crash / ANR：用户说“复现修复”“修这个闪退”“排查问题并验证”时使用。Reproduce the reported failure before modifying code, compare identical RED/GREEN oracles, run existing unit tests and impacted behavioral regressions, and generate an auditable feedback ZIP. Not for standalone feature acceptance (use tap-check).
-compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
+compatibility: Node.js 22+, Android project build tools, Mobile MCP or Android CLI for automatic UI selection, ADB for device access and evidence. Logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.29-copy-ready"
+  version: "3.30-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior
@@ -39,7 +39,7 @@ For compatible regressions in this open journal, prefer [session navigation reus
 
 ## Device verification
 
-Plan v2 and managed scripts in auto mode try Mobile MCP first, then Android CLI and ADB at preflight only. Check ui.probes for MCP_BENCHMARK_INELIGIBLE. A saved benchmark can warn about a past failure without changing this order.
+Both plan versions and managed scripts in auto mode try Mobile MCP first, then Android CLI at preflight only. If neither is usable, stop and check the probes. ADB screen reading requires an explicit pin. Check ui.probes for MCP_BENCHMARK_INELIGIBLE. A saved benchmark can warn about a past failure without changing this order.
 
 Prefer [Plan v2](./taphound-flash/references/plan-v2.md). Use waitAll for simultaneous conditions, holdMs for sustained state and newSinceAction for newly produced content. Keep sequential transitions separate. Use launchMode current only after establishing the starting screen. Keep cold launches for restart checks.
 

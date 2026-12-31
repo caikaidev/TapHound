@@ -84,9 +84,9 @@ function doctor(opts) {
     ['mobile-mcp', 'mcp-server-mobile', 'TAPHOUND_MCP_COMMAND'],
     ['android-cli', 'android', 'TAPHOUND_ANDROID_COMMAND']
   ]) {
-    if (executable(process.env[variable] || command)) check(name, 'passed', '已找到可执行文件（可选，未探测读屏）');
+    if (executable(process.env[variable] || command)) check(name, 'passed', '已找到可执行文件（未探测读屏）');
     else check(name, 'warning', `未找到可执行文件 ${command}，请检查 PATH 或 ${variable}` +
-      (name === 'mobile-mcp' ? '。Plan v2 中文输入需要 Mobile MCP' : '（可选）'));
+      (name === 'mobile-mcp' ? '。Plan v2 中文输入需要 Mobile MCP' : '。自动读屏至少需要 Mobile MCP 或 Android CLI 之一'));
   }
 
   const { serial, error } = ready ? selectDevice(opts.device) : {};

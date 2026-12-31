@@ -16,7 +16,7 @@ The TapHound Journey is its own JSON protocol with its own recorder, generation,
 
 ## How It Works
 
-The default workflow requires **no Journey, Contract, Project Context, or routine user confirmations**. The coding Agent reviews requirements and source, uses shared tools on a bound device, runs related existing tests, checks impacted B…N scenarios, and archives evidence. Plan v2 requires ADB and defaults to Mobile MCP for UI. During preflight it can fall back to Android CLI and then ADB if the plan allows. Appium remains available through v1.
+The default workflow requires **no Journey, Contract, Project Context, or routine user confirmations**. The coding Agent reviews requirements and source, uses shared tools on a bound device, runs related existing tests, checks impacted B…N scenarios, and archives evidence. Plan v2 requires ADB and defaults to Mobile MCP for UI. Both plan versions and managed scripts can fall back to the official Android CLI during preflight when the plan allows. ADB screen reading requires an explicit pin.
 
 Maintainers can start with the [Field Skills handoff](docs/roadmap.md), [architecture](docs/skills-first-architecture.md) and [Plan v2 design](docs/plan-v2-design.md).
 
@@ -100,7 +100,7 @@ Before switching profiles or upgrading a locally edited Field Skill, back up and
 
 **PASS applies only to the scenarios actually executed, with required evidence.** It is not proof that all regressions are absent. An Oracle's `confidence: supported` and cited sources are Agent-authored provenance, not machine proof that a requirement was understood correctly. The Agent proposes expectations; the Runner checks executable conditions. A custom script's measured-assertion file is cross-checked against its attached observation JSON, but both are still external-script attestations, not independently observed UI truth. These origins remain distinguishable in Gate evidence. Missing or conflicting essential observations yield `INCONCLUSIVE` rather than an invented green result.
 
-The 62+ local/synthetic tests and GitHub CI do **not** certify real-device Mobile MCP/Appium compatibility. See [Field verification details](./field-skills/README.md) for testing and privacy limitations.
+The 62+ local/synthetic tests and GitHub CI do **not** certify real-device Mobile MCP/Android CLI compatibility. See [Field verification details](./field-skills/README.md) for testing and privacy limitations.
 
 ## Optional advanced Journey/Contract workflow
 

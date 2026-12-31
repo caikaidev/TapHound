@@ -1,4 +1,4 @@
-# TapHound Skills v3.29 · Copy Ready
+# TapHound Skills v3.30 · Copy Ready
 
 New Android scenarios use [Plan v2](taphound-flash/references/plan-v2.md). Both ZIPs include the same runtime. Start a fresh feedback directory when upgrading.
 [真机测速与自定义脚本迁移指南](taphound-flash/references/ui-session.md) covers Mobile MCP session reuse, Android CLI layout and per-step measurements. Finish or export open work before upgrading.
@@ -31,14 +31,14 @@ Run `node scripts/doctor.mjs` from the repository root. From either extracted Sk
 node doctor.mjs --device SERIAL --package com.example.app --json
 ```
 
-Omit `--device` for one online device and `--package` to skip the APK check. The script respects `ADB` and `TAPHOUND_DEVICE_SERIAL`. It checks shell access and reports the Android API level. It only looks for the optional Mobile MCP and Android CLI executables using PATH or `TAPHOUND_MCP_COMMAND` and `TAPHOUND_ANDROID_COMMAND`. Use the [UI benchmark](taphound-flash/references/ui-session.md) for actual screen reads. Exit codes are 0 for a successful basic check, 2 for invalid arguments and 3 for failed checks. Reports can include the serial and package name.
+Omit `--device` for one online device and `--package` to skip the APK check. The script respects `ADB` and `TAPHOUND_DEVICE_SERIAL`. It checks shell access and reports the Android API level. It only looks for the Mobile MCP and Android CLI executables using PATH or `TAPHOUND_MCP_COMMAND` and `TAPHOUND_ANDROID_COMMAND`. Use the [UI benchmark](taphound-flash/references/ui-session.md) for actual screen reads. Exit codes are 0 for a successful basic check, 2 for invalid arguments and 3 for failed checks. Reports can include the serial and package name.
 
 ## Evidence assurance and known limits
 
 - Every supported `oracle-review.json` expectation is Agent-authored. Referencing a requirement or source-code path does **not** prove that the expected behavior actually follows from it. Resolve business conflicts from the task and related code; mark critical ambiguities `uncertain`, not `supported` merely to pass.
 - The built-in Runner checks the actual steps it executes. JUnit/TAP results are checked from machine reports. Custom regression scripts must provide `scenario-results.json` v2 and separately attached JSON with `measurements`; the Gate cross-checks those values and labels them **external-script attestation**, not an independent device observation.
 - `PASS/FIXED` applies only to the executed, evidence-backed scenarios. It does not assert global bug freedom. Source-derived Logcat, UI freshness and matched APK identity add evidence, but are not interchangeable.
-- Synthetic tests and npm package smoke checks are not a certification of real Android, Appium or Mobile MCP compatibility.
+- Synthetic tests and npm package smoke checks are not a certification of real Android, Android CLI or Mobile MCP compatibility.
 - `expect.newSinceAction` uses the baseline at input dispatch, after waiting for the control. A cached result already on screen stops the input: `STALE_EXPECTATION` is **inconclusive**, not a reproduced bug. A genuinely missing result after an acknowledged input can still fail. See [fresh-result checks](taphound-flash/references/v36-oracle-evidence.md#prove-the-result-is-new-when-relevant).
 
 An Adby review can receive a machine-readable verdict, gate states and local evidence beside its `review.md` attachment. See the [check-result.json contract](taphound-flash/references/check-result.md).
@@ -75,11 +75,11 @@ Auto-trigger is decided by the coding Agent; explicitly naming the Skill is more
 2. **Fresh-result check when needed.** A positive UI `expect` may specify `"newSinceAction":true`: it observes the target *before* the preceding tap/type/back, then asserts it appears afterward. It refuses old AI messages/result cards that were already present. This is optional and does not itself prove causality unless combined with a unique result or correlated Logcat.
 3. **Critical-first feedback.zip.** The prior ZIP packed files alphabetically, so large logs could displace `summary.md`, Gate JSON, timelines and the final Attempt. v3.6 retains essential metadata first, then raw evidence. `zip-manifest.json` records completeness and omitted paths; bulk logs/screenshots stay locally if over the size budget. A missing essential file is an archive error.
 4. **Async completion recognition.** If `feedback.mjs exec` runs a wrapper that exits 0 but prints a structured nonterminal result such as `{"state":"running","exit_code":null}`, the Attempt is `INCONCLUSIVE` / `ASYNC_NOT_COMPLETED`. Agent must record the actual completed command in a new Attempt before any green gate. Opaque detached processes cannot be detected generically.
-5. **Non-exported Android Activity startup fallback.** Flash can recover to the package Launcher if explicit `am start` is denied due to a non-exported Activity. `"launchMode":"launcher"` can be used explicitly to avoid a direct internal Activity launch. Appium likewise retries creation without `appActivity` on a recognized export denial. Device serial binding remains unchanged.
+5. **Non-exported Android Activity startup fallback.** Flash can recover to the package Launcher if explicit `am start` is denied due to a non-exported Activity. `"launchMode":"launcher"` can be used explicitly to avoid a direct internal Activity launch. Device serial binding remains unchanged.
 
 ## Preserved from v3.5
 
-- Plan v2 and managed auto sessions try Mobile MCP, Android CLI, then ADB during preflight. Only an explicit profile overrides the order in managed auto sessions. Plan v1 uses Appium as its second choice. ADB on the **same selected serial** is the sidecar for source-derived Logcat, Crash and APK evidence.
+- Plan v1, Plan v2 and managed auto sessions try Mobile MCP, then Android CLI during preflight. Only an explicit profile overrides the order in managed auto sessions. Use `--backend adb` or `--ui-backend adb` for an explicit ADB layout dump. ADB on the **same selected serial** is the sidecar for source-derived Logcat, Crash and APK evidence.
 - Exactly one selected device per case; never fall back to another. The PATH-based ADB guard is best-effort, not an OS sandbox.
 - Target / Existing Tests / Regression **three mandatory evidence-backed gates**; related unit tests require real JUnit XML / TAP counts. Impact plans and test-discovery inventory remain versioned.
 - RED and GREEN in `tap-fix` must retain identical frozen test scripts and expectations; modifying the test can be explained, but cannot silently count as FIXED.
@@ -110,7 +110,7 @@ The optional synthetic suite runs on Node.js 22+:
 node --test tests/*.test.mjs
 ```
 
-These tests validate local logic and simulated Mobile MCP; they **do not certify real Android, Appium or Mobile MCP behavior**. The Agent should provide `<project>/.taphound/feedback/<case-id>/feedback.zip` even for failures. Inspect `zip-manifest.json` for `status: complete`; a ZIP with omitted bulky screenshots or logs can remain structurally complete, but omitted material may still limit independent proof of a behavior. Never claim untested related scenarios are safe. Review/redact private messages, tokens, credentials, user data, source secrets, APK metadata and screenshots before sharing.
+These tests validate local logic and simulated Mobile MCP; they **do not certify real Android, Android CLI or Mobile MCP behavior**. The Agent should provide `<project>/.taphound/feedback/<case-id>/feedback.zip` even for failures. Inspect `zip-manifest.json` for `status: complete`; a ZIP with omitted bulky screenshots or logs can remain structurally complete, but omitted material may still limit independent proof of a behavior. Never claim untested related scenarios are safe. Review/redact private messages, tokens, credentials, user data, source secrets, APK metadata and screenshots before sharing.
 
 ### v3.7 feedback checkpoints
 

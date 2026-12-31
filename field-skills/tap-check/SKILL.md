@@ -2,10 +2,10 @@
 name: tap-check
 description: >-
   验收 Android 新需求或代码调整：用户说“验收这次修改”“检查刚做的功能”“验证需求是否完成”时使用。Verify post-development Android changes, protect related pre-existing unit tests and impacted scenarios, validate UI plus source-derived logs, and generate an auditable feedback ZIP. Not for general review or bug reproduction-first fixes (use tap-fix).
-compatibility: Node.js 22+, Android project build tools, optional mobile-mcp/Appium, ADB for source-derived Logcat and APK evidence; no TapHound CLI required.
+compatibility: Node.js 22+, Android project build tools, Mobile MCP or Android CLI for automatic UI selection, ADB for device access and evidence. No TapHound CLI required.
 metadata:
   author: TapHound
-  version: "3.29-copy-ready"
+  version: "3.30-copy-ready"
 ---
 
 # tap-check — acceptance AND behavior preservation
@@ -39,7 +39,7 @@ For compatible regressions in this open journal, prefer [session navigation reus
 
 ## Device verification
 
-Plan v2 and managed scripts in auto mode try Mobile MCP first, then Android CLI and ADB at preflight only. Check ui.probes for MCP_BENCHMARK_INELIGIBLE. A saved benchmark can warn about a past failure without changing this order.
+Both plan versions and managed scripts in auto mode try Mobile MCP first, then Android CLI at preflight only. If neither is usable, stop and check the probes. ADB screen reading requires an explicit pin. Check ui.probes for MCP_BENCHMARK_INELIGIBLE. A saved benchmark can warn about a past failure without changing this order.
 
 Prefer [Plan v2](./taphound-flash/references/plan-v2.md). Use waitAll for simultaneous conditions, holdMs for sustained state and newSinceAction for newly produced content. Keep sequential transitions separate. Use launchMode current only after establishing the starting screen. Keep cold launches for restart checks.
 

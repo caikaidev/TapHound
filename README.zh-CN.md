@@ -16,7 +16,7 @@ TapHound Journey 是本项目自研的 JSON 协议，拥有独立的 Recorder、
 
 ## 工作原理
 
-默认验证不需要预先创建 Journey、Contract 或 Project Context，也不会逐项询问用户。Agent 结合需求和源码建立验证预期，在指定设备上执行目标验证、原有相关单测、影响范围回归，并归档证据。Plan v2 需要 ADB，默认使用 Mobile MCP 操作界面。若预检失败且计划允许，会依次尝试 Android CLI 和 ADB。Appium 仍可通过 v1 使用。
+默认验证不需要预先创建 Journey、Contract 或 Project Context，也不会逐项询问用户。Agent 结合需求和源码建立验证预期，在指定设备上执行目标验证、原有相关单测、影响范围回归，并归档证据。Plan v2 需要 ADB，默认使用 Mobile MCP 操作界面。两版计划和受管脚本都只在预检失败且能力允许时回退到官方 Android CLI。使用 ADB 读屏需显式指定。
 
 跨会话继续开发时，先看 [交接记录与路线图](docs/roadmap.md)，再按需查阅 [架构决策](docs/skills-first-architecture.md) 和 [Plan v2 设计](docs/plan-v2-design.md)。
 
@@ -100,7 +100,7 @@ taphound init --agent claude,codex,cursor,droid
 
 **PASS 只适用于本次实际执行且有必要证据支持的场景**，不保证整个 App 没有其他回归。Oracle 中的 `confidence: supported` 和来源引用，是 Agent 提供的依据声明，不代表机器已证明需求理解正确。Runner 检验可执行断言；自定义脚本的结果会与另行附加的 JSON 观测值核对，但仍属于外部脚本自报证据，不能冒称独立 UI 验证。关键证据缺失或冲突应为 `INCONCLUSIVE`。
 
-现有自动化与 GitHub CI 主要验证本地/模拟场景，**不能代替 Mobile MCP、Appium 的真实 Android 设备认证**。日志、截图和反馈包可能包含隐私数据，分享前应脱敏。
+现有自动化与 GitHub CI 主要验证本地/模拟场景，**不能代替 Mobile MCP、Android CLI 的真实 Android 设备认证**。日志、截图和反馈包可能包含隐私数据，分享前应脱敏。
 
 ## 高级 Journey/Contract（按需）
 

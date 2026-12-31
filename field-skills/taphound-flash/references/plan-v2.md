@@ -6,7 +6,7 @@
 node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" --phase target-validation
 ```
 
-运行时先检查整个计划，再读取设备。需要 Node.js 22+ 和在线 ADB，支持 Mobile MCP、Android CLI 或 ADB。省略 --backend 或指定 auto 时，默认先用 Mobile MCP，预检无法读取目标应用时依次尝试 Android CLI、ADB。测速缓存不改变这个顺序。可用 --backend mobile-mcp 固定后端并禁用回退。已知中途可能出现只有框架 ID 的弹窗时，先看[读屏范围与测速](ui-session.md)。包含中文等非基础输入时只选 Mobile MCP，需保证本机可启动 mcp-server-mobile 或配置 TAPHOUND_MCP_COMMAND。固定不匹配的后端会在启动前被拒绝。步骤执行期间不切换后端。Appium 和固定 sleep 属于旧版计划。
+运行时先检查整个计划，再读取设备。需要 Node.js 22+ 和在线 ADB，支持 Mobile MCP、Android CLI 或 ADB。省略 --backend 或指定 auto 时，默认先用 Mobile MCP，预检无法读取目标应用时尝试 Android CLI。两者都不可用时停止。测速缓存不改变这个顺序。可用 --backend mobile-mcp 固定后端并禁用回退。已知中途可能出现只有框架 ID 的弹窗时，先看[读屏范围与测速](ui-session.md)。包含中文等非基础输入时只选 Mobile MCP，需保证本机可启动 mcp-server-mobile 或配置 TAPHOUND_MCP_COMMAND。固定不匹配的后端会在启动前被拒绝。步骤执行期间不切换后端。固定 sleep 仅适用于旧版计划。
 
 执行前可在目标页面用 `field-runner.mjs probe` 检查 `probes`。若出现 `MCP_BENCHMARK_INELIGIBLE`，先核对历史测速的页面和选择器是否适用。计划不需要中文等专属输入能力时，可在运行前用 `--backend android-cli` 或 `--backend adb` 固定合适的后端。不要因警告重放已派发的动作。
 

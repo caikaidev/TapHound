@@ -31,11 +31,11 @@
 
 - [反馈分析器](field-feedback-analysis.md) 属于仓库离线工具。两个独立 Skill 负责采集、冻结和归档，安装与执行均不依赖分析器。分析器按原始包核对计时、门禁和证据关联，不回写 journal 或提升业务结论。后端选择按当次尝试留存，离线复核不查询设备缓存。
 
-- Field 的默认 UI 后端为 Mobile MCP。Plan v2 与受管脚本在 auto 下只在预检阶段依次回退到 Android CLI 和 ADB。测速缓存只用于复测和诊断。显式指定后端或受管脚本的测速文件仍可覆盖默认选择。Journey Core 的后端配置独立。
+- Field 的默认 UI 后端为 Mobile MCP。Plan v1、Plan v2 与受管脚本在 auto 下只在预检阶段回退到 Android CLI。ADB 读屏需显式指定。测速缓存只用于复测和诊断。显式指定后端或受管脚本的测速文件仍可覆盖默认选择。Journey Core 的后端配置独立。
 
 - Core 与 Field 的 Android CLI 解析器用同一组 [脱敏样本](../test/fixtures/android-cli/) 约束。Core 只接受单一应用窗口。Android CLI 适配器 v3 在应用根节点用 `occludingWindows` 记录其他可见窗口的边界。无关控件被遮挡时仍可读屏，点击、长按和滑动会在派发前检查实际触点或路径。生成提案也检查首次滑动路径，scrollTo 已找到目标时无需滑动。多个应用窗口或有内容却缺少边界的其他窗口仍会导致快照失败。Field 在保留全窗口诊断与点击冲突检测的同时限定业务定位范围。两套解析器仍各自维护。
 
-- 新业务路径是 `feedback.mjs run --plan`。Plan v2 和受管脚本共享设备操作。脚本额外使用每次 attempt 私有的 Unix socket。Plan v1、旧 Flash、Appium 路径和 TypeScript Core 仍有独立实现。不要把 Field 变化描述为 Core 已同步。
+- 新业务路径是 `feedback.mjs run --plan`。Plan v2 和受管脚本共享设备操作。脚本额外使用每次 attempt 私有的 Unix socket。Plan v1、旧 Flash 和 TypeScript Core 仍有独立实现。不要把 Field 变化描述为 Core 已同步。
 - Field 脚本是 Node ESM，运行时脚本已纳入 ESLint，设备模拟测试使用 Node 原生测试框架。仓库 TypeScript 类型检查尚未覆盖全部 Field 运行时。部署不要求全局 CLI 或后台服务。
 - 最终结论仍由 Agent 关联业务证据并登记目标、既有测试、回归三道门禁。单个步骤通过、单次 attempt 成功和整个任务完成是三个不同层级。见 [工作流](workflow-skills.md)。
 - 安装器默认使用 Field，`--profile legacy` 提供历史工作流。没有要求为新设计长期维护旧数据格式。旧任务先用原版本完成或导出，升级后新建目录。禁止自动删除用户目录或覆盖定制内容。

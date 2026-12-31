@@ -122,7 +122,7 @@ node "$JOURNAL" exec --dir "$FB" --label repro \
 - Expose `TAPHOUND_EVIDENCE_DIR` to the invoked script. The script **should save an in-between screenshot/hierarchy at the actual failure point**, not merely rely on the automatic before/after capture (transient UI overlap could disappear before post-capture). Capture meaningful UI bounds, expected-vs-actual status, and causal logs. Agent must inspect the generated files.
 - Record `apk-identity.json`, `oracle-manifest.json`, tracked `changes.patch`, `git-before.json`, `git-after.json`, `stdout.txt`, `stderr.txt`, `attempt.json` in each attempt. Git patch excludes untracked/ignored files; specifically pass script/test files through `--oracle-file`.
 
-`--backend` in `exec` is a **declared** backend label, not an independent runtime probe. The journal's ADB sidecar is not proof that the test's UI driver was ADB. For `run`, effective backend selection comes from field-runner. Use Agent logs to document the actual driver for custom scripts.
+`--backend` in `exec` is a **declared** backend label, not an independent runtime probe. On a bound device, any declared driver label keeps the APK identity checks active. The journal's ADB sidecar is not proof that the test's UI driver was ADB. For `run`, effective backend selection comes from field-runner. Use Agent logs to document the actual driver for custom scripts.
 
 ### Logcat capture and helper-driven UI probing (v3.5)
 
@@ -184,7 +184,7 @@ Existing-tests NOT_APPLICABLE additionally requires `feedback.mjs discover --dir
 
 ### Strict serial binding (best-effort shell guarding)
 
-Use `start --device SERIAL` whenever the user named a device. All device attempts must use the same serial; without an explicit ID, only a uniquely discovered device may be selected. Multiple online devices without a selection must BLOCK. For custom `exec --device SERIAL`, the journal creates a temporary `adb` PATH guard that rejects the wrong `-s` and automatically injects the bound serial for ordinary ADB calls. It also exports `SERIAL`, `ANDROID_SERIAL`, `TAPHOUND_DEVICE_SERIAL`. That does **not** protect absolute ADB paths or Gradle/other tools using their own device selection; an unscoped `connectedAndroidTest` is rejected. Agent must inspect real device identity and never claim OS-level isolation. Mobile MCP is still first UI choice, Appium second, ADB third, all on the **same** selected device. ADB may supply Logcat/Crash/Activity evidence even when MCP performs UI actions.
+Use `start --device SERIAL` whenever the user named a device. All device attempts must use the same serial; without an explicit ID, only a uniquely discovered device may be selected. Multiple online devices without a selection must BLOCK. For custom `exec --device SERIAL`, the journal creates a temporary `adb` PATH guard that rejects the wrong `-s` and automatically injects the bound serial for ordinary ADB calls. It also exports `SERIAL`, `ANDROID_SERIAL`, `TAPHOUND_DEVICE_SERIAL`. That does **not** protect absolute ADB paths or Gradle/other tools using their own device selection; an unscoped `connectedAndroidTest` is rejected. Agent must inspect real device identity and never claim OS-level isolation. Automatic UI selection tries Mobile MCP first, then Android CLI on the **same** selected device. ADB may supply Logcat/Crash/Activity evidence even when MCP performs UI actions.
 
 **Caveats:** `FIXED` still relies on the Agent's truthful reproduction analysis and a meaningful assertion: the journal cannot infer whether a script's `exit 0` is a correct oracle. An unverified device APK, absent Logcat, missing transient UI image, or incomplete test coverage must be disclosed and may warrant `INCONCLUSIVE` even when the journal permits the mechanical FIXED transition. Never weaken the original expected behavior simply to make GREEN.
 
@@ -255,7 +255,7 @@ metrics.json contains benchmark (device-local cache summary when available) and 
 
 ## Timing and diagnostics
 
-Start before analysis. In 3.29, add `--phase source-analysis` to start if work begins immediately. Otherwise mark its actual start with `phase --to source-analysis`. For sequential work, a single switch closes the previous phase and opens the next at the same timestamp.
+Start before analysis. Since 3.29, add `--phase source-analysis` to start if work begins immediately. Otherwise mark its actual start with `phase --to source-analysis`. For sequential work, a single switch closes the previous phase and opens the next at the same timestamp.
 
 ```bash
 # When source analysis ends and planning starts

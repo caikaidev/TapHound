@@ -52,6 +52,7 @@ test('single file and repo entry work without npm, CLI or optional backends', as
   const text = run([], {}, entry);
   assert.equal(text.status, 0);
   assert.match(text.output, /Android API 35/);
+  assert.match(text.output, /自动读屏至少需要 Mobile MCP 或 Android CLI/);
   assert.match(text.output, /--package/);
 });
 

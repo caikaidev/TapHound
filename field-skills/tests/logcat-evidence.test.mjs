@@ -22,7 +22,7 @@ async function run(t,variant,plan=basePlan,prepend='') {
   const log=join(dir,'device.log'); const p=join(dir,'plan.json');const out=join(dir,'run');
   await writeFile(log,prepend);await writeFile(p,JSON.stringify(plan));
   const env={...process.env,ADB:fakeAdb,TAPHOUND_FLASH_SCRIPT:fakeFlash,
-    TAPHOUND_MCP_COMMAND:'___MCP_NOT_INSTALLED___',TAPHOUND_APPIUM_URL:'http://127.0.0.1:1',FAKE_LOG_FILE:log,SIM_VARIANT:variant};
+    TAPHOUND_MCP_COMMAND:'___MCP_NOT_INSTALLED___',FAKE_LOG_FILE:log,SIM_VARIANT:variant};
   try {const r=await exec(process.execPath,[runner,'run',p,'--backend','adb','--out',out],{env,timeout:15000});return {code:0,result:JSON.parse(r.stdout),out};}
   catch(e){if(typeof e.code==='number'&&e.stdout)return {code:e.code,result:JSON.parse(e.stdout),out};throw e;}
 }

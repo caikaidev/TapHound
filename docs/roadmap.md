@@ -1,8 +1,14 @@
 # TapHound 跨会话交接与路线图
 
-**Field 3.29** · [阶段计时与反馈分析](field-feedback-analysis.md) 支持多案例、多尝试和 macOS 文件选择器。[PR #34](https://github.com/caikaidev/TapHound/pull/34) 的 3.28 [回归导航复用](../field-skills/taphound-flash/references/session-flow.md)、[验收报告、可选录像和项目历史](../field-skills/taphound-flash/references/case-report.md) 继续保留。默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
+**Field 3.30** · 两个独立 Skill 自动选择 Mobile MCP，预检失败且能力允许时回退到官方 Android CLI。 [阶段计时与反馈分析](field-feedback-analysis.md) 支持多案例、多尝试和 macOS 文件选择器。[PR #34](https://github.com/caikaidev/TapHound/pull/34) 的 3.28 [回归导航复用](../field-skills/taphound-flash/references/session-flow.md)、[验收报告、可选录像和项目历史](../field-skills/taphound-flash/references/case-report.md) 继续保留。默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
 
 本轮工作从 [Plan v2 验收清单](plan-v2-design.md#下一轮验收清单)继续，已完成的对照与未验证项见[进度记录](#验收报告与重复回归进度)。
+
+## Field 3.30 · 简化 UI 后端
+
+- [PR #36](https://github.com/caikaidev/TapHound/pull/36) 在 3.29 的反馈改进上移除 Field 的 Appium 会话、服务地址和 XPath 定位。两版计划和受管脚本的默认顺序一致，执行中不切换后端。ADB 继续负责设备绑定、输入、截图及日志，只有显式指定时才用它读屏。测速只比较 Mobile MCP 与 Android CLI，旧版自动测速缓存失效。独立 Journey Core 保持原样。
+- 旧归档中的 Appium 标签和错误码仅由仓库离线分析器识别。打开的任务应先用原包完成或导出，再用 3.30 建案。自定义脚本声明驱动时，在已绑定设备上仍须核对 APK 身份。
+- 本地 `npm run check:field` 通过 305 项测试和打包安装检查，安装器 15 项测试、构建、类型检查和 ESLint 也已通过。两份独立 ZIP 均通过完整性检查，包内没有 Appium 引用。解压后使用模拟设备分别运行两版计划，覆盖 Mobile MCP 首选与 Android CLI 回退，共 8 组通过。未操作真机。下一步在获授权设备上核对自动选择、实际读屏和设备证据。
 
 ## Field 3.29 · 间隔归因与离线分析
 

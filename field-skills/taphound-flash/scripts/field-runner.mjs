@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import {keyFrame} from './review-media.mjs';
 import {validatePlan} from './plan-schema.mjs';
+import {autoBackends,backends} from './local-history.mjs';
 import {openPlanSession} from './plan-v2.mjs';
 import {probeSummary,reason} from './feedback-diagnostics.mjs';
 /** TapHound portable field runner. Uses the bundled Flash ADB runner.
- *  Plan v2 shares the script session. V1 auto uses mobile-mcp, Appium, then Flash. Never switch after a test has begun.
+ *  Plan v2 shares the script session. Both plans use the same preflight order. Never switch after a test has begun.
  *  Node 22+; no required npm dependency (MCP protocol uses stdio JSON-RPC).
  */
 import {openMobile} from './mobile-session.mjs';
@@ -19,12 +20,11 @@ import process from 'node:process';
 import { LogcatObserver, evaluateLogChecks, logCheckDeadline } from './logcat-evidence.mjs';
 import { appProcessState } from './adb-process.mjs';
 import { defaultDisplayActivity } from './adb-activity.mjs';
-import { validateTarget, targetXpath, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
+import { validateTarget, coordinateMatches } from './ui-locator.mjs';
 import { createActionFreshness } from './action-freshness.mjs';
 import { observeUi, readBeforeDeadline, waitForTarget, stepFailureStatus } from './ui-observation.mjs';
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
-const DEFAULT_APPIUM = 'http://127.0.0.1:4723';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const message = error => error instanceof Error ? error.message : String(error);
 const fail = (code, explanation) => Object.assign(new Error(explanation), { code });
@@ -32,7 +32,7 @@ const WINDOW_MS = 250;
 
 function parseOptions(argv) {
   const [command, ...rest] = argv;
-  if (!['probe', 'run'].includes(command)) throw fail('USAGE', 'Usage: field-runner.mjs probe|run <plan.json> [--out dir] [--backend auto|mobile-mcp|appium|android-cli|adb] [--device serial] [--require-crash-check]');
+  if (!['probe', 'run'].includes(command)) throw fail('USAGE', 'Usage: field-runner.mjs probe|run <plan.json> [--out dir] [--backend auto|mobile-mcp|android-cli|adb] [--device serial] [--require-crash-check]');
   const opts = { command, backend: 'auto', out: undefined, device: undefined, requireCrashCheck: false };
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i];
@@ -45,7 +45,7 @@ function parseOptions(argv) {
     else throw fail('USAGE', `Unknown argument: ${word}`);
   }
   if (!opts.planPath) throw fail('USAGE', 'Plan file required');
-  if (!['auto', 'mobile-mcp', 'appium', 'android-cli', 'adb'].includes(opts.backend)) throw fail('USAGE', 'Unknown backend');
+  if (!['auto', ...backends].includes(opts.backend)) throw fail('USAGE', 'Unknown backend');
   if (command === 'run' && !opts.out) throw fail('USAGE', '--out is required');
   if (opts.out) opts.out = resolve(opts.out);
   return opts;
@@ -63,104 +63,19 @@ async function adbActivity(serial, packageName, ms=5000, signal) {
 }
 function expectedActivity(activity, packageName) { return activity.startsWith('.') ? packageName + activity : activity; }
 
-function appiumUrl() {
-  const raw = process.env.TAPHOUND_APPIUM_URL || DEFAULT_APPIUM;
-  const url = new URL(raw);
-  if (url.protocol !== 'http:' || !['localhost','127.0.0.1','[::1]'].includes(url.hostname) || url.username || url.password) throw fail('APPIUM_URL_INVALID', 'Appium URL must use local HTTP');
-  return url.href.replace(/\/$/, '');
-}
-async function appiumRequest(base, method, path, body, ms = 7000) {
-  const response = await fetch(base + path, { method, signal: AbortSignal.timeout(ms), ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
-  const payload = await response.json();
-  if (!response.ok || payload.value?.error) throw fail('APPIUM_ERROR', `${method} ${path}: ${payload.value?.message ?? response.status}`);
-  return payload.value;
-}
-async function openAppium(opts, plan, adbSerial) {
-  const udid=opts.device??adbSerial;
-  if(!udid)throw fail('DEVICE_REQUIRED','Appium requires an explicit or uniquely discovered Android device; refusing an arbitrary session');
-  const url = appiumUrl();
-  const status = await appiumRequest(url, 'GET', '/status');
-  if (status?.ready === false) throw fail('APPIUM_NOT_READY', 'Appium server is not ready');
-  if ((opts.requireCrashCheck || plan.logChecks?.length) && !adbSerial) throw fail('CAPABILITY_MISSING', 'ADB is required for Appium Crash/Logcat evidence');
-  const caps = { platformName: 'Android', 'appium:automationName': 'UiAutomator2', 'appium:deviceName': udid, 'appium:appPackage': plan.packageName, 'appium:noReset': true, 'appium:newCommandTimeout': 120 };
-  caps['appium:udid'] = udid;
-  if (plan.activity && plan.launchMode!=='launcher') caps['appium:appActivity'] = plan.activity;
-  let created;
-  try { created = await appiumRequest(url, 'POST', '/session', { capabilities: { alwaysMatch: caps, firstMatch: [{}] } }, 30000); }
-  catch(error){
-    if(!caps['appium:appActivity']||!/SecurityException|Permission Denial|not exported|not allowed to start/i.test(message(error)))throw error;
-    // Retry only the launcher entry and keep the explicitly bound UDID.
-    delete caps['appium:appActivity'];
-    created=await appiumRequest(url,'POST','/session',{capabilities:{alwaysMatch:caps,firstMatch:[{}]}},30000);
-  }
-  const sessionId = created?.sessionId;
-  if (!sessionId) throw fail('APPIUM_ERROR', 'Appium returned no sessionId');
-  const reported=created?.capabilities?.['appium:udid']??created?.capabilities?.udid;
-  if(reported!==udid){
-    await appiumRequest(url,'DELETE',`/session/${encodeURIComponent(sessionId)}`,undefined,3500).catch(()=>undefined);
-    throw fail('DEVICE_IDENTITY_UNVERIFIED',reported===undefined?'Appium session did not attest its device UDID':`Appium returned device ${reported}; expected ${udid}`);
-  }
-  const api = (method, path, body, ms=20000) => appiumRequest(url, method, `/session/${encodeURIComponent(sessionId)}${path}`, body, Math.min(ms,20000));
-  return {
-    kind: 'appium', device: udid, crashSerial: adbSerial,
-    close: () => api('DELETE', '').catch(() => undefined),
-    start: async () => { await api('POST', '/appium/app/terminate', { appId: plan.packageName }).catch(() => undefined); await api('POST', '/appium/app/activate', { appId: plan.packageName }); },
-    find: async (target,ms) => {
-      const xpath=targetXpath(target,plan.packageName);
-      if (xpath !== null) {
-        const all = await api('POST','/elements',{using:'xpath',value:xpath},ms);
-        if (!Array.isArray(all)) throw new Error('Appium returned an invalid element list');
-        return all.map(e => {
-          const elementId = e?.['element-6066-11e4-a52e-4f735466cecf'] || e?.ELEMENT;
-          if (typeof elementId !== 'string' || !elementId) throw new Error('Appium returned an invalid element handle');
-          return {elementId};
-        });
-      }
-      // Regex cannot be expressed in XPath 1.0. Read the live hierarchy and
-      // select deterministically; tap by W3C pointer action at the clipped center.
-      const source=await api('GET','/source',undefined,ms);
-      const nodes=parseUiXml(source,plan.packageName,{appium:true,includeOtherPackages:true});
-      return coordinateMatches(nodes,target,plan.packageName);
-    },
-    tap: hit => {
-      if (hit.elementId) {
-        return dispatchTap({method:'appium-element',sessionElementId:hit.elementId},
-          () => api('POST',`/element/${encodeURIComponent(hit.elementId)}/click`,{}));
-      }
-      return dispatchTap(coordinateTap(hit,{requireClickable:false}), ({point}) =>
-        api('POST','/actions',{actions:[{type:'pointer',id:'taphound-touch',parameters:{pointerType:'touch'},actions:[
-          {type:'pointerMove',duration:0,origin:'viewport',...point},
-          {type:'pointerDown',button:0},{type:'pause',duration:60},{type:'pointerUp',button:0}]}]}));
-    },
-    type: async (text,dispatch) => {
-      const el = await api('GET', '/element/active');
-      const id = el?.['element-6066-11e4-a52e-4f735466cecf'] || el?.ELEMENT;
-      if (!id) throw fail('NO_FOCUSED_INPUT', 'No active Appium element');
-      return dispatch(() => api('POST', `/element/${encodeURIComponent(id)}/value`, { text }));
-    },
-    back: async () => api('POST', '/back', {}),
-    activity: ms => api('GET', '/appium/device/current_activity',undefined,ms),
-    screenshot: async out => { const value = await api('GET', '/screenshot'); await writeFile(out, Buffer.from(value, 'base64')); },
-    evidence: async out => { const value = await api('GET', '/source'); await writeFile(out, typeof value === 'string' ? value : JSON.stringify(value, null, 2)); }
-  };
-}
 async function choose(opts, plan) {
   if(opts.device&&plan.device&&opts.device!==plan.device)throw fail('DEVICE_CONFLICT','Plan device differs from explicitly requested device');
   const specified=opts.device??plan.device;
   const online=await adbDeviceList();
   if(!specified&&online.length>1)throw fail('DEVICE_REQUIRED',`Multiple connected Android devices (${online.join(', ')}); specify --device SERIAL before any test`);
   const probed = [];
-  const order = opts.backend === 'auto' ? ['mobile-mcp','appium','adb'] : [opts.backend];
+  const order = opts.backend === 'auto' ? autoBackends : [opts.backend];
   const adbSerial = specified ? online.find(serial => serial === specified) : online[0];
   if(plan.version===2)return openPlanSession(plan,opts,adbSerial,adbActivity);
   for (const choice of order) {
     try {
       if (choice === 'mobile-mcp') {
         const runner = await openMobile({ ...opts, device: opts.device ?? plan.device }, plan, adbSerial, adbActivity);
-        return { runner, probed };
-      }
-      if (choice === 'appium') {
-        const runner = await openAppium({ ...opts, device: opts.device ?? plan.device }, plan, adbSerial);
         return { runner, probed };
       }
       if (choice === 'adb' || choice === 'android-cli') {
@@ -180,7 +95,6 @@ async function choose(opts, plan) {
   throw error;
 }
 async function find(runner, target,ms) {
-  if (runner.find) return observeUi(() => runner.find(target,ms));
   return coordinateMatches(await observeUi(()=>runner.elements(ms)),target);
 }
 async function runUi(runner, opts, plan, probed) {
@@ -194,8 +108,7 @@ async function runUi(runner, opts, plan, probed) {
   let reviewFrameMs=0;
   const freshness = createActionFreshness(plan.steps,{
     packageName:plan.packageName,
-    readNodes:runner.elements && (() => observeUi(runner.elements)),
-    find:target => find(runner,target)
+    readNodes:runner.elements && (() => observeUi(runner.elements))
   });
   let failure;
   try {
@@ -212,8 +125,7 @@ async function runUi(runner, opts, plan, probed) {
         }
         else if (step.action === 'tap') {
           const {match} = await waitForTarget(ms => find(runner,step.target,ms),step.target,false,timeoutMs);
-          tap = runner.kind==='mobile-mcp' ? await runner.tap(match,dispatch)
-            : await dispatch(() => runner.tap(match),match.nodes);
+          tap = await runner.tap(match,dispatch);
         }
         else if (step.action === 'type') await runner.type(step.text,dispatch);
         else if (step.action === 'back') await dispatch(runner.back);
@@ -315,17 +227,17 @@ async function runUi(runner, opts, plan, probed) {
     ...(failure ? { failure } : (!evidence.screenshot ? { failure: { stepIndex: null, code: 'EVIDENCE_MISSING', message: evidence.screenshotError || 'Screenshot capture unavailable' } } : {}))
   };
 }
-async function runAdb(opts, plan, probed, serial) {
+async function runFlash(opts, probed, {device:serial,kind}) {
   const flash = process.env.TAPHOUND_FLASH_SCRIPT || join(HERE, 'flash.mjs');
   await mkdir(opts.out, { recursive: true });
-  const child = spawn(process.execPath, [flash, 'run', opts.planPath, '--device', serial, '--out', opts.out], { stdio: ['ignore', 'pipe', 'pipe'], env: {...process.env,TAPHOUND_FLASH_LAYOUT:opts.backend==='android-cli'?'android-cli':'adb'} });
+  const child = spawn(process.execPath, [flash, 'run', opts.planPath, '--device', serial, '--out', opts.out], { stdio: ['ignore', 'pipe', 'pipe'], env: {...process.env,TAPHOUND_FLASH_LAYOUT:kind} });
   let stdout = '', stderr = '';
   child.stdout.setEncoding('utf8').on('data', x => stdout += x);
   child.stderr.setEncoding('utf8').on('data', x => stderr += x);
   const exit = await new Promise((done, reject) => { child.on('error', reject); child.on('close', done); });
   let underlying;
   try { underlying = JSON.parse(stdout); } catch { throw fail('FLASH_OUTPUT_INVALID', `Flash did not return JSON (exit ${exit}): ${stderr.slice(-800)}`); }
-  return { schemaVersion:1, backend:opts.backend==='android-cli'?'android-cli':'adb', device:serial, probes:probed, status:underlying.status, failure:underlying.failure, evidence:underlying.evidence, steps:underlying.steps ?? [], flashExit: exit, source:'existing-taphound-flash', plan:opts.planPath };
+  return { schemaVersion:1, backend:kind, device:serial, probes:probed, status:underlying.status, failure:underlying.failure, evidence:underlying.evidence, steps:underlying.steps ?? [], flashExit: exit, source:'existing-taphound-flash', plan:opts.planPath };
 }
 // Read-only exploration. Filter the single preflight sample without launching an app.
 async function listElements(args){
@@ -372,7 +284,7 @@ async function main() {
     }
     const usesFlash = plan.version === 1 && ['adb','android-cli'].includes(runner.kind);
     const result = usesFlash
-      ? await runAdb(opts,plan,probed,runner.device)
+      ? await runFlash(opts,probed,runner)
       : await runUi(runner,opts,plan,probed);
     if (observer !== undefined) {
       const logStart = performance.now();

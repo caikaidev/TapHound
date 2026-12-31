@@ -7,14 +7,18 @@ import {join} from 'node:path';
 import {parseArgs,isDeepStrictEqual} from 'node:util';
 import {shareReport} from './feedback-share.mjs';
 import {digest,readFeedback,requireEvidence} from './feedback-archive.mjs';
-import {diagnosticBackends as drivers,probeSummary,reason,stepSummary} from '../field-skills/taphound-flash/scripts/feedback-diagnostics.mjs';
+import {backends} from '../field-skills/taphound-flash/scripts/local-history.mjs';
+import {reason as fieldReason,stepSummary} from '../field-skills/taphound-flash/scripts/feedback-diagnostics.mjs';
 import {analyzeTiming} from '../field-skills/taphound-flash/scripts/timing.mjs';
 import {evidenceStatus} from '../field-skills/taphound-flash/scripts/feedback-pack-policy.mjs';
 import {coverageProjection,missingLinks} from '../field-skills/taphound-flash/scripts/feedback-projections.mjs';
 
 const allowed=(value,list,fallback=null)=>list.includes(value)?value:fallback;
 const number=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+// Archived Field runs can contain retired drivers. These labels never enable execution.
+const drivers=[...backends,'appium'];
 const backend=value=>allowed(value,drivers);
+const reason=value=>allowed(value,['APPIUM_NOT_READY','APPIUM_URL_INVALID','APPIUM_ERROR'],fieldReason(value));
 function counts(values){
   const result={};
   for(const key of values)result[key]=(result[key]??0)+1;
@@ -28,7 +32,7 @@ function median(values){
 
 function summarizeBackend(run){
   const ui=run.ui;
-  const probes=(ui?.probes??run.probes??[]).map(p=>({...probeSummary(p),warning:p?.code==='MCP_BENCHMARK_INELIGIBLE'}));
+  const probes=(ui?.probes??run.probes??[]).map(p=>({backend:backend(p?.backend),code:reason(p?.code),warning:p?.code==='MCP_BENCHMARK_INELIGIBLE'}));
   const selected=backend(ui?.backend);
   return {id:run.name,requested:allowed(ui?.requestedBackend??run.requestedBackend,['auto',...drivers]),
     selected,preference:allowed(ui?.preference,['explicit','pinned','default']),capabilityPin:ui?.capabilityPin===true,
@@ -45,7 +49,7 @@ function stepsFor(archive,run){
   const retained=archive.records.has(path);
   const steps=retained?archive.lines(path):run.ui?.slowSteps??[];
   if(retained&&run.ui)requireEvidence(steps.length===run.ui.steps,'UI step count mismatch');
-  return steps.map(step=>({attempt:run.name,source:retained?'log':'summary',...stepSummary(step)}));
+  return steps.map(step=>({attempt:run.name,source:retained?'log':'summary',...stepSummary(step,reason)}));
 }
 
 // Inspect only literal switches of direct Gradle commands. Never emit argv or parse shell bodies.

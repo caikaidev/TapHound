@@ -17,9 +17,9 @@ async function fakeMcp(dir, devices=['FAKE123'], appearance=false, options={}) {
   return exe;
 }
 const plan={version:1,packageName:'dev.taphound.demo',verificationMode:'smoke',steps:[{action:'expect',target:{text:'Hello'}}]};
-test('auto prioritizes an available Mobile MCP for UI, even with Appium/ADB fallback configured',()=>temp(async dir=>{
+test('auto prioritizes an available Mobile MCP for UI without ADB',()=>temp(async dir=>{
   const mcp=await fakeMcp(dir),p=join(dir,'plan.json'),out=join(dir,'out');await writeFile(p,JSON.stringify(plan));
-  const result=spawnSync(process.execPath,[runner,'run',p,'--device','FAKE123','--out',out,'--backend','auto'],{env:{...process.env,TAPHOUND_MCP_COMMAND:mcp,TAPHOUND_APPIUM_URL:'http://127.0.0.1:1',ADB:'___NO_ADB___'},encoding:'utf8',timeout:17000});
+  const result=spawnSync(process.execPath,[runner,'run',p,'--device','FAKE123','--out',out,'--backend','auto'],{env:{...process.env,TAPHOUND_MCP_COMMAND:mcp,ADB:'___NO_ADB___'},encoding:'utf8',timeout:17000});
   assert.equal(result.status,0,`${result.stderr} ${result.stdout}`);
   const value=JSON.parse(result.stdout);assert.equal(value.backend,'mobile-mcp');assert.equal(value.device,'FAKE123');assert.equal(value.status,'passed');
   assert.equal(value.steps[0].action,'expect');assert.equal((await readFile(join(out,value.evidence.screenshot))).length>0,true);
@@ -69,7 +69,7 @@ async function invoke(dir, mcp, command, {args=[], env={}, input=plan}={}) {
     runner, command, planPath, ...(command==='run'?['--out',out]:[]), ...args
   ], {
     env:{...process.env, ADB:join(here,'fixtures','fake-adb.mjs'), TAPHOUND_MCP_COMMAND:mcp,
-      TAPHOUND_APPIUM_URL:'http://127.0.0.1:1', FAKE_ADB_TRACE:adbTrace, FAKE_MCP_TRACE:mcpTrace, ...env},
+      TAPHOUND_ANDROID_COMMAND:join(dir,'missing-android'), FAKE_ADB_TRACE:adbTrace, FAKE_MCP_TRACE:mcpTrace, ...env},
     encoding:'utf8', timeout:17000
   });
   assert.ifError(result.error);
@@ -94,9 +94,22 @@ test('unreadable MCP hierarchy fails a pinned probe and permits auto fallback be
   assert.equal(pinned.exit,3);
   assert.equal(pinned.body.code,'NO_BACKEND');
   assert.match(pinned.body.message,/elements response/);
-  const auto = await invoke(dir,mcp,'probe');
+  const missing = await invoke(dir,mcp,'probe');
+  assert.equal(missing.body.code,'NO_BACKEND');
+  assert.deepEqual(missing.body.probes.map(p=>p.backend),['mobile-mcp','android-cli']);
+  const android=join(dir,'android');
+  await writeFile(android,`#!/bin/sh
+[ "$*" = 'layout --device=FAKE123 --no-idle' ] || exit 7
+echo '[{"package":"dev.taphound.demo","type":"APPLICATION","content":[{"text":"Hello","bounds":"[10,10][60,40]"}]}]'
+`,{mode:0o700});
+  const env={TAPHOUND_ANDROID_COMMAND:android,FAKE_UI_XML:'<hierarchy/>'};
+  const auto = await invoke(dir,mcp,'probe',{env});
   assert.equal(auto.exit,0);
-  assert.equal(auto.body.selected,'adb');
+  assert.equal(auto.body.selected,'android-cli');
+  const execution=await invoke(dir,mcp,'run',{env});
+  assert.equal(execution.body.status,'passed',JSON.stringify(execution.body.failure));
+  assert.equal(execution.body.backend,'android-cli');
+  assert.ok(!execution.adb.some(args=>args.includes('uiautomator')));
   assert.ok(auto.mcp.every(call=>['mobile_list_available_devices','mobile_list_elements_on_screen'].includes(call.name)));
 }));
 

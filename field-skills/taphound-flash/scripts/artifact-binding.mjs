@@ -6,7 +6,9 @@ const fault=(code,message)=>Object.assign(new Error(message),{code});
 const readIdentity=async (dir,id)=>JSON.parse(await readFile(join(dir,'attempts',id,'apk-identity.json'),'utf8'));
 
 export function isDeviceWrapper(command = [], backend) {
-  if (['adb','appium','mobile-mcp'].includes(backend)) return true;
+  // External commands may declare any driver label. Changing the built-in
+  // reader list must never let a declared device test skip the APK check.
+  if (backend) return true;
   if (basename(command[0] ?? '') !== 'env') return false;
   for (const arg of command.slice(1)) {
     if (['-i', '--ignore-environment', '--'].includes(arg)) continue;

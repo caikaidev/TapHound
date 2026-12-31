@@ -82,6 +82,8 @@ function parse(argv) {
   if(o.flags['check-only']&&!['impact','gate'].includes(command)&&!o.flags['gradle-tests'])throw fault('USAGE','Use --check-only with impact, gate or exec --gradle-tests');
   if(o.flags['skill-dir']&&(command!=='start'||!['tap-check','tap-fix'].includes(o.flags.skill)))
     throw fault('USAGE','--skill-dir belongs to start --skill tap-check|tap-fix and points to the directory containing SKILL.md');
+  if(command==='run'&&o.flags.backend&&!['auto',...backends].includes(o.flags.backend))
+    throw fault('USAGE','Use --backend auto|mobile-mcp|android-cli|adb');
   if(o.flags['ui-profile']&&!o.flags['ui-backend'])o.flags['ui-backend']='auto';
   if(o.flags['ui-backend']&&(command!=='exec'||!o.flags.package||o.flags.backend||
     !['auto',...backends].includes(o.flags['ui-backend'])||(o.flags['ui-profile']&&o.flags['ui-backend']!=='auto')))

@@ -2,8 +2,7 @@ import './fixtures/history-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +17,6 @@ const exec = promisify(execFile);
 const pkg = 'dev.taphound.demo';
 const serial = 'FAKE123';
 const fakeAdb = join(here,'fixtures','fake-adb.mjs');
-const handleKey = 'element-6066-11e4-a52e-4f735466cecf';
-const screenshot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WTn23wAAAAASUVORK5CYII=';
 const tapOpen = {action:'tap',target:{id:'open'}};
 const expectSaved = {action:'expect',target:{text:'Saved'}};
 const fresh = [tapOpen,{...expectSaved,newSinceAction:true}];
@@ -57,86 +54,34 @@ function hierarchy(neighborX) {
     '<node text="OTP" clickable="true" bounds="['+neighborX+',796][917,868]"/></node></hierarchy>';
 }
 
-// Use a real HTTP session. The fixture controls observations before and after the single mutation.
-async function appium(t, {find,source,clickFails=false}) {
-  const calls = [];
-  let clicked = false;
-  const server = createServer(async (req,res)=>{
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const data = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
-    const path = req.url.replace(/^\/session\/test/,'');
-    let value = null;
-    if (path === '/status') value = {ready:true};
-    else if (path === '/session') value = {sessionId:'test',capabilities:{'appium:udid':serial}};
-    else if (path === '/source') {
-      calls.push('source');
-      value = source ?? hierarchy(189);
-    } else if (path === '/elements') {
-      const name = data.value.includes('Saved') ? 'Saved' : 'open';
-      calls.push('find '+name);
-      value = find(name,clicked);
-    } else if (path === '/element/active') {
-      calls.push('active'); value = {[handleKey]:'input'};
-    } else if (path.endsWith('/click') || path.endsWith('/value') || path === '/back' || path === '/actions') {
-      calls.push(path);
-      clicked = true;
-      if (clickFails) { res.statusCode=500; value={error:'unknown error',message:'driver lost acknowledgement'}; }
-    } else if (path === '/screenshot') value = screenshot;
-    res.setHeader('content-type','application/json');
-    res.end(JSON.stringify({value}));
-  });
-  await new Promise(done=>server.listen(0,'127.0.0.1',done));
-  t.after(()=>new Promise(done=>server.close(done)));
-  return {calls,env:{ADB:'__no_adb__',TAPHOUND_APPIUM_URL:'http://127.0.0.1:'+server.address().port}};
+const open = {identifier:'open',text:'Open',coordinates:{x:10,y:10,width:40,height:40}};
+const saved = {text:'Saved',coordinates:{x:90,y:10,width:40,height:40}};
+const click = 'mobile_click_on_screen_at_coordinates';
+async function mobile(dir,steps,frames,options={}) {
+  const exe=join(dir,'mobile.mjs'),trace=join(dir,'mobile.jsonl');
+  await copyFile(join(here,'fixtures','fake-mobile-mcp.mjs'),exe);
+  await chmod(exe,0o700);
+  await writeFile(join(dir,'mcp-config.json'),JSON.stringify({devices:[serial],frames,...options}));
+  await writeFile(trace,'');
+  const result=await run(dir,'mobile-mcp',steps,{TAPHOUND_MCP_COMMAND:exe,FAKE_MCP_TRACE:trace,ADB:'__no_adb__'});
+  const calls=(await readFile(trace,'utf8')).trim().split('\n').map(line=>JSON.parse(line).name);
+  return {...result,calls};
 }
 
-test('Appium checks the real pre-action selector and links the native click to its session handle', async t=>{
-  const dir = await workspace(t);
-  for (const alreadyPresent of [true,false]) {
-    const {calls,env} = await appium(t,{find:(name,clicked)=>
-      name==='open' || alreadyPresent || clicked ? [{[handleKey]:name}] : []});
-    const {exit,body} = await run(dir,'appium',fresh,env);
-    assert.deepEqual(calls.slice(0,2),['find open','find Saved']);
-    if (alreadyPresent) {
-      assert.equal(exit,4);
-      assert.equal(body.failure.code,'STALE_EXPECTATION');
-      assert.ok(!calls.some(path=>path.endsWith('/click')));
-    } else {
-      assert.equal(exit,0);
-      assert.equal(calls[2],'/element/open/click');
-      assert.deepEqual(body.steps[0].tap,{target:tapOpen.target,method:'appium-element',sessionElementId:'open',outcome:'acknowledged'});
-      assert.deepEqual(body.steps[1].freshness,{verifiedNotPresentBeforeAction:true,sourceAction:0});
-    }
-  }
-});
-
-test('Appium refuses malformed freshness responses before injecting a tap', async t=>{
-  const dir = await workspace(t);
-  for (const response of [null,[{}]]) {
-    const {calls,env} = await appium(t,{find:name=>name==='open' ? [{[handleKey]:'open'}] : response});
-    const {exit,body} = await run(dir,'appium',fresh,env);
+test('Mobile MCP checks the tap frame even when a result appears while waiting for the target',async t=>{
+  const dir=await workspace(t);
+  for(const target of [tapOpen.target,{id:'^open$',match:'regex'}]){
+    const {exit,body,calls}=await mobile(dir,[{action:'tap',target},fresh[1]],[[{...saved,text:'Waiting'}],[open,saved]]);
     assert.equal(exit,4);
-    assert.equal(body.failure.code,'UI_OBSERVATION_UNAVAILABLE');
-    assert.deepEqual(calls,['find open','find Saved','source']);
+    assert.equal(body.failure.code,'STALE_EXPECTATION');
+    assert.ok(!calls.includes(click));
   }
 });
 
-test('Appium does not credit a result that arrived while waiting for the tap handle', async t=>{
-  const dir = await workspace(t);
-  let polls = 0;
-  const {calls,env} = await appium(t,{find:name=>{
-    if (name === 'open') return ++polls < 2 ? [] : [{[handleKey]:'open'}];
-    // Background work finishes before the button becomes actionable. The click does nothing.
-    return polls > 0 ? [{[handleKey]:'old-result'}] : [];
-  }});
-  const {exit,body} = await run(dir,'appium',fresh,env);
-  assert.equal(body.status,'inconclusive');
-  assert.equal(exit,4);
-  assert.equal(body.failure.code,'STALE_EXPECTATION');
-  assert.equal(body.failure.stepIndex,0);
-  assert.equal(polls,2);
-  assert.ok(!calls.some(path=>path.endsWith('/click')));
+test('missing pre-action hierarchy blocks dispatch and cannot mint a freshness proof',async()=>{
+  const gate=createActionFreshness(fresh,{packageName:pkg});
+  await assert.rejects(gate.dispatch(0,()=>assert.fail('unexpected tap')),{code:'FRESHNESS_UNVERIFIED'});
+  assert.throws(()=>gate.evidenceFor(1),{code:'FRESHNESS_UNVERIFIED'});
 });
 
 test('ADB uses the tap frame for freshness when a result and button appear together',async t=>{
@@ -153,38 +98,27 @@ test('ADB uses the tap frame for freshness when a result and button appear toget
   assert.ok(!commands.some(args=>args[3]==='input'));
 });
 
-test('Appium guards type after acquiring focus and guards back immediately before input',async t=>{
-  const dir = await workspace(t);
-  for (const [action,input] of [[{action:'type',text:'x'},'/element/input/value'],[{action:'back'},'/back']]) {
-    const {calls,env} = await appium(t,{find:(_name,acted)=>acted ? [{[handleKey]:'saved'}] : []});
-    const {exit,body} = await run(dir,'appium',[action,{...expectSaved,newSinceAction:true}],env);
+test('Mobile MCP checks the baseline before type and back and records the source action',async t=>{
+  const dir=await workspace(t);
+  for(const [action,input] of [[{action:'type',text:'x'},'mobile_type_keys'],[{action:'back'},'mobile_press_button']]){
+    const {exit,body,calls}=await mobile(dir,[action,fresh[1]],[[open],[saved]]);
     assert.equal(exit,0);
-    assert.deepEqual(calls,[...(action.action==='type' ? ['active'] : []),'find Saved',input,'find Saved','source']);
+    assert.equal(calls[calls.indexOf(input)-1],'mobile_list_elements_on_screen');
     assert.equal(body.steps[1].freshness.sourceAction,0);
+    const stale=await mobile(dir,[action,fresh[1]],[[saved]]);
+    assert.equal(stale.body.failure.code,'STALE_EXPECTATION');
+    assert.ok(!stale.calls.includes(input));
   }
 });
 
 test('an absent baseline and a readable missing postcondition still fail after one native click',async t=>{
   const dir = await workspace(t);
-  const {calls,env} = await appium(t,{find:name=>name==='open' ? [{[handleKey]:'open'}] : []});
-  const {exit,body} = await run(dir,'appium',[tapOpen,{...expectSaved,newSinceAction:true,timeoutMs:500}],env);
+  const {exit,body,calls}=await mobile(dir,[tapOpen,{...fresh[1],timeoutMs:500}],[[open]]);
   assert.equal(exit,1);
   assert.equal(body.failure.code,'EXPECT_FAILED');
   assert.equal(body.failure.stepIndex,1);
-  assert.equal(calls.filter(path=>path.endsWith('/click')).length,1);
+  assert.equal(calls.filter(name=>name===click).length,1);
   assert.equal(body.steps[1].freshness,undefined);
-});
-
-test('an Appium regex tap checks for stale results in its coordinate frame before pointer dispatch',async t=>{
-  const dir = await workspace(t);
-  const {calls,env} = await appium(t,{source:hierarchy(189),find:()=>[]});
-  const {exit,body} = await run(dir,'appium',[
-    {action:'tap',target:{id:'^icon$',match:'regex'}},
-    {action:'expect',target:{text:'OTP'},newSinceAction:true}
-  ],env);
-  assert.equal(exit,4);
-  assert.equal(body.failure.code,'STALE_EXPECTATION');
-  assert.deepEqual(calls,['source','source']); // Target frame and final evidence, no actions or second selector read.
 });
 
 test('freshness proof is local to one acknowledged mutation and all of its checks',async()=>{
@@ -206,37 +140,32 @@ test('freshness proof is local to one acknowledged mutation and all of its check
   assert.throws(()=>gate.evidenceFor(6),{code:'FRESHNESS_UNVERIFIED'});
 });
 
-test('a visible disabled Appium element satisfies exact and regex expect, and a regex tap is blocked', async t=>{
+test('a visible disabled Mobile MCP element satisfies exact and regex expect, and a regex tap is blocked', async t=>{
   const dir = await workspace(t);
-  const source = '<hierarchy><android.widget.Button package="'+pkg+'" text="Saved" enabled="false" clickable="true" bounds="[2,3][12,7]"/></hierarchy>';
-  const {calls,env} = await appium(t,{find:()=>[{[handleKey]:'saved'}],source});
   const regex = {text:'^Saved$',match:'regex'};
-  const {body,exit} = await run(dir,'appium',[expectSaved,{action:'expect',target:regex},{action:'tap',target:regex}],env);
+  const {body,exit,calls}=await mobile(dir,[expectSaved,{action:'expect',target:regex},{action:'tap',target:regex}],[[{...saved,enabled:false}]]);
   assert.equal(exit,1);
   assert.deepEqual(body.steps.map(step=>step.status),['passed','passed','failed']);
   assert.equal(body.failure.code,'TARGET_DISABLED');
   assert.equal(body.steps[2].tap.outcome,'blocked');
-  assert.ok(!calls.includes('/actions'));
+  assert.ok(!calls.includes(click));
 });
 
 test('a lost click acknowledgement is inconclusive and the mutation is sent once', async t=>{
   const dir = await workspace(t);
-  const {calls,env} = await appium(t,{find:()=>[{[handleKey]:'open'}],clickFails:true});
-  const {body,exit} = await run(dir,'appium',[tapOpen,expectSaved],env);
+  const {body,exit,calls}=await mobile(dir,[tapOpen,expectSaved],[[open]],{failTool:click});
   assert.equal(exit,4);
   assert.equal(body.failure.code,'TAP_DISPATCH_UNCONFIRMED');
   assert.equal(body.steps[0].tap.outcome,'unconfirmed');
-  assert.equal(calls.filter(path=>path.endsWith('/click')).length,1);
+  assert.equal(calls.filter(name=>name===click).length,1);
 });
 
 test('expect hold observes a second frame and records the achieved interval', async t=>{
   const dir = await workspace(t);
   const step = {...expectSaved,absent:true,timeoutMs:700,holdMs:40};
   for (const lateCard of [true,false]) {
-    let reads = 0;
-    const {env} = await appium(t,{find:()=>++reads > 1 && lateCard ? [{[handleKey]:'saved'}] : []});
-    const {body,exit} = await run(dir,'appium',[step],env);
-    assert.ok(reads>=2);
+    const {body,exit,calls}=await mobile(dir,[step],[[open],lateCard?[saved]:[open]]);
+    assert.ok(calls.filter(name=>name==='mobile_list_elements_on_screen').length>=3);
     if (lateCard) {
       assert.equal(exit,4);
       assert.equal(body.failure.code,'EXPECT_HOLD_UNVERIFIED');
@@ -318,11 +247,10 @@ test('XML keeps reported foreign touch targets for collision checks and rejects 
 
 test('duplicate semantic candidates give an inconclusive verdict without injection',async t=>{
   const dir = await workspace(t);
-  const {calls,env} = await appium(t,{find:()=>[{[handleKey]:'one'},{[handleKey]:'two'}]});
-  const {exit,body} = await run(dir,'appium',[tapOpen,expectSaved],env);
+  const {exit,body,calls}=await mobile(dir,[tapOpen,expectSaved],[[open,open]]);
   assert.equal(exit,4);
   assert.equal(body.failure.code,'TARGET_AMBIGUOUS');
-  assert.ok(!calls.some(path=>path.endsWith('/click')));
+  assert.ok(!calls.some(name=>name===click));
 });
 
 test('unreadable ADB hierarchies produce a journal gap and a readable mismatch can substantiate RED',async t=>{
@@ -393,7 +321,7 @@ test('dispatch time follows baseline reads and is absent when the input is block
   const events=[];
   let stale=false;
   const freshness=createActionFreshness([tapOpen,{...expectSaved,newSinceAction:true}],{
-    find:async()=>{events.push('read');return stale?[{}]:[];}
+    readNodes:async()=>{events.push('read');return stale?[{text:'Saved'}]:[];}
   });
   const dispatch=()=>freshness.dispatch(0,()=>events.push('click'),undefined,time=>{
     assert.ok(Number.isFinite(time));

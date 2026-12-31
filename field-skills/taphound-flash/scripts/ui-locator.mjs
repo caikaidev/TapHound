@@ -1,4 +1,4 @@
-/** Shared deterministic UI locator for Flash (ADB), Mobile MCP and Appium.
+/** Shared deterministic UI locator for Mobile MCP, Android CLI and ADB.
  * One semantic selector + explicit match mode; never choose between ambiguous matches.
  * XML UIAutomator page source only; no browser DOM or visual guesswork.
  */
@@ -29,15 +29,15 @@ function attributes(token) {
   for (const match of token.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) result[match[1]] = decode(match[2] ?? match[3] ?? '');
   return result;
 }
-export function parseUiXml(xml, packageName, {appium=false,includeOtherPackages=false}={}) {
-  if (typeof xml !== 'string' || !(appium ? /<[^!?/][^>]*>/.test(xml) : /<(?:hierarchy|node)\b/.test(xml))) throw Object.assign(new Error('Invalid UI hierarchy XML'), {code:'UI_DUMP_FAILED'});
+export function parseUiXml(xml, packageName, {includeOtherPackages=false}={}) {
+  if (typeof xml !== 'string' || !/<(?:hierarchy|node)\b/.test(xml)) throw Object.assign(new Error('Invalid UI hierarchy XML'), {code:'UI_DUMP_FAILED'});
   const roots = [], stack = [];
   const malformed = () => Object.assign(new Error('Incomplete or unbalanced UI hierarchy'), {code:'UI_DUMP_FAILED'});
   const tokens=xml.matchAll(/<\/?([A-Za-z_][\w.$:-]*)(?=[\s/>])[^>]*>/g);
   let sawRoot = false;
   for (const found of tokens) {
     const [token,tag] = found;
-    if (!appium && tag!=='hierarchy' && tag!=='node') throw malformed();
+    if (tag!=='hierarchy' && tag!=='node') throw malformed();
     if (token.startsWith('</')) {
       if (stack.pop()?.tag !== tag) throw malformed();
       continue;
@@ -180,17 +180,4 @@ export async function dispatchTap(tap, send) {
     });
   }
   return {...tap,outcome:'acknowledged'};
-}
-export function targetXpath(target, packageName) {
-  validateTarget(target);
-  const key = KEYS.find(name => target[name] !== undefined), mode=target.match ?? 'exact';
-  if (mode === 'regex') return null; // XPath 1.0 has no regex; use hierarchy + coordinate actions.
-  const attr = key === 'id' ? 'resource-id' : key === 'desc' ? 'content-desc' : 'text';
-  const literal = value => !value.includes("'") ? `'${value}'` : !value.includes('"') ? `"${value}"` : `concat(${value.split("'").map(x=>`'${x}'`).join(',"\'",')})`;
-  const predicate = value => mode === 'exact' ? `@${attr}=${literal(value)}` : mode === 'prefix' ? `starts-with(@${attr},${literal(value)})` : `contains(@${attr},${literal(value)})`;
-  const raw = target[key];
-  const selector = key === 'id' ? `(${predicate(raw)} or ${predicate(`${packageName}:id/${raw}`)})` : predicate(raw);
-  const visible = "not(ancestor-or-self::*[@displayed='false' or @visible-to-user='false'])";
-  const scope = packageName ? ` and (not(@package) or @package='' or @package=${literal(packageName)})` : '';
-  return `//*[${selector} and ${visible}${scope}]`;
 }

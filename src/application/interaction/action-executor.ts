@@ -1,6 +1,6 @@
 import type { FailureCode } from "../../domain/failure.js";
 import type { JourneyStep } from "../../domain/journey.js";
-import type { Bounds } from "../../domain/layout.js";
+import type { Bounds, LayoutElement } from "../../domain/layout.js";
 import type { AdbPort } from "../../ports/adb.js";
 import type { Point } from "../../domain/geometry.js";
 import type { CommandResult } from "../../ports/process-runner.js";
@@ -80,6 +80,18 @@ function swipePoints(
   };
 }
 
+/** Taps and axis-aligned swipes use half-open Android window bounds. */
+export function touchIsCovered(
+  layout: readonly LayoutElement[],
+  from: Point,
+  to: Point = from
+): boolean {
+  return layout.some(root => root.occludingWindows?.some(bounds => (
+    Math.max(from.x, to.x) >= bounds.left && Math.min(from.x, to.x) < bounds.right
+    && Math.max(from.y, to.y) >= bounds.top && Math.min(from.y, to.y) < bounds.bottom
+  )));
+}
+
 export class ActionExecutor {
   public constructor(
     private readonly adb: AdbPort,
@@ -88,10 +100,15 @@ export class ActionExecutor {
   ) {}
 
   public async execute(
+    layout: readonly LayoutElement[],
     step: JourneyStep,
     target?: ActionTarget,
     signal?: AbortSignal
   ): Promise<ActionExecutionResult> {
+    if ((step.action === "click" || step.action === "longClick")
+      && target && touchIsCovered(layout, target.point)) {
+      return failed("Touch point is covered by another window");
+    }
     let result: CommandResult;
     switch (step.action) {
       case "click":
@@ -128,20 +145,9 @@ export class ActionExecutor {
         if (target.bounds === undefined) {
           return failed("swipe requires target bounds from a scrollable element");
         }
-        const points = swipePoints(
-          target.bounds,
-          step.direction,
-          step.distancePercent
+        return this.swipeBounds(
+          layout, target.bounds, step.direction, step.distancePercent, step.durationMs, signal
         );
-        this.beforeMutation?.();
-        result = await this.adb.swipe(
-          points.from,
-          points.to,
-          step.durationMs,
-          this.deviceSerial,
-          signal
-        );
-        break;
       }
       case "scrollTo":
         return failed("scrollTo is not executed via ActionExecutor");
@@ -159,6 +165,7 @@ export class ActionExecutor {
   }
 
   public async swipeBounds(
+    layout: readonly LayoutElement[],
     bounds: Bounds,
     direction: Extract<JourneyStep, { action: "swipe" }>["direction"],
     distancePercent: number,
@@ -166,6 +173,9 @@ export class ActionExecutor {
     signal?: AbortSignal
   ): Promise<ActionExecutionResult> {
     const points = swipePoints(bounds, direction, distancePercent);
+    if (touchIsCovered(layout, points.from, points.to)) {
+      return failed("Swipe path is covered by another window");
+    }
     this.beforeMutation?.();
     const result = await this.adb.swipe(
       points.from,

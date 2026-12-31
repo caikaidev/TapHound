@@ -243,6 +243,7 @@ export class ExternalStepRunner {
     } else {
       const target = requireExternalTarget(layout, step, dependencies.viewport());
       const action = await dependencies.actionExecutor.execute(
+        layout,
         externalStepToJourneyStep(step),
         target,
         signal
@@ -385,7 +386,7 @@ export interface BridgeRunDependencies {
 }
 
 export interface BridgeRunInput {
-  trigger: { step: JourneyStep; target: ActionTarget };
+  trigger: { layout: readonly LayoutElement[]; step: JourneyStep; target: ActionTarget };
   escapeTimeoutMs: number;
   returnTimeoutMs: number;
   /** Engine policy for the escaped package; a failure stops the bridge. */
@@ -460,6 +461,7 @@ export class BridgeRunner {
 
     const actionStartedAt = clock.now();
     const action = await this.dependencies.actionExecutor.execute(
+      input.trigger.layout,
       input.trigger.step,
       input.trigger.target,
       input.signal

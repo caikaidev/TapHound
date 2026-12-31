@@ -24,7 +24,7 @@
 
 ## 3.24 的实现边界
 
-- Core 与 Field 的 Android CLI 解析器用同一组 [脱敏样本](../test/fixtures/android-cli/) 约束。Core 只接受单一应用窗口，遇到多个应用窗口或其他窗口覆盖应用控件中心时拒绝快照。Field 在保留全窗口诊断与点击冲突检测的同时限定业务定位范围。两套解析器仍各自维护。
+- Core 与 Field 的 Android CLI 解析器用同一组 [脱敏样本](../test/fixtures/android-cli/) 约束。Core 只接受单一应用窗口。Android CLI 适配器 v3 在应用根节点用 `occludingWindows` 记录其他可见窗口的边界。无关控件被遮挡时仍可读屏，点击、长按和滑动会在派发前检查实际触点或路径。多个应用窗口或有内容却缺少边界的其他窗口仍会导致快照失败。Field 在保留全窗口诊断与点击冲突检测的同时限定业务定位范围。两套解析器仍各自维护。
 
 - 新业务路径是 `feedback.mjs run --plan`。Plan v2 和受管脚本共享设备操作。脚本额外使用每次 attempt 私有的 Unix socket。Plan v1、旧 Flash、Appium 路径和 TypeScript Core 仍有独立实现。不要把 Field 变化描述为 Core 已同步。
 - Field 脚本是 Node ESM，运行时脚本已纳入 ESLint，设备模拟测试使用 Node 原生测试框架。仓库 TypeScript 类型检查尚未覆盖全部 Field 运行时。部署不要求全局 CLI 或后台服务。

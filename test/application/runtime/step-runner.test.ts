@@ -669,6 +669,43 @@ describe("StepRunner", () => {
     expect(vi.mocked(test.adb.tap)).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("blocks covered taps despite fallback (generated=%s)", async generated => {
+    const cli = androidCli();
+    vi.mocked(cli.layout).mockResolvedValue([{
+      id: "window", enabled: true, occludingWindows: [{ left: 0, top: 20, right: 100, bottom: 60 }],
+      children: [{
+        id: "search", resourceId: "search", clickable: true, enabled: true,
+        center: { x: 50, y: 25 }, children: []
+      }]
+    }]);
+    const adb = adbPort();
+    vi.mocked(adb.foregroundComponent).mockResolvedValue({
+      packageName: "com.example.app", activity: checkpoint.before
+    });
+    const test = fixture({ adb, androidCli: cli, generatedReplayPolicy: generated });
+    const result = await test.runner.run({
+      ...clickStep(), fallback: { type: "annotatedLabel", label: "#7" }
+    }, 0);
+    expect(result).toMatchObject({ status: "failed", failure: { code: "ACTION_FAILED" } });
+    expect(cli.resolveScreen).not.toHaveBeenCalled();
+    expect(test.adb.tap).not.toHaveBeenCalled();
+  });
+
+  it("refuses an annotated point covered by another window", async () => {
+    const cli = androidCli();
+    vi.mocked(cli.layout).mockResolvedValue([{
+      id: "window", enabled: true, children: [],
+      occludingWindows: [{ left: 0, top: 20, right: 100, bottom: 60 }]
+    }]);
+    const test = fixture({ androidCli: cli });
+    const result = await test.runner.run({
+      ...clickStep(), fallback: { type: "annotatedLabel", label: "#7" }
+    }, 0);
+    expect(result).toMatchObject({ status: "failed", failure: { code: "ACTION_FAILED" } });
+    expect(cli.resolveScreen).toHaveBeenCalledOnce();
+    expect(test.adb.tap).not.toHaveBeenCalled();
+  });
+
   it("uses explicit annotated-label fallback and records evidence", async () => {
     const cli = androidCli();
     vi.mocked(cli.layout).mockResolvedValue([]);
@@ -2162,6 +2199,25 @@ describe("StepRunner wait until", () => {
         message: "two elements match the anchor"
       }
     });
+  });
+
+  it("does not tap or type when another window covers the input anchor", async () => {
+    const cli = androidCli();
+    vi.mocked(cli.layout).mockResolvedValue([{
+      id: "window", enabled: true, children: [],
+      occludingWindows: [{ left: 0, top: 20, right: 100, bottom: 60 }]
+    }]);
+    const test = fixture({
+      androidCli: cli, adb: mainActivityAdb(),
+      anchorResolver: { resolve: () => Promise.resolve({ status: "found", point: { x: 50, y: 25 } }) }
+    });
+    const result = await test.runner.run({
+      action: "inputText", anchor: "demo.search.input", text: "hello",
+      activity: { before: "com.example.app.MainActivity", after: "com.example.app.MainActivity" }
+    }, 0);
+    expect(result).toMatchObject({ status: "failed", failure: { code: "ACTION_FAILED" } });
+    expect(test.adb.tap).not.toHaveBeenCalled();
+    expect(test.adb.inputText).not.toHaveBeenCalled();
   });
 
   it("focuses an inputText anchor before typing and reports matchedBy anchor", async () => {

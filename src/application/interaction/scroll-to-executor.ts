@@ -348,6 +348,7 @@ export class ScrollToExecutor {
       }
       swipedFingerprint = scrollFingerprint(container.element);
       const swipe = await this.options.actionExecutor.swipeBounds(
+        layout,
         container.element.bounds,
         step.direction,
         step.distancePercent,

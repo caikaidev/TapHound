@@ -1,5 +1,6 @@
 import {
   LayoutPointSchema,
+  type Bounds,
   type LayoutElement,
   type LayoutPoint
 } from "../../domain/layout.js";
@@ -189,39 +190,22 @@ function parseElement(
   };
 }
 
-// Core snapshots have no separate hit-test layer. Reject the frame if an
-// excluded window covers an app control's center instead of silently dropping
-// the competing window and making the underlying control actionable.
-function checkWindowOverlap(
-  app: LayoutElement,
-  windows: readonly LayoutElement[]
-): void {
-  const point = app.center;
-  if (point && (app.resourceId || app.text || app.contentDescription || app.clickable || app.longClickable)) {
-    for (const { bounds } of windows) {
-      if (bounds && point.x >= bounds.left && point.x < bounds.right
-        && point.y >= bounds.top && point.y < bounds.bottom) {
-        throw new Error("Android application control overlaps another window");
-      }
-    }
-  }
-  for (const child of app.children) checkWindowOverlap(child, windows);
-}
-
 export function parseLayout(stdout: string): readonly LayoutElement[] {
   const parsed = parseJson(stdout, "Layout");
   try {
     const roots = (Array.isArray(parsed) ? parsed : [parsed]).map(asRecord);
     // CLI 1.1 also returns system controls owned by the launcher package.
     // Core has no window selector. Never guess which application is on top.
-    const windowed = roots.some(root => "content" in root || "window-title" in root);
+    const windowed = roots.some(root => "content" in root || "window-title" in root
+      || root.type === "APPLICATION" || root.type === "SYSTEM" || root.type === "INPUT_METHOD");
     if (!windowed) {
       return roots.flatMap((root, index) => {
         const normalized = parseElement(root, String(index));
         return normalized ? [normalized] : [];
       });
     }
-    if (roots.some(root => typeof root.type !== "string" || !Array.isArray(root.content))) {
+    if (roots.some(root => typeof root.type !== "string"
+      || (root.content !== undefined && !Array.isArray(root.content)))) {
       throw new Error("Invalid Android window");
     }
     const applications = roots.filter(root => root.type === "APPLICATION");
@@ -232,7 +216,7 @@ export function parseLayout(stdout: string): readonly LayoutElement[] {
     if (!pkg) throw new Error("Missing Android window package");
     const normalized = parseElement(app, String(roots.indexOf(app)), pkg);
     if (!normalized || normalized.children.length === 0) return [];
-    const otherWindows: LayoutElement[] = [];
+    const occludingWindows: Bounds[] = [];
     for (const root of roots) {
       if (root === app) continue;
       const window = parseElement(root, "other");
@@ -240,9 +224,11 @@ export function parseLayout(stdout: string): readonly LayoutElement[] {
       if (!window.bounds && window.children.length) {
         throw new Error("Unknown Android window bounds");
       }
-      otherWindows.push(window);
+      if (window.bounds) occludingWindows.push(window.bounds);
     }
-    if (otherWindows.length) checkWindowOverlap(normalized, otherWindows);
+    // Keep the application observable even when an IME covers part of it.
+    // The action layer checks the actual dispatch point, after clipping.
+    if (occludingWindows.length) normalized.occludingWindows = occludingWindows;
     return [normalized];
   } catch (error) {
     throw new Error("Invalid Android Layout structure", { cause: error });

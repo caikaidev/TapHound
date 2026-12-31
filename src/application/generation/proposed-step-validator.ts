@@ -87,7 +87,7 @@ function requireElementTouch(
     proposal.locator,
     undefined
   );
-  if (capable.status === "found") {
+  if (capable.status === "found" || capable.covered === true) {
     rejectCapability(
       `${proposal.action} target already reports its capability; omit touchPolicy`
     );

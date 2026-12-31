@@ -130,6 +130,8 @@ export const LocatorSchema: z.ZodType<Locator> = z.lazy(
 export interface LayoutElement {
   id: string;
   windowId?: string | undefined;
+  /** On a window root, screen regions belonging to other visible windows. */
+  occludingWindows?: Bounds[] | undefined;
   resourceId?: string | undefined;
   text?: string | undefined;
   contentDescription?: string | undefined;
@@ -148,6 +150,7 @@ export const LayoutElementSchema: z.ZodType<LayoutElement> = z.lazy(
   () => z.strictObject({
     id: z.string().min(1),
     windowId: z.string().min(1).optional(),
+    occludingWindows: z.array(BoundsSchema).min(1).optional(),
     resourceId: z.string().min(1).optional(),
     text: z.string().optional(),
     contentDescription: z.string().optional(),

@@ -27,7 +27,7 @@ import type { LogcatCollector } from "../collector/logcat-collector.js";
 import { captureLogcatEvent } from "../collector/logcat-event.js";
 import { bindingName } from "../../domain/binding-reference.js";
 import type { LogcatEventWindow } from "../../domain/logcat-event.js";
-import { ActionExecutor, type ActionTarget } from "../interaction/action-executor.js";
+import { ActionExecutor, touchIsCovered, type ActionTarget } from "../interaction/action-executor.js";
 import { FallbackResolver } from "../interaction/fallback-resolver.js";
 import { ScrollToExecutor } from "../interaction/scroll-to-executor.js";
 import {
@@ -624,6 +624,7 @@ export class StepRunner {
         deviceSerial: this.options.deviceSerial
       }).run({
         trigger: {
+          layout,
           step: {
             action: "click",
             locator: step.triggerLocator,
@@ -959,7 +960,7 @@ export class StepRunner {
               : { anchor: { status: anchorFallback.status, ...(anchorFallback.message === undefined ? {} : { message: anchorFallback.message }) } })
           };
         } else {
-          if (resolution.evidenceMismatch === true) {
+          if (resolution.evidenceMismatch === true || resolution.covered === true) {
             report.locator = {
               status: "failed",
               requested: step.locator,
@@ -1070,6 +1071,9 @@ export class StepRunner {
             `Knowledge anchor ${step.anchor} resolved to an element without bounds`
           );
         }
+        if (touchIsCovered(layout, anchorResolution.point)) {
+          return fail("ACTION_FAILED", "Input anchor is covered by another window");
+        }
         this.advanceDeviceEpoch();
         const tapped = await this.options.adb.tap(
           anchorResolution.point,
@@ -1125,7 +1129,7 @@ export class StepRunner {
           return fail("ACTIVITY_BEFORE_MISMATCH", errorMessage(error));
         }
       }
-      const action = await this.actionExecutor.execute(step, target, signal);
+      const action = await this.actionExecutor.execute(layout, step, target, signal);
       if (action.status === "failed") {
         return fail(action.code, action.message);
       }

@@ -6,6 +6,7 @@ import {mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {parseArgs,isDeepStrictEqual} from 'node:util';
 import {digest,readFeedback,requireEvidence} from './feedback-archive.mjs';
+import {reason,stepSummary} from '../field-skills/taphound-flash/scripts/feedback-diagnostics.mjs';
 import {timingReport} from '../field-skills/taphound-flash/scripts/timing.mjs';
 import {evidenceStatus} from '../field-skills/taphound-flash/scripts/feedback-pack-policy.mjs';
 import {coverageProjection,missingLinks} from '../field-skills/taphound-flash/scripts/feedback-projections.mjs';
@@ -14,16 +15,6 @@ const allowed=(value,list,fallback=null)=>list.includes(value)?value:fallback;
 const number=value=>Number.isSafeInteger(value)&&value>=0?value:null;
 const drivers=['mobile-mcp','android-cli','adb','appium'];
 const backend=value=>allowed(value,drivers);
-const actions=['tap','tap-if-present','tapIfPresent','long-press','longPress','type','back','swipe','dump','windows',
-  'wait','expect','waitAll','wait-all','expectActivity','assert-absent','exists'];
-const reasons=['APK_IDENTITY_REQUIRED','APP_CRASHED','APP_NOT_INSTALLED','APP_NOT_RUNNING','UI_STEP_FAILED','UI_PREFLIGHT_FAILED',
-  'NO_BACKEND','MCP_BENCHMARK_INELIGIBLE','UI_PROBE_FAILED','MCP_DEVICE_UNAVAILABLE','MCP_DISCONNECTED','MCP_ERROR',
-  'MCP_TIMEOUT','ENOENT','ETIMEDOUT','EACCES','DEVICE_CONFLICT','ADB_FAILED','ADB_MISSING','ADB_UNAVAILABLE',
-  'UI_OBSERVATION_UNAVAILABLE','TARGET_NOT_FOUND','TARGET_AMBIGUOUS','EXPECT_FAILED','EXPECT_HOLD_UNVERIFIED',
-  'CRASH_CHECK_UNAVAILABLE','INPUT_DISPATCH_UNCONFIRMED','ACTIVITY_MISMATCH','LOGCAT_UNAVAILABLE','LOG_CHAIN_MISMATCH',
-  'LOG_EVIDENCE_INSUFFICIENT','ASSERTION_FAILURE','SCRIPT_ERROR','BUILD_ERROR','ENVIRONMENT_ERROR','ASYNC_NOT_COMPLETED',
-  'INFRA_ERROR','INCONCLUSIVE','UNDETERMINED_FAILURE','DEVICE_GUARD_ERROR','TEST_RUNNER_FAILURE','LOGCAT_EVIDENCE_UNAVAILABLE'];
-const reason=value=>allowed(value,reasons,'OTHER');
 function counts(values){
   const result={};
   for(const key of values)result[key]=(result[key]??0)+1;
@@ -55,9 +46,7 @@ function stepsFor(archive,run){
   const retained=archive.records.has(path);
   const steps=retained?archive.lines(path):run.ui?.slowSteps??[];
   if(retained&&run.ui)requireEvidence(steps.length===run.ui.steps,'UI step count mismatch');
-  return steps.map(step=>({attempt:run.name,source:retained?'log':'summary',index:number(step.index),action:allowed(step.action,actions,'other'),
-    durationMs:number(step.durationMs),readMs:number(step.readMs),reads:number(step.reads),
-    inputMs:number(step.inputMs),parseMs:number(step.parseMs),locateMs:number(step.locateMs),error:step.error?reason(step.error):null}));
+  return steps.map(step=>({attempt:run.name,source:retained?'log':'summary',...stepSummary(step)}));
 }
 
 async function analyze(files,seen,id,receipt){
@@ -72,19 +61,21 @@ async function analyze(files,seen,id,receipt){
   const timing=timingReport(manifest,runs,events);
   const metrics=json('metrics.json');
   requireEvidence(metrics.attemptCount===runs.length&&metrics.totalDurationMs===timing.totalMs,'Inconsistent case metrics');
-  if(records.has('timing.json')||revision==='3.26'){
+  const [major,minor]=revision.split('.').map(Number);
+  const timingRequired=major>3||(major===3&&minor>=26);
+  const evidence=evidenceStatus(runs,{included:pack.included.map(path=>({path})),omitted:pack.omitted},timing);
+  requireEvidence(!timingRequired||records.has('timing.json'),'Missing mandatory timing.json');
+  if(records.has('timing.json')){
     requireEvidence(isDeepStrictEqual(json('timing.json'),JSON.parse(JSON.stringify(timing)))&&
       isDeepStrictEqual(timing.phaseMs,metrics.attemptPhaseMs)&&metrics.timedAttemptCount===timing.attempts.length,
       'Inconsistent archived timing');
+    for(const [key,value] of Object.entries(evidence))requireEvidence(isDeepStrictEqual(pack[key],value),'Inconsistent retention flags');
   }
   // Only expose known categories. A custom tool may have supplied its own error code.
   delete timing.gateFailures.byCode;
-  const evidence=evidenceStatus(runs,{included:pack.included.map(path=>({path})),omitted:pack.omitted},timing);
-  if(records.has('timing.json')){
-    for(const [key,value] of Object.entries(evidence))requireEvidence(isDeepStrictEqual(pack[key],value),'Inconsistent retention flags');
-  }
   const coverage=json('coverage.json');
-  const oracle=manifest.final.evidenceSnapshot.oracleSha256;
+  const snapshot=manifest.final.evidenceSnapshot;
+  const oracle=snapshot.oracleSha256;
   const review=oracle?json('oracle/plan.json'):null;
   if(oracle)requireEvidence(oracle===digest(records.get('oracle/plan.json')),'Oracle digest mismatch');
   const projected=coverageProjection(review,oracle,events);
@@ -97,9 +88,9 @@ async function analyze(files,seen,id,receipt){
     if(index.gates[gate])requireEvidence(isDeepStrictEqual(index.gates[gate],json('gates/'+gate+'.json')));
     gates[gate]=allowed(index.gates[gate]?.status,['PASS','FAIL','NOT_APPLICABLE','INCONCLUSIVE','BLOCKED'],'NOT_RUN');
     const actual=index.gates[gate];
-    const snapshot=actual?{status:actual.status,impactSha256:actual.impactSha256,oracleSha256:actual.oracleSha256??null,
+    const gateSnapshot=actual?{status:actual.status,impactSha256:actual.impactSha256,oracleSha256:actual.oracleSha256??null,
       codeFingerprint:actual.codeFingerprint}:null;
-    requireEvidence(isDeepStrictEqual(snapshot,manifest.final.evidenceSnapshot.gates[gate]),'Inconsistent gate snapshot');
+    requireEvidence(isDeepStrictEqual(gateSnapshot,snapshot.gates[gate]),'Inconsistent gate snapshot');
   }
   const success=status==='PASS'||status==='FIXED';
   if(success){
@@ -112,7 +103,7 @@ async function analyze(files,seen,id,receipt){
       requireEvidence(run?.status==='passed'&&run.oracleReview?.sha256===oracle,'Inconsistent assertion attempt');
     }
     if(status==='FIXED'){
-      const {red,green}=manifest.final.evidenceSnapshot.reproduction;
+      const {red,green}=snapshot.reproduction;
       requireEvidence(byId.get(red)?.status==='failed'&&byId.get(green)?.status==='passed'&&
         events.some(e=>e.type==='reproduction-confirmed'&&e.attempt===red),'Inconsistent RED/GREEN evidence');
     }
@@ -121,7 +112,7 @@ async function analyze(files,seen,id,receipt){
     linked:!missing.includes(e.id),strength:allowed(e.assertions.at(-1)?.strength,['direct','composite','proxy'])}));
   const failures=runs.filter(r=>r.status!=='passed').map(r=>({id:r.name,
     status:allowed(r.status,['failed','inconclusive','error','interrupted'],'unknown'),
-    domain:allowed(r.failureDomain,['execution','infrastructure','product','verification','environment','test-script','test-assertion','build','test-runner'],'unknown'),
+    domain:allowed(r.failureDomain,['execution','infrastructure','product','verification','environment','test-script','test-assertion','build','test-runner','undetermined'],'unknown'),
     code:reason(r.failureCode??r.classification),step:number(r.failure?.stepIndex)}));
   const sessions=runs.filter(r=>r.ui||r.probes?.length).map(summarizeBackend);
   const driversUsed=[...new Set(sessions.map(s=>s.selected).filter(Boolean))];
@@ -200,7 +191,7 @@ function markdown(cases,groups,backends){
     for(const f of c.failures)lines.push('- Attempt '+f.id+' · '+f.status+' · '+f.domain+' · '+f.code);
     for(const s of c.sessions.filter(s=>s.probes.length))lines.push('- Attempt '+s.id+' · '+(s.selected??'no selection')+' · probes '+s.probes.map(p=>p.backend+' '+p.code).join(', '));
     const slow=c.steps.toSorted((a,b)=>b.durationMs-a.durationMs).slice(0,3);
-    for(const step of slow)lines.push('- Slow step '+step.attempt+'/'+step.index+' · '+step.action+' · '+step.durationMs+' ms');
+    for(const step of slow)lines.push('- Slow step '+step.attempt+'/'+step.index+' · '+step.action+' · '+step.durationMs+' ms'+(step.error?' · '+step.error:''));
   }
   return lines.join('\n')+'\n';
 }

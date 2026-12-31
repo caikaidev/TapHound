@@ -92,3 +92,90 @@ test('budget omissions mark missing step diagnostics separately from verdict evi
   assert.equal(result.diagnosticEvidenceStatus,'partial');
   assert.deepEqual(result.missingSteps,['001']);
 });
+
+async function sealedCase(t){
+  const {cwd,start,finish,analyze}=await fixture(t);
+  start('case');
+  finish('case');
+  const dir=join(cwd,'case');
+  const load=async name=>JSON.parse(await readFile(join(dir,name)));
+  const save=(name,value)=>writeFile(join(dir,name),JSON.stringify(value));
+  const pack=await load('zip-manifest.json');
+  async function repack(out){
+    await save('zip-manifest.json',pack);
+    await writeArchive(join(cwd,'modified.zip'),[...pack.included,'zip-manifest.json','zip-omissions.txt'],name=>join(dir,name));
+    return analyze('--out',out,'modified.zip');
+  }
+  return {load,save,pack,repack};
+}
+
+test('timing is mandatory from revision 3.26 onward even if removed from the file list',async t=>{
+  const {load,save,pack,repack}=await sealedCase(t);
+  const runtime=await load('runtime-context.json');
+  await save('runtime-context.json',{...runtime,feedbackRevision:'3.27'});
+  const previous=pack.performanceEvidenceStatus;
+  delete pack.performanceEvidenceStatus;
+  assert.match((await repack('missing-retention')).stderr,/retention/);
+  pack.performanceEvidenceStatus=previous;
+  pack.included=pack.included.filter(p=>p!=='timing.json');
+  for(const revision of ['3.24','3.25','3.26','3.27','3.100','4.0']){
+    await save('runtime-context.json',{...runtime,feedbackRevision:revision});
+    const result=await repack(revision);
+    if(['3.24','3.25'].includes(revision))assert.equal(result.status,0,result.stderr);
+    else{
+      assert.equal(result.status,1,revision);
+      assert.match(result.stderr,/timing/i);
+    }
+  }
+});
+
+test('invalid snapshot, gates or reproduction produce controlled evidence errors',async t=>{
+  const {load,save,repack}=await sealedCase(t);
+  const manifest=await load('manifest.json'),index=await load('index.json');
+  const snapshot=manifest.final.evidenceSnapshot;
+  for(const [name,value] of Object.entries({snapshot:null,gates:{...snapshot,gates:null},reproduction:{...snapshot,reproduction:null}})){
+    const final={...manifest.final,evidenceSnapshot:value};
+    await save('manifest.json',{...manifest,final});
+    await save('index.json',{...index,final});
+    const result=await repack(name);
+    assert.equal(result.status,1);
+    assert.match(result.stderr,/evidence snapshot|gate snapshot|reproduction/i);
+    assert.doesNotMatch(result.stderr,/Cannot read|Cannot destructure|TypeError/);
+  }
+});
+
+test('launch failures skip only preflight timing, never the capture check',()=>{
+  const run={name:'001',deviceEvidence:'runner-managed',failure:{code:'APP_NOT_INSTALLED',stepIndex:null},
+    uiPreflightStarted:false,timingsMs:{appLaunch:5,deviceCapture:0}};
+  const check=patch=>evidenceStatus([{...run,...patch}],{included:[],omitted:[]},{unmeasured:[]}).missingCapture;
+  assert.deepEqual(check({}),[]);
+  assert.deepEqual(check({uiPreflightStarted:true}),['001']);
+  assert.deepEqual(check({timingsMs:{appLaunch:5}}),['001']);
+  assert.deepEqual(check({ui:{backend:'adb'}}),['001']);
+  assert.deepEqual(check({uiPreflightStarted:true,timingsMs:{uiPreflight:0,deviceCapture:0}}),[]);
+});
+
+test('offline failure projection preserves undetermined failures and known UI codes only',async t=>{
+  const {cwd,start,finish,analyze}=await fixture(t);
+  start('case');
+  const failed=spawnSync(process.execPath,[journal,'exec','--dir','case','--',process.execPath,'-e','process.exit(1)'],{cwd,encoding:'utf8'});
+  assert.equal(failed.status,1,failed.stderr);
+  finish('case');
+  const dir=join(cwd,'case');
+  const path=join(dir,'attempts/001/attempt.json');
+  const run=JSON.parse(await readFile(path));
+  assert.equal(run.failureDomain,'undetermined');
+  const known=['STALE_EXPECTATION','FRESHNESS_UNVERIFIED','TAP_POINT_AMBIGUOUS','NOT_CLICKABLE','TARGET_DISABLED',
+    'TARGET_UNAVAILABLE','TAP_DISPATCH_UNCONFIRMED','UI_DUMP_FAILED','UI_BUSY','UI_COMMAND_FAILED','ACTIVITY_UNAVAILABLE',
+    'EVIDENCE_MISSING','CAPABILITY_MISSING','POSITIVE_LOG_EVIDENCE_MISSING','LOG_ORACLE_NOT_DEFINED','MCP_TOOL_FAILED','MCP_CLOSED'];
+  run.probes=[...known,'PRIVATE_CODE'].map(code=>({backend:'mobile-mcp',code}));
+  await writeFile(path,JSON.stringify(run));
+  const {included}=JSON.parse(await readFile(join(dir,'zip-manifest.json')));
+  await writeArchive(join(cwd,'test.zip'),[...included,'zip-manifest.json','zip-omissions.txt'],name=>join(dir,name));
+  const result=analyze('test.zip');
+  assert.equal(result.status,0,result.stderr);
+  const load=async file=>JSON.parse(await readFile(join(cwd,'analysis',file)));
+  assert.equal((await load('failures.json'))[0].failures[0].domain,'undetermined');
+  const {probes}=(await load('backend.json'))[0].sessions[0];
+  assert.deepEqual(probes.map(p=>p.code),[...known,'OTHER']);
+});

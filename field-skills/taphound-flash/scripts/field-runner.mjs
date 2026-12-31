@@ -294,6 +294,7 @@ async function runUi(runner, opts, plan, probed) {
     schemaVersion: 1, status, backend: runner.kind,
     device: runner.device, startedAt, finishedAt: new Date().toISOString(),
     plan: opts.planPath, probes: probed, steps, evidence, timingsMs, ui:runner.stats,
+    uiPreflightStarted:runner.uiPreflightStarted,
     ...(failure ? { failure } : (!evidence.screenshot ? { failure: { stepIndex: null, code: 'EVIDENCE_MISSING', message: evidence.screenshotError || 'Screenshot capture unavailable' } } : {}))
   };
 }
@@ -357,6 +358,7 @@ async function main() {
       ? await runAdb(opts,plan,probed,runner.device)
       : await runUi(runner,opts,plan,probed);
     if (observer !== undefined) {
+      const logStart = performance.now();
       const now = Date.now();
       const uiFinishedAt = Math.min(result.steps.at(-1)?.finishedAtMs ?? now, now);
       const deadlines = plan.logChecks.map(check => logCheckDeadline(check, result.steps, uiFinishedAt) ?? 0);
@@ -364,7 +366,7 @@ async function main() {
       const logEvidence = await observer.finish(opts.out);
       const assessment = evaluateLogChecks(plan.logChecks, result.steps, observer, uiFinishedAt);
       observer = undefined;
-      (result.timingsMs??={}).logChecks=Date.now()-now;
+      (result.timingsMs??={}).logChecks=Math.round(performance.now()-logStart);
       result.logcat = { ...logEvidence, ...assessment };
       if (result.status === 'passed') {
         if (assessment.status === 'passed' && plan.verificationMode === 'full'

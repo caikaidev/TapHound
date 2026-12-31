@@ -20,7 +20,7 @@ node scripts/analyze-feedback.mjs --out split --parts "$FB"/feedback.part-*.zip
 node scripts/analyze-feedback.mjs --out comparison "$A/feedback.zip" "$B/feedback.zip"
 ```
 
-`--parts` 将所有输入视为一个案例。可配合同一份回执检查每个分片的大小和摘要。多案例对照按参数顺序分配案例编号，避免将项目目录写入报告。分析器检查归档结构与 CRC、文件清单、时间线摘要、终态、门禁、关联证据摘要与断言投影。未封存、缺分片、同一 runId 重复、记录不一致时返回非零退出码。检查只能验证内部一致性。证据采集者和回执的可信性仍需单独确认。
+`--parts` 将所有输入视为一个案例。可配合同一份回执检查每个分片的大小和摘要。多案例对照按参数顺序分配案例编号，避免将项目目录写入报告。分析器检查归档结构与 CRC、文件清单、时间线摘要、终态、门禁、关联证据摘要与断言投影。未封存、缺分片、同一 runId 重复、记录不一致时返回非零退出码。检查只能验证内部一致性。证据采集者和回执的可信性仍需单独确认。反馈版本从 3.26 起必须包含 `timing.json` 和完整性标记。分析器按主、次版本数值比较。历史 3.24 和 3.25 包可从原始记录重算已有指标。
 
 | 输出 | 首先检查 |
 |---|---|
@@ -35,8 +35,8 @@ node scripts/analyze-feedback.mjs --out comparison "$A/feedback.zip" "$B/feedbac
 
 ## 判读规则
 
-- 先检查 `verdictEvidenceStatus`、`performanceEvidenceStatus` 和 `diagnosticEvidenceStatus`。诊断部分缺失可能来自默认省略的原始日志。大包缺少 UI 步骤时优先使用各次尝试保留的三条慢步骤摘要，避免用摘要推算完整分布。
-- `totalMs` 从建案到判定。分配 attempt 即开始计时，含预检失败。阶段累计值、读取、解析、定位、输入、断言等待及采证存在包含关系。不要相加。未测量的时间显示为空或缺省。只有回执匹配才报告导出耗时。
+- 先检查 `verdictEvidenceStatus`、`performanceEvidenceStatus` 和 `diagnosticEvidenceStatus`。诊断部分缺失可能来自默认省略的原始日志。步骤日志超出归档预算时，每次尝试最多保留三条慢步骤摘要，含动作、错误码、读取和可用的输入、解析及定位耗时。报告标为 `source: summary`，避免用摘要推算完整分布。运行时明确记录的 `undetermined` 表示归因未定，未知来源的失败域显示为 `unknown`。
+- `totalMs` 从建案到判定。分配 attempt 即开始计时，含预检失败。阶段累计值、读取、解析、定位、输入、断言等待及采证存在包含关系。不要相加。未测量的时间显示为空或缺省。只有回执匹配才报告导出耗时。Plan v2 在启动失败且 `uiPreflightStarted` 为 false 时不要求预检耗时，仍检查采证计时。Logcat 的耗时使用单调时钟，事件窗口继续使用系统时间。
 - `outsideMs` 包含各次尝试之间及首尾间隔。已标记的工作只统计与间隔相交的时段，重叠区间只扣一次。剩余 `unattributedMs` 可能包含等待、中断和未计时尝试。不能推断为模型思考时间。
 - 选择率按选中次数除以探测次数计算。已选后端的 attempt 通过率还受应用行为和断言影响。切换过后端的案例单列为 mixed。多个组的后端总表仅用于诊断，性能比较请分别按版本、环境、阶段和场景控制样本。
 - 任务成功中位数只纳入 PASS 或 FIXED。全样本中位数用于检查采集分布。失败早退、故意以 INCONCLUSIVE 封存的 Demo 和缺少宿主记录的 journal 都不能证明端到端提速。每组保留失败样本，区分首次与热运行，按 [交接页](roadmap.md) 的相同覆盖标准再判断收益。

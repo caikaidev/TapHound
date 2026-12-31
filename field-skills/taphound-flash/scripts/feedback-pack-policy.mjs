@@ -20,8 +20,14 @@ export function archivePriority(path) {
 export function evidenceStatus(runs,policy,timing){
   const included=new Set(policy.included.map(e=>normalized(e.path)));
   const missingSteps=runs.filter(r=>r.ui?.steps>0&&!included.has('attempts/'+r.name+'/evidence/ui-steps.jsonl')).map(r=>r.name);
-  const missingCapture=runs.filter(r=>(r.ui?.backend||r.deviceEvidence==='runner-managed')&&
-    (!Number.isFinite(r.timingsMs?.uiPreflight)||!Number.isFinite(r.timingsMs?.deviceCapture))).map(r=>r.name);
+  const missingCapture=runs.filter(r=>{
+    if(!r.ui?.backend&&r.deviceEvidence!=='runner-managed')return false;
+    // A launch failure still goes through runner evidence capture, but has no UI probe.
+    const failedBeforeProbe=r.uiPreflightStarted===false&&!r.ui&&r.failure?.stepIndex===null&&
+      Number.isFinite(r.timingsMs?.appLaunch);
+    return !Number.isFinite(r.timingsMs?.deviceCapture)||
+      (!failedBeforeProbe&&!Number.isFinite(r.timingsMs?.uiPreflight));
+  }).map(r=>r.name);
   const missingDiagnostics=policy.omitted.some(e=>/^attempts\/|^attachments\//.test(normalized(e.path)));
   return {
     performanceEvidenceStatus:timing.unmeasured.length||missingSteps.length||missingCapture.length?'partial':'complete',

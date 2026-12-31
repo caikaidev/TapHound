@@ -83,8 +83,10 @@ export async function openPlanSession(plan,opts,serial,activity){
   const readActivity=(ms,signal)=>activity(serial,pkg,ms,signal);
   const launch={},probed=[];
   let reader,session,failedSelection;
+  let uiPreflightStarted=false;
   const timingsMs={};
   async function connect(){
+    uiPreflightStarted=true;
     const start=performance.now();
     try { reader=await chooseReader(serial,kind,undefined,pkg); }
     catch(error){
@@ -101,6 +103,7 @@ export async function openPlanSession(plan,opts,serial,activity){
     device:serial, crashSerial:serial, launch,
     get kind(){return reader?.kind??kind;},
     timingsMs,
+    get uiPreflightStarted(){return uiPreflightStarted;},
     get stats(){
       const stats=session?.stats??failedSelection;
       return stats&&{...stats,requestedBackend:opts.backend,capabilityPin:kind!==opts.backend};

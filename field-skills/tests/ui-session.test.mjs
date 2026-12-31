@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile,readFile,copyFile,chmod} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,readFile,copyFile,chmod,truncate} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
@@ -336,6 +336,7 @@ test('Plan v2 runs an office workflow in one MCP session with fresh evidence',as
   const report=JSON.parse(await read(dir+'field-result.json'));
   for(const key of ['appLaunch','uiPreflight','deviceCapture','screenshot','compression','hierarchy','crashLog','input','locate'])
     assert.ok(report.timingsMs[key]>=0,key);
+  assert.equal(report.uiPreflightStarted,true);
   assert.ok(report.ui.connectMs>=0);
   assert.equal(report.ui.candidates[0].selected,true);
   assert.equal(report.steps[0].observation.skipped,true);
@@ -525,6 +526,7 @@ test('Plan v2 Logcat cannot count a skipped tap even when the next swipe emits t
   ctx.env.FAKE_LOG_ON_SWIPE='1';
   const r=await runPlan(ctx);
   assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+  assert.ok(Number.isSafeInteger(r.timingsMs.logChecks)&&r.timingsMs.logChecks>=0);
   assert.deepEqual(r.logcat.checks.map(c=>c.status),['notRun','passed']);
   assert.equal(r.logcat.checks[1].windowStartMs,r.steps[1].dispatchedAtMs);
 });
@@ -601,6 +603,8 @@ test('Plan v2 startup distinguishes observed process death from an unavailable c
   assert.equal(attempt.exitCode,1,JSON.stringify(attempt));
   const evidence='attempts/001/evidence/field-result.json';
   const crash=JSON.parse(await ctx.read('journal/'+evidence));
+  assert.equal(crash.uiPreflightStarted,false);
+  assert.equal(JSON.parse(await ctx.read('journal/attempts/001/attempt.json')).uiPreflightStarted,false);
   assert.equal(crash.failure.stepIndex,null);
   assert.equal(crash.failure.code,'APP_CRASHED');
   assert.equal(crash.status,'failed');
@@ -861,4 +865,32 @@ test('offline backend totals separate advisory warnings, failed probes, fallback
   assert.equal(mobile.selectionRate,0.5);
   assert.equal(mobile.attemptPassRate,1);
   assert.doesNotMatch(await ctx.read('analysis/backend.json'),/private|Hello|FAKE123|dev.taphound.demo|missing/);
+});
+
+test('over-budget UI logs retain safe slow actions, failures and sub-timings in offline reports',async t=>{
+  const ctx=await setup(t);
+  await writeFile(ctx.path('android'),(await ctx.read('android')).replace('CLICKABLE','FOCUSABLE'));
+  const run=await ctx.exec('android-cli','th-ui tap --id title || true; th-ui back');
+  const tap=run.ui.slowSteps.find(s=>s.index===0);
+  assert.equal(tap.action,'tap');
+  assert.equal(tap.error,'NOT_CLICKABLE');
+  assert.ok(tap.parseMs>=0&&tap.locateMs>=0);
+  assert.ok(run.ui.slowSteps.find(s=>s.index===1).inputMs>=0);
+  await truncate(ctx.path('journal/attempts/001/evidence/ui-steps.jsonl'),33*1024*1024);
+  await ctx.journal('finish','--status','INCONCLUSIVE','--summary','private');
+  const cli=join(import.meta.dirname,'../../scripts/analyze-feedback.mjs');
+  await invoke(process.execPath,[cli,'--out',ctx.path('analysis'),ctx.path('journal/feedback.zip')]);
+  const [row]=JSON.parse(await ctx.read('analysis/timing.json'));
+  assert.deepEqual(row.steps.find(s=>s.index===0),{attempt:'001',source:'summary',...tap});
+  assert.match(await ctx.read('analysis/report.md'),/001\/0 · tap .*NOT_CLICKABLE/);
+});
+
+test('slow step summaries never copy unknown command or error text',async t=>{
+  const {deviceSession}=await import('../taphound-flash/scripts/device-session.mjs');
+  const ctx=await setup(t);
+  const session=deviceSession({kind:'adb'},'dev.taphound.demo',ctx.path('.'));
+  await assert.rejects(session.record('PRIVATE_COMMAND',()=>{throw Object.assign(Error('PRIVATE_MESSAGE'),{code:'PRIVATE_CODE'});}));
+  assert.equal(session.stats.slowSteps[0].action,'other');
+  assert.equal(session.stats.slowSteps[0].error,'OTHER');
+  assert.doesNotMatch(JSON.stringify(session.stats.slowSteps),/PRIVATE/);
 });

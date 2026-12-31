@@ -2,6 +2,7 @@
 import {appendFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
+import {stepSummary} from './feedback-diagnostics.mjs';
 import {adb} from './ui-backends.mjs';
 import {hasAppContent,coordinateMatches,coordinateTap,validateTarget,dispatchTap} from './ui-locator.mjs';
 import {observeUi,readBeforeDeadline,waitForTarget} from './ui-observation.mjs';
@@ -170,7 +171,7 @@ export function deviceSession(reader,pkg,evidenceDir){
           stats.timingsMs[key]=(stats.timingsMs[key]??0)+step[field];
         }
         // Retain bounded hot spots even when the raw step log exceeds the ZIP budget.
-        stats.slowSteps.push({index:step.index,durationMs:step.durationMs,reads:step.reads,readMs:step.readMs});
+        stats.slowSteps.push(stepSummary(step));
         stats.slowSteps.sort((a,b)=>b.durationMs-a.durationMs);
         if(stats.slowSteps.length>3)stats.slowSteps.pop();
         stats.reads+=step.reads;

@@ -26,7 +26,7 @@ gh pr checks
 | [PR #29](https://github.com/caikaidev/TapHound/pull/29) 已合并，最终分支提交 `dac2941`，合并提交 `00f3ffb`，Field 3.23 | Plan v2、共享设备操作、可选点击、同屏断言、中文输入选择、按断言标记回归、前台重试和日志派发窗口。[PR 最终检查](https://github.com/caikaidev/TapHound/actions/runs/52876575652/job/163694752730) 通过 | 只作为固定对照版本。存在下述同包系统窗口误匹配 |
 | 2026-12-31，[PR #30](https://github.com/caikaidev/TapHound/pull/30) 已合并，最终分支提交 `41ec547`，合并提交 `435f984`，[quality 通过](https://github.com/caikaidev/TapHound/actions/runs/52894121810/job/163753059682)，Field 3.24 / feedbackRevision 3.24 | 修复窗口定位范围、Core 窗口解析、Core feedback-pack 对项目符号链接及 macOS 临时路径别名的脱敏。新增 Mobile MCP 模拟器校验和离线办公 Demo。更新两包与安装器测试 | 升级前先用原版本完成或导出旧任务，新版新建目录，重新测速 |
 | [PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并，最终分支提交 `54cd2bd`，合并提交 `52d28da`，Field 3.25 / feedbackRevision 3.25 | 两个独立包的默认 UI 后端均为 Mobile MCP，支持显式覆盖。更新双后端采样与报告 | 真实项目仍需在相同门禁下比较两种后端 |
-| Field 3.26 / feedbackRevision 3.26，分支 `codex/field-326-feedback` | 已基于 PR #31 合并后的 `main`（`52d28da`）。两个独立包和通用分析入口已完成本地验证 | 用 `gh pr checks` 核对当前分支的 CI。先用原包完成或导出旧任务，再新建反馈目录。尚无 3.26 真机结果 |
+| [PR #32](https://github.com/caikaidev/TapHound/pull/32)，Field 3.26 / feedbackRevision 3.26，分支 `codex/field-326-feedback` | 已基于 PR #31 合并后的 `main`（`52d28da`）。两个独立包和通用分析入口已完成本地验证 | 用 `gh pr checks` 核对当前分支的 CI。先用原包完成或导出旧任务，再新建反馈目录。尚无 3.26 真机结果 |
 
 PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输入未确认、断言后前台校验和 current 模式探测顺序的回归测试。第二轮复审修复覆盖启动闪退 RED、持续采样预算、dump 异常、被拦截点击和 ADB 输入未确认。详见 [失败分类表](plan-v2-design.md)。真机对照时额外核对启动进程、首次前台切换耗时、Compose 点击能力和 /data/local/tmp 的 dump 权限。
 
@@ -127,6 +127,12 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 - 已离线复核本机 3.24 两组各四份和 3.25 一份 Demo ZIP，共 9 份、36 次 attempt，全部保留 INCONCLUSIVE，成功任务中位数为空。历史包缺少的分项计时标记为部分可用。已用两个 3.26 ZIP 在独立临时目录完成模拟建案、执行、封存、回执与离线分析，包内计时和本地历史一致。本轮未操作设备。
 - 本地 `npm run check:field` 通过 257 项及打包安装检查，覆盖缺分片、损坏、回执错配、隐私字段、预检失败和跨应用缓存。 `npm test` 通过 2350 项、跳过 4 项。类型检查、lint、构建、CLI 帮助、品牌重绘无差异与两个独立包完整性检查通过。本机示例报告位于忽略目录 `examples/office-demo/build/feedback-analysis-326/report.md`。
 - 首批试点优先使用有明确成功和故意失败对照的 IM-02、IM-04、IM-05、MAIL-02。分别审查实际错误通过、未测区间、失败重试、回退、覆盖缺口和耗时最大的可避免步骤，再决定优化点。宿主总用时、人工干预与业务语义需要独立核对。
+
+### PR #32 复审
+
+- 3.26 的采集和离线分析共用动作与错误码白名单。实测模拟大日志超出单文件预算后，慢步骤摘要仍能定位到点击失败 `NOT_CLICKABLE`，未知命令和错误文本不会带入摘要。离线报告保留 `undetermined` 失败域。
+- 反馈版本按主、次版本数字比较。3.26 及以上强制检查计时与完整性标记。3.24 和 3.25 的 9 份 Demo 反馈包复核通过。缺少终态快照、门禁或复现记录的归档会被拒绝。
+- Logcat 等待耗时使用单调时钟。两份独立 ZIP 都用模拟 ADB 复现了 Plan v2 启动前应用未运行的场景。结果为 `APP_NOT_RUNNING`，预检未开始，采证时间存在，性能记录完整。缺少实际执行过的预检或采证计时仍标记为部分可用。本轮未操作设备。
 
 ## 当前优先级与完成条件
 

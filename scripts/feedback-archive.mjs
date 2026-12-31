@@ -5,6 +5,7 @@ import {crc32,inflateRawSync} from 'node:zlib';
 import {isDeepStrictEqual} from 'node:util';
 
 const MiB=1024*1024;
+const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 export const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 export function requireEvidence(ok,reason='Invalid or incomplete TapHound archive'){
   if(!ok)throw Error(reason);
@@ -62,6 +63,9 @@ export async function readFeedback(files,receipt){
   const json=name=>JSON.parse(get(name));
   const lines=name=>get(name).toString('utf8').split('\n').filter(Boolean).map(line=>JSON.parse(line));
   const pack=json('zip-manifest.json'),manifest=json('manifest.json'),index=json('index.json');
+  requireEvidence(record(pack)&&Array.isArray(pack.included)&&Array.isArray(pack.omitted)&&
+    Array.isArray(pack.criticalMissing)&&record(manifest)&&record(index)&&Array.isArray(index.attempts),
+    'Invalid feedback manifest or index');
   if(receipt)requireEvidence(receipt.journalSha256===pack.journalSha256,'Export journal mismatch');
   const expected=new Set([...pack.included,'zip-manifest.json','zip-omissions.txt']);
   requireEvidence(expected.size===records.size&&[...expected].every(p=>records.has(p))&&
@@ -70,6 +74,17 @@ export async function readFeedback(files,receipt){
   const events=lines('timeline.jsonl'),final=manifest.final;
   requireEvidence(final&&events.at(-1)?.type==='finish'&&events.at(-1).summary===final.status+': '+final.summary&&
     isDeepStrictEqual(index.final,final)&&events.length===index.events,'Expected a sealed case with consistent final records');
+  const snapshot=final.evidenceSnapshot;
+  requireEvidence(record(snapshot),'Missing or invalid evidence snapshot');
+  requireEvidence(record(snapshot.gates)&&record(index.gates)&&['target','existing-tests','regression'].every(key=>{
+    const gate=index.gates[key];
+    return gate===null?snapshot.gates[key]===null:record(gate)&&record(snapshot.gates[key])&&
+      Array.isArray(gate.attempts)&&Array.isArray(gate.evidence)&&Array.isArray(gate.reports);
+  }),'Missing or invalid gate snapshot');
+  requireEvidence(record(snapshot.reproduction)&&['red','green'].every(key=>{
+    const id=snapshot.reproduction[key];
+    return id===null||(typeof id==='string'&&/^\d{3,4}$/.test(id));
+  }),'Missing or invalid reproduction evidence');
   const runs=index.attempts.map(row=>{
     const name=row.name;
     requireEvidence(typeof name==='string'&&/^\d{3,4}$/.test(name));

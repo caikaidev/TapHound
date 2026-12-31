@@ -909,7 +909,10 @@ async function commandRun(o) {
     explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,oracleSha256,
     oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),
     requestedBackend:uiRequest??o.flags.backend??(type==='device'?'auto':null),backend:effectiveBackend,
-    ...(inputPlan?.version===2?{forceStopped:runnerResult?.evidence?.forceStopped===true}:{}),
+    ...(inputPlan?.version===2?{
+      forceStopped:runnerResult?.evidence?.forceStopped===true,
+      uiPreflightStarted:runnerResult?.uiPreflightStarted
+    }:{}),
     ...(uiStats?{ui:uiStats}:{}),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),
     ...(planSha256?{planSha256}:{}),...(testReports?{testReports}:{}),
     ...(commandLifecycle?{commandLifecycle}:{}),...(failure?{failure}:{}),...(spawnError?{spawnError}:{})

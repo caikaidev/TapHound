@@ -61,7 +61,16 @@ The change type picks the proof: new behavior (with or without UI) must pass an 
 
 `taphound-flash` alone needs only Node.js 18+ and ADB.
 
-Check your environment first:
+Run the first command from the repository root or the second from either extracted Skill. You can also copy [doctor.mjs](field-skills/taphound-flash/scripts/doctor.mjs) alone and run `node doctor.mjs`. No TapHound CLI or npm install is required.
+
+```bash
+node scripts/doctor.mjs
+node taphound-flash/scripts/doctor.mjs
+```
+
+This checks Node.js, ADB, device selection and shell access. Add `--device SERIAL` for multiple online devices, `--package com.example.app` to check installation, or `--json` for automation. Missing Mobile MCP and Android CLI executables produce warnings. The script does not launch apps or read the screen.
+
+Journey projects with the CLI installed can still run:
 
 ```bash
 taphound doctor --project /path/to/android-project

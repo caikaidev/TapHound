@@ -23,6 +23,16 @@ Hosts that isolate skills in separate hash directories can use one self-containe
 
 Finish or export an open case using its original runtime before switching packages. Start a fresh case after upgrading.
 
+## Environment check without the CLI
+
+Run `node scripts/doctor.mjs` from the repository root. From either extracted Skill, run `node taphound-flash/scripts/doctor.mjs`. The [single file](taphound-flash/scripts/doctor.mjs) also runs on its own with Node.js 22+.
+
+```bash
+node doctor.mjs --device SERIAL --package com.example.app --json
+```
+
+Omit `--device` for one online device and `--package` to skip the APK check. The script respects `ADB` and `TAPHOUND_DEVICE_SERIAL`. It checks shell access and reports the Android API level. It only looks for the optional Mobile MCP and Android CLI executables using PATH or `TAPHOUND_MCP_COMMAND` and `TAPHOUND_ANDROID_COMMAND`. Use the [UI benchmark](taphound-flash/references/ui-session.md) for actual screen reads. Exit codes are 0 for a successful basic check, 2 for invalid arguments and 3 for failed checks. Reports can include the serial and package name.
+
 ## Evidence assurance and known limits
 
 - Every supported `oracle-review.json` expectation is Agent-authored. Referencing a requirement or source-code path does **not** prove that the expected behavior actually follows from it. Resolve business conflicts from the task and related code; mark critical ambiguities `uncertain`, not `supported` merely to pass.

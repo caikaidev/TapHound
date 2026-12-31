@@ -82,6 +82,8 @@ for(const skill of ['tap-check','tap-fix']){
     assert.ok(doc.split('\n').includes('name: '+skill));
     assert.doesNotMatch(doc,/\.\.\/taphound-flash\//);
     const flash=join(hash,'taphound-flash');
+    const help=execFileSync(process.execPath,[join(flash,'scripts','doctor.mjs'),'--help'],{cwd:dir,encoding:'utf8'});
+    assert.match(help,/--device SERIAL/);
     const call=journal(dir,flash);
     assert.equal(call('start','--skill',skill,'--task','isolated').status,'started');
     const runtime=JSON.parse(await readFile(join(dir,'case/runtime-context.json')));

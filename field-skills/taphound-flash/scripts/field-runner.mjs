@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {keyFrame} from './review-media.mjs';
 import {validatePlan} from './plan-schema.mjs';
 import {openPlanSession} from './plan-v2.mjs';
 /** TapHound portable field runner. Uses the bundled Flash ADB runner.
@@ -184,6 +185,10 @@ async function runUi(runner, opts, plan, probed) {
   await mkdir(out, { recursive: true });
   const startedAt = new Date().toISOString();
   const steps = [];
+  const checkpoints=plan.steps.flatMap((s,i)=>i<plan.steps.length-1&&
+    ['expect','waitAll','expectActivity'].includes(s.action)?[i]:[]);
+  const keySteps=new Set([checkpoints[0],checkpoints.at(-1)]);
+  let reviewFrameMs=0;
   const freshness = createActionFreshness(plan.steps,{
     packageName:plan.packageName,
     readNodes:runner.elements && (() => observeUi(runner.elements)),
@@ -250,10 +255,19 @@ async function runUi(runner, opts, plan, probed) {
         steps.push({ ...record, status:stepFailureStatus(failure.code), failure });
         break;
       }
+      if(process.env.TAPHOUND_FRAME_PREFIX&&plan.version===2&&keySteps.has(index)){
+        const capture=performance.now();
+        try{
+          await keyFrame(process.env.TAPHOUND_FRAME_PREFIX,index,path=>runner.screenshot(path));
+          record.reviewFrame='captured';
+        }catch{record.reviewFrame='unavailable';}
+        reviewFrameMs+=performance.now()-capture;
+      }
       steps.push({ ...record, status:'passed', ...(proof ? {freshness:proof} : {}) });
     }
   } catch (error) { failure = { stepIndex: null, code: error.code || 'EXECUTION_ERROR', message: message(error) }; }
   const timingsMs={...runner.timingsMs,...runner.stats?.timingsMs};
+  if(reviewFrameMs)timingsMs.reviewFrames=Math.round(reviewFrameMs);
   const captureStart=performance.now();
   async function measure(key,fn){
     const start=performance.now();

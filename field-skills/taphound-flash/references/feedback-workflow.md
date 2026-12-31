@@ -14,6 +14,8 @@ Register the Oracle **before** running target or regression attempts, including 
 
 Final device checks for the same serial and package must agree on one APK digest when a build is bound. Rerun affected checks after rebuilding. Use separate cases for variants sharing a package name. A pre-fix RED may use an older build. Host-only tests need no APK. Discovery includes Android variant sets such as `testPaidRelease` and `androidTestDebug`. For custom directories under `src/`, repeat `discover --test-source-set integrationTest --test-source-set qa` with the project’s actual source set names. An unrecognized test-like directory or a missing configured set leaves discovery incomplete.
 
+For repeated regressions, [session flows](session-flow.md) accept a verified navigation prefix from this journal. Use `run --phase regression --flow FILE` in place of `run --plan FILE` only for eligible cases. The runtime tags each body assertion. Checkpoint steps do not supply scenario evidence.
+
 ## Plan separate runs before the first exec
 
 Read `regressionHint` from `impact`. A single **gate invocation** must name every required scenario. Multiple passing attempts can supply the evidence. Each must still match the current source, Oracle, device and applicable APK. Keep the target attempt separate. Gate options are sets, so the report or frozen plan establishes which attempt covered each scenario. Earlier gate calls do not accumulate.

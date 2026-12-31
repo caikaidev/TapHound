@@ -4,14 +4,14 @@ import {dirname,join,resolve} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 
 export const backends=Object.freeze(['mobile-mcp','android-cli','adb']);
-const home=resolve(process.env.TAPHOUND_HOME||join(homedir(),'.taphound'));
+export const home=resolve(process.env.TAPHOUND_HOME||join(homedir(),'.taphound'));
 export const digest=value=>createHash('sha256').update(value).digest('hex');
 const serialKey=device=>/^[a-zA-Z0-9_-]{1,128}$/.test(device)?device:'serial-'+digest(device);
 // Earlier measurements could recommend frames with unscoped MCP roots.
 const readerRevision=5;
 const profilePath=device=>join(home,'benchmarks',serialKey(device)+'.json');
 
-async function save(file,data){
+export async function save(file,data){
   const temp=file+'.'+randomUUID()+'.tmp';
   await mkdir(dirname(file),{recursive:true,mode:0o700});
   try{

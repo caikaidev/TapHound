@@ -4,6 +4,14 @@ import process from 'node:process';
 const args = process.argv.slice(2);
 if (process.env.FAKE_ADB_TRACE) appendFileSync(process.env.FAKE_ADB_TRACE, JSON.stringify(args) + '\n');
 if (args[0] === 'devices') { process.stdout.write('List of devices attached\nFAKE123\tdevice\n'); process.exit(0); }
+if (process.env.FAKE_RECORDING && ['FAKE123','sim-5554'].includes(args[1]) && args[2]==='shell' && args[3]==='-T') {
+  process.stdout.write('ready\n');
+  for await(const line of process.stdin){
+    if(line.toString().trim()==='stop')process.stdout.write('0000ftyp0000mdat0000moov');
+    break;
+  }
+  process.exit(0);
+}
 if (args[0] !== '-s' || args[1] !== 'FAKE123') process.exit(2);
 const cmd=args.slice(2);
 if(process.env.FAKE_NONEXPORTED && cmd[1]==='am' && cmd[2]==='start'){
@@ -48,6 +56,9 @@ if (cmd[0] === 'shell') {
       console.log('PID NAME\n1 init\n4243 dev.taphound.demo:worker');
       if (state === 'listed') console.log('4242 dev.taphound.demo');
       process.exit(0);
+    case 'sha256sum':
+      if(process.env.FAKE_APK_DIGEST){console.log(process.env.FAKE_APK_DIGEST+'  '+cmd[2]);process.exit(0);}
+      process.exit(1);
     case 'pm':
       console.log('package:/data/app/demo/base.apk'); process.exit(0);
     case 'monkey':

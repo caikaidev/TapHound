@@ -56,7 +56,7 @@ function reportedWork(events,gaps){
 
 const attemptStart=run=>run.allocatedAt??run.startedAt;
 export const timingKeys=['command','uiPreflight','deviceCapture','git','apkCheck','logcatStart','logcatStop',
-  'appLaunch','screenshot','compression','hierarchy','crashLog','beforeInput','expect','input','locate','parse','logChecks'];
+  'recordStart','recordStop','reviewFrames','appLaunch','screenshot','compression','hierarchy','crashLog','beforeInput','expect','input','locate','parse','logChecks'];
 
 export function timingReport(manifest,runs,events=[]){
   const start=Date.parse(manifest.createdAt);

@@ -2,10 +2,10 @@
 name: taphound-flash
 metadata:
   author: TapHound
-  version: "3.26-copy-ready"
+  version: "3.28-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.26
+# TapHound Flash — copy-ready UI + Logcat runner v3.28
 Use [Plan v2](references/plan-v2.md) for new workflows. The direct flash.mjs interface below is limited to v1.
 
 Internal runtime for tap-check and tap-fix. Always use the copy inside the active workflow.

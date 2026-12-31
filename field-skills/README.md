@@ -1,4 +1,4 @@
-# TapHound Skills v3.26 · Copy Ready
+# TapHound Skills v3.28 · Copy Ready
 
 New Android scenarios use [Plan v2](taphound-flash/references/plan-v2.md). Both ZIPs include the same runtime. Start a fresh feedback directory when upgrading.
 [真机测速与自定义脚本迁移指南](taphound-flash/references/ui-session.md) covers Mobile MCP session reuse, Android CLI layout and per-step measurements. Finish or export open work before upgrading.
@@ -32,6 +32,14 @@ Finish or export an open case using its original runtime before switching packag
 - `expect.newSinceAction` uses the baseline at input dispatch, after waiting for the control. A cached result already on screen stops the input: `STALE_EXPECTATION` is **inconclusive**, not a reproduced bug. A genuinely missing result after an acknowledged input can still fail. See [fresh-result checks](taphound-flash/references/v36-oracle-evidence.md#prove-the-result-is-new-when-relevant).
 
 An Adby review can receive a machine-readable verdict, gate states and local evidence beside its `review.md` attachment. See the [check-result.json contract](taphound-flash/references/check-result.md).
+
+## Repeated regressions
+
+Use [shared navigation within a journal](taphound-flash/references/session-flow.md) for compatible regression cases. Each case gets a new same-screen checkpoint and independent assertions. Keep target and reproduction attempts separate. A Flow compiles into ordinary Plan v2 steps before any input.
+
+## Local case review
+
+Open the `report` path returned by `finish` or `status` to inspect cases, actual steps and gate evidence. See [local reports and history](taphound-flash/references/case-report.md) for the three capture modes, video retention and `history --query`. The HTML and JSON review files are local to the journal. The archive remains independently usable.
 
 ## Feedback analysis
 

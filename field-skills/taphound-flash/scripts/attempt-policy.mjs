@@ -26,7 +26,7 @@ export function preChangeAttempts(events) {
 }
 
 export function eligibleRed(a) {
-  return a?.status==='failed' && !setupAttempt(a) && !a.spawnError && !a.oracleChangedDuringRun &&
+  return a?.status==='failed' && !a.flow && !setupAttempt(a) && !a.spawnError && !a.oracleChangedDuringRun &&
     ![0,126,127].includes(a.exitCode) && !['build','infrastructure','test-script','environment','execution'].includes(a.failureDomain) &&
     !['BUILD_ERROR','SCRIPT_ERROR','INFRA_ERROR','DEVICE_GUARD_ERROR','ENVIRONMENT_ERROR'].includes(a.classification);
 }

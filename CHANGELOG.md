@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Field 3.28 adds `run --phase regression --flow FILE` to both standalone Skills. Reuse an explicitly reviewed navigation prefix within one journal, or start on the current page. Every regression gets a fresh checkpoint and its own assertions. Reports link to the source and show avoided navigation steps. Finish or export existing journals with their original package before upgrading.
+
+- Field Skills 3.27 seal local HTML and JSON case reports with every final verdict. Plan v2 captures up to two extra review frames by default. Use `start --media lite` for the previous capture budget or `--media video` for authorized device recording. Review media stays in a size- and age-limited local cache. Project history is advisory and can be disabled with `TAPHOUND_HISTORY=off`. Finish or export open cases with their original packages before upgrading.
+
 - The offline Field analyzer writes `share.md` alongside local reports. Use `--share` to print a summary without creating files and `--attempt 001` to focus on a single attempt. Review the output before sharing.
 
 - Core waits for queued replay progress writes before recording a verification failure or cancellation. A failed progress write leaves the original replay error intact.

@@ -10,6 +10,19 @@ node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" -
 
 执行前可在目标页面用 `field-runner.mjs probe` 检查 `probes`。若出现 `MCP_BENCHMARK_INELIGIBLE`，先核对历史测速的页面和选择器是否适用。计划不需要中文等专属输入能力时，可在运行前用 `--backend android-cli` 或 `--backend adb` 固定合适的后端。不要因警告重放已派发的动作。
 
+## 查找和复用操作步骤
+
+1. **建案前查历史**。在项目根目录执行 `node "$JOURNAL" history --query "群消息 编辑"`。参考同项目的操作顺序，重新核对当前代码、设备和业务对象。即便 Git 提交相同，历史步骤也不能直接用于本次验收。
+2. **建案时选媒体**。默认 `standard` 为每次内置 Plan v2 执行最多增加两张关键帧。需要录像时，先确认设备录制授权，在 `start` 时绑定设备并指定 `--media video`。同一次执行里的多个 Case 共用录像。
+3. **任务内重跑回归**。同一未封存任务已有通过的 Plan v2 时，可按[导航复用指南](session-flow.md)准备 [Flow 文件](../templates/session-flow.json)。共用前半段用 `navigate`，已在正确页面用 `current`。每个 Case 开始前重新检查业务对象和状态，失败就停止。目标、RED/GREEN、重启和持久化验证继续执行完整计划。
+4. **封存后复核**。打开 `finish` 或 `status` 返回的 `report`，按场景查看本次执行、断言、跳过步骤和可用媒体。录像按门禁和复现结果筛选，详见[本地报告与保留规则](case-report.md)。
+
+仅在第 3 步满足复用条件时使用以下命令。将 `FLOW` 指向已核对的文件，使用当前任务绑定的 APK。
+
+```bash
+node "$JOURNAL" run --dir "$FB" --phase regression --flow "$FLOW" --apk "$APK"
+```
+
 ## 编写步骤
 
 - 3.24 起，Android CLI 窗口树中的业务定位只匹配目标包 APPLICATION 窗口的控件。系统窗口需另查 [窗口与采样指南](ui-session.md)。业务目标缺失不能证明 Overlay 消失。

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Field auto selection rechecks target application visibility before accepting a reader. Unscoped Mobile MCP raw frames cannot prove absence or qualify for a benchmark recommendation. Use `th-ui benchmark --package APP` for package-specific measurements.
+- Core checks swipe paths during proposal validation and again before dispatch. A scrollTo that already found its target needs no swipe.
 - Field Plan v2 and managed scripts negotiate Mobile MCP raw hierarchies independently of device selection. Emulator aliases still require ADB verification. Malformed raw payloads fail with `UI_UNAVAILABLE`. The offline office fixture can load a local GlassInput checkout for Compose input tests.
 - Field Skills 3.24 scope Android CLI window targets to the requested application. Same-package system controls remain available for diagnostics and tap collision checks. Finish or export existing journals before upgrading.
 - Core reads Android CLI 1.1 application window content and uppercase flags. Ambiguous application windows invalidate the capture. IME and system bars block intersecting touches and swipes while leaving the application tree readable. Shared fixtures exercise both CLI generations.

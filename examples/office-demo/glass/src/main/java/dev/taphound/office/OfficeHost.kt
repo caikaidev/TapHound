@@ -81,7 +81,9 @@ abstract class OfficeHost : ComponentActivity() {
                         InputActionRow(listOf(
                             InputActionItem("quick", if (shortcuts) "收起短语" else "常用短语",
                                 icon = if (shortcuts) Icons.Default.Close else Icons.Default.Add,
-                                onClick = { controller.openPanel("quick") }),
+                                onClick = {
+                                    if (shortcuts) controller.closePanel() else controller.openPanel("quick")
+                                }),
                             InputActionItem("send", "本地发送", icon = Icons.AutoMirrored.Filled.Send,
                                 label = "本地发送", prominent = true, enabled = glass.shell.hasText,
                                 onClick = {

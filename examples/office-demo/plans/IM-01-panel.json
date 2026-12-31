@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "packageName": "dev.taphound.office",
+  "launchMode": "activity",
+  "activity": ".OfficeActivity",
+  "steps": [
+    {"action":"tap","target":{"id":"reset_sample"}},
+    {"action":"tap","target":{"id":"open_thread"}},
+    {"action":"waitAll","scenario":"IM-01","targets":[{"id":"chat_editor"},{"id":"message_7"}]},
+    {"action":"tap","target":{"desc":"常用短语"}},
+    {"action":"waitAll","scenario":"IM-01","targets":[{"text":"会议室见"},{"text":"稍后回复"}]},
+    {"action":"tap","target":{"desc":"收起短语"}},
+    {"action":"expect","target":{"desc":"常用短语"}},
+    {"action":"expect","target":{"text":"会议室见"},"absent":true,"holdMs":400},
+    {"action":"tap","target":{"desc":"常用短语"}},
+    {"action":"waitAll","targets":[{"desc":"收起短语"},{"text":"会议室见"}]},
+    {"action":"tap","target":{"text":"会议室见"}},
+    {"action":"waitAll","targets":[{"desc":"常用短语"},{"id":"chat_editor"},{"text":"会议室见"}]}
+  ]
+}

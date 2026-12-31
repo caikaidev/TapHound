@@ -101,7 +101,7 @@ test('offline Android office plans bind to declared view IDs and the standalone 
   assert.doesNotMatch(manifest,/uses-permission/);
   const ids=new Set(Array.from(read(join(fixture,'res/values/ids.xml')).matchAll(/type="id" name="(\w+)"/g),m=>m[1]));
   const current={'IM-02':12,'IM-04':9,'MAIL-02':10};
-  const cold={'IM-01':11,'IM-01-zh':11,'IM-05':3,'negative-member':4,'CROSS-02-cancel':26,'CROSS-02':27,
+  const cold={'IM-01':11,'IM-01-zh':11,'IM-01-panel':12,'IM-05':3,'negative-member':4,'CROSS-02-cancel':26,'CROSS-02':27,
     'CROSS-02-reopen':11,'CROSS-02-update':22};
   for(const [name,count] of Object.entries({...current,...cold})){
     const plan=validatePlan(JSON.parse(read(join(fixture,'plans',name+'.json'))));

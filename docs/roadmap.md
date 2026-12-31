@@ -45,8 +45,8 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 
 ### 本轮检查与边界
 
-- Node 26.15.1，`npm run coverage` 通过 169 个文件、2342 项测试，跳过 4 项。最近完整复跑语句覆盖率 85.89%，分支 77.02%。`npm run typecheck`、`npm run lint`、`npm run build`、品牌重绘无差异和 CLI 帮助检查通过。构建和打包按序运行，Vitest 启动时会重建 dist。
-- `npm run check:field` 通过 231 项 Field 测试，包含 Demo 计划契约及模拟器别名测试。沙箱内模拟服务监听回环地址遇到 EPERM，沙箱外全量复跑、npm 文件清单、隔离安装和重装冲突检查均通过。独立 ZIP 用下方命令生成，两包均通过 `unzip -tq`。重点复查 [Field 布局测试](../field-skills/tests/android-layout.test.mjs)、[Core 窗口测试](../test/adapters/android-cli/window-layout.test.ts) 和 [Plan v2 系统窗口负例](../field-skills/tests/ui-session.test.mjs)。
+- Node 26.15.1，`npm run coverage` 通过 169 个文件、2350 项测试，跳过 4 项。最近完整复跑语句覆盖率 85.92%，分支 77.12%。`npm run typecheck`、`npm run lint`、`npm run build`、品牌重绘无差异和 CLI 帮助检查通过。构建和打包按序运行，Vitest 启动时会重建 dist。
+- `npm run check:field` 通过 241 项 Field 测试，包含 Demo 计划契约、AVD 别名、包名测速、缓存复核和弹窗回归。Unix socket、npm 文件清单、隔离安装和重装冲突检查均通过。独立 ZIP 用下方命令生成，两包均通过 `unzip -tq`。重点复查 [Field 布局测试](../field-skills/tests/android-layout.test.mjs)、[Core 窗口测试](../test/adapters/android-cli/window-layout.test.ts) 和 [Plan v2 系统窗口负例](../field-skills/tests/ui-session.test.mjs)。
 - `node --test field-skills/tests/office-layout.test.mjs` 在独立包中运行四项模拟。IM-02 检查重进后成员标识，故意换成同名不同 ID 时失败。IM-04 保留窗口归属和可见文本，拦截被遮挡的点击。IM-05 核对模拟 force-stop、launcher 和重新定位顺序。MAIL-02 校验输入、保存、重新打开和草稿内容，检查未点击发送。模拟帧按模拟 ADB 操作推进，不证明真实成员绑定、弹窗消失、进程持久化或未发信，也未完成业务三道门禁。
 - 真正的办公项目仍需测试 APK、专用账号、可清理数据和授权动作。迁移共享代码前继续补 [Core 适配器](../src/adapters/android-cli/layout-parser.ts) 和 [Field 解析器](../field-skills/taphound-flash/scripts/android-layout.mjs) 的多窗口与遮挡样本。
 
@@ -60,7 +60,7 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 | 3.23 Plan v2 | 3/3 | 39.797 s（39.124–40.025） | 10.65% |
 | 3.24 Plan v2 | 3/3 | 39.606 s（38.433–40.179） | 11.08% |
 
-- API 36 虚拟机，Android CLI 1.1.17205650。相同 APK、相同四份计划、每个版本使用独立 tap-check 包。36 次 attempt 的 APK 均匹配。IM-02 核对重进后提及 U03，IM-05 验证 PID 变化和持久化，IM-04 采集应用 Dialog 确认前后帧，MAIL-02 重开草稿。3.24 故意改查 U04，在第 4 步得到 `EXPECT_FAILED`，退出码 1。五项 office-layout 测试通过。全量检查首次遇到 GenerationFinalizer 临时锁目录清理 ENOTEMPTY，单文件 44 项及全量 2342 项复跑通过。该偶发问题未改动。
+- API 36 虚拟机，Android CLI 1.1.17205650。相同 APK、相同四份计划、每个版本使用独立 tap-check 包。36 次 attempt 的 APK 均匹配。IM-02 核对重进后提及 U03，IM-05 验证 PID 变化和持久化，IM-04 采集应用 Dialog 确认前后帧，MAIL-02 重开草稿。3.24 故意改查 U04，在第 4 步得到 `EXPECT_FAILED`，退出码 1。五项 office-layout 测试通过。全量检查首次遇到 GenerationFinalizer 临时锁目录清理 ENOTEMPTY，当时单文件 44 项及全量测试复跑通过。该偶发问题未改动。
 - [采样脚本](../scripts/benchmark-office-demo.mjs) 每轮以 INCONCLUSIVE 封存，保留 final 计时和完整反馈包。只比较完整采样，不声称完成三道业务门禁。原始记录保留在本地忽略目录 `examples/office-demo/build/benchmark-aowo87/`，运行 [报告脚本](../scripts/report-office-demo.mjs) 可复核每轮证据。横屏失败记录在同级 `benchmark-HmMDFl/`。勿提交原始记录。
 - 3.24 每轮 31 次步骤读屏，中位合计 26.929 s。下一步在 [ui-backends.mjs](../field-skills/taphound-flash/scripts/ui-backends.mjs) 分开测量连接、工具进程启动和实际读取。优先核对 16 次点击定位及 8 次同屏断言，保留每次动作后的新鲜读取、弹窗前后帧、真实重启和错误成员负例。三版本的步骤读取次数相同，不能把耗时差归因于读屏次数下降。
 
@@ -84,9 +84,13 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 2026-12-31 仅原位更新办公 Demo。保留独立 GlassInput 示例，未修改其源码仓库。使用本机相邻的 `android-input-view-demo` 项目（`71fd3c0`）及其 Gradle 缓存，构建时传 `--glassinput ../android-input-view-demo`。无参数仍构建 SDK 基础版。详见 [Demo 构建与后端对照](../examples/office-demo/README.md#im-01-本地发送与后端对照)。
 
 - 已全局安装 `mcp-server-mobile`，TapHound 按需通过 stdio 调用。npm 提示 MCP SDK peer 依赖范围冲突，实测枚举、读取、点击和输入均可用。未修改客户端配置或全局后端偏好。Mobile MCP 和 Android CLI 的测试服务会争用 UiAutomation，按组运行并在切换前释放本轮服务。启动受阻的样本已保留，未计入成功耗时。
-- 本机 MCP 返回 AVD 名称。PR #30 复审后，设备核验与格式协商独立。共享 reader 根据 `tools/list` 选择 raw，序列号直连与 AVD 别名规则相同。旧测速记录需重测（`readerRevision=4`）。见 [设计边界](plan-v2-design.md) 和 [测试](../field-skills/tests/mobile-avd.test.mjs)。不涉及 Journey Core 和 Plan v1。直连序列号仅经模拟服务验证。尚需在实体设备、多模拟器、无资源 ID 的纯 Compose 页面及嵌入第三方组件的混合命名空间上复测。无法判定唯一资源包名的根继续排除在业务定位之外。
+- 本机 MCP 返回 AVD 名称。PR #30 复审后，设备核验与格式协商独立。共享 reader 根据 `tools/list` 选择 raw，序列号直连与 AVD 别名规则相同。旧测速记录需重测（`readerRevision=5`）。见 [设计边界](plan-v2-design.md) 和 [测试](../field-skills/tests/mobile-avd.test.mjs)。不涉及 Journey Core 和 Plan v1。直连序列号仅经模拟服务验证。尚需在实体设备、多模拟器、无资源 ID 的纯 Compose 页面及嵌入第三方组件的混合命名空间上复测。
 - 同一 11 步 IM-01，分组预热后各 3/3 通过。Mobile MCP 与 Android CLI 计划中位数分别为 7.659 s 和 12.154 s，步骤读屏分别为 4.686 s 和 8.457 s。另用 MCP 验证了中文输入重进、短语插入和全部四份 CROSS-02 计划（86 步）。Android CLI 原四场景独立包回归 4/4 通过。证据在本地忽略目录 `examples/office-demo/build/im01-*`、`glass-mcp-*` 和 `benchmark-T4GsHi/`。
 - 复审回归使用 Demo 1.2 和本机 Mobile MCP 1.0.25。开启崩溃检查，`IM-01-zh` 11 步通过，重进可见中文本地回复。证据在 `examples/office-demo/build/review-zh-1798685983/`。此轮未重新计入性能对照。Core 遮挡检查使用单测和布局样本，尚未执行 Core 设备验收。
+- PR #30 第二轮复审复现了 raw 帧无有效应用内容时 auto 仍选中 MCP、测速误推荐，以及底层页面可见时把标准弹窗按钮误判为缺失。现由 Plan v2 与受管脚本在 auto 预检时复核目标应用，失败记录 probes 并尝试其他后端。仅含 android:id/* 的 AlertDialog 或 PopupMenu、纯 Compose 与混合资源根已用[模拟服务覆盖](../field-skills/tests/ui-session.test.mjs)。若操作后出现归属不明的弹窗，业务读取失败，不切换后端或重复输入。真实办公应用仍需对照。
+- 办公 Demo 1.2 的短语面板改用显式关闭。新 APK SHA-256 为 `3a79aeecb858b1df88527a22bd138239e5fe08b413f9cbbbc9c989ce6303b74e`，仅原位更新办公 Demo。[IM-01-panel](../examples/office-demo/plans/IM-01-panel.json) 在 auto 下选中 MCP，开启崩溃检查，12 步通过。证据在本地 `examples/office-demo/build/review-panel-1798687617/`，不与旧 APK 的耗时混用。
+- 本机用隔离的 TAPHOUND_HOME 执行 `th-ui benchmark --device emulator-5554 --package dev.taphound.office --id chat_editor --samples 1 --refresh`。MCP 首帧和复读各命中一次，ADB dump 和 Android CLI 插桩读取失败，不能用于性能比较。后端自动回退需要其他服务可用，不会强制终止已有服务。
+- Core 提案已覆盖可点击控件被遮挡时拒绝 element 策略，以及 swipe 和需要实际滚动的 scrollTo 路径检查。仍按所有已知可见窗口的矩形保守判定，未推断层级顺序、透明度或壁纸穿透。真机验收需覆盖这些情况。
 - 下轮优先固定同一 APK 和独立包，分别测冷服务启动和热服务的完整 journal。记录启动失败、切换成本、遮挡负例以及可观测的窗口范围，再决定是否调整推荐策略。
 
 ## 当前优先级与完成条件

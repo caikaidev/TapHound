@@ -22,7 +22,7 @@ GlassInput 版另需 SDK Platform 37.0 和已预热的 Gradle 缓存。实测使
 
 ## IM-01 本地发送与后端对照
 
-群聊底部使用 GlassInput 的原生编辑器、Compose 操作栏、展开编辑和常用短语面板。点“+”插入短语。空白时禁用发送，最近 20 条本地回复按序保存。[相同输入计划](plans/IM-01.json) 还原样本，输入 Studio-42，检查本地消息 #8，返回再重进。另用 [中文输入计划](plans/IM-01-zh.json) 单独检查 Mobile MCP 的中文输入。
+群聊底部使用 GlassInput 的原生编辑器、Compose 操作栏、展开编辑和常用短语面板。点“+”打开短语面板，点关闭图标直接收起。[短语面板计划](plans/IM-01-panel.json) 验证收起、重开与插入，只适用于 GlassInput 构建。空白时禁用发送，最近 20 条本地回复按序保存。[相同输入计划](plans/IM-01.json) 还原样本，输入 Studio-42，检查本地消息 #8，返回再重进。另用 [中文输入计划](plans/IM-01-zh.json) 单独检查 Mobile MCP 的中文输入。
 
 ```bash
 npm install -g @mobilenext/mobile-mcp@1.0.25

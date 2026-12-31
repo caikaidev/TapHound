@@ -1,0 +1,30 @@
+# Plan v2 · 一次调用执行一段真实业务流程
+
+从 [邮件草稿示例](../templates/office-plan.json) 开始。用项目源码和当前测试设备确认包名、定位器、测试数据及预期。仅使用授权的测试账号和测试数据。示例只保存草稿，不发送邮件。新建任务目录，在项目根目录执行，JOURNAL 指向本 Skill 内的脚本。
+
+```bash
+node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" --phase target-validation
+```
+
+运行时先检查整个计划，再读取设备。需要 Node.js 22+ 和在线 ADB，支持 Mobile MCP、Android CLI 或 ADB。默认 auto 参考设备测速偏好。包含中文等非基础输入时只选 Mobile MCP，需保证本机可启动 mcp-server-mobile 或配置 TAPHOUND_MCP_COMMAND。固定不匹配的后端会在启动前被拒绝。启动后不切换后端。Appium 和固定 sleep 属于旧版计划。
+
+## 编写步骤
+
+- 顶层使用 version 2、packageName 和 1–50 个 steps。默认冷启动。指定 launchMode 为 current 时，先核实应用进程及前台包，保留当前页面。仅在已知起点时使用，并先验证页面身份。冷启动和持久化场景不要跳过重启。指定 activity 可启动指定页面。应用内不可导出的 Activity 可能退回桌面入口。
+- target 只选 id、text、desc 之一，可加 match 为 exact、contains、prefix、regex。默认精确匹配。目标不唯一时停止。时间单位为毫秒，timeoutMs 默认 10000，上限 120000。
+- tap、longPress 使用 target。swipe 使用 from 和 to 两个像素坐标数组，如 [300,800] 到 [300,200]。长按和滑动的 durationMs 为 1–10000，默认 700。type 使用 text，输入前确认焦点。back 返回。涉及发送、删除或真实参与人的操作须先确认已授权。
+- tapIfPresent 只处理已知、允许关闭的可选提示。一次读取未命中会记录 skipped。读取异常或多义时停止。不要用它跳过业务断言。
+- expect 使用 target，可设 absent 为 true。holdMs 要小于超时时间，要求多次连续采样。只在可观测的应用画面判断缺失，普通层级不能证明系统悬浮窗不存在。新结果用正向 expect 配 newSinceAction，检查前一个操作前目标确实不存在。
+- waitAll 的 targets 为 2–64 个同时成立的定位器，一次读取检查整组。跨帧结果不能拼接。先后发生的状态分开 expect。expectActivity 使用 activity。每段流程须包含正向断言，结尾须验证结果。dump 把当前元素写到证据目录 dump-序号.json，不能作为断言。
+- 回归计划在断言上直接加 scenario，对应 impact 中的 ID。例如 `{"action":"expect","scenario":"B","target":{"id":"saved"}}`。同一 ID 的所有断言都要通过。无需手写步骤索引、observation 或 scenario-results。用独立回归 attempt 登记 gate，带上每个 --scenario ID 和对应 --attempt。
+- 字节相同的冻结计划用于 RED 和 GREEN。核对 field-result.json、ui-steps.jsonl、截图和业务结果。另按反馈工作流登记断言关联和门禁。日志链路继续使用 verificationMode 和 logChecks，详见 [日志取证](log-evidence.md)。复杂注入或窗口检查使用 [脚本会话](ui-session.md)。
+
+## 页面切换与证据边界
+
+- 冷启动在 launchTimeoutMs 内允许桌面过渡到指定 Activity。current 会先检查应用进程与前台。两种模式都在检查通过后选择读取后端。单独执行 probe 只检查当前屏幕，不启动应用。没有可用后端时返回 NO_BACKEND。
+- 页面切换时，前台信息暂时为空或 ADB 读取失败会在预算内重试读取。确认已切到别的应用时立即停止。持续无法观测返回 INCONCLUSIVE。系统窗口遮住全部可识别的目标应用节点时，不能证明元素存在、缺失或刚刚出现。
+- 正向 expect 使用 newSinceAction 时，锚点必须是必定执行的操作。应在保存后先验证新结果，再处理可选提示。如果最近的操作是 tapIfPresent，预检会拒绝这条断言。
+- Logcat 变更动作窗口从实际派发开始。跳过的 tapIfPresent 没有派发时间，以它为起点的检查会标记为 notRun，无法支持通过结论。
+- Android CLI 和 ADB 的 tap 要求目标或祖先可点击。Compose 或自定义视图未暴露 CLICKABLE 时，检查布局并选择真实可点击的控件。不要用猜测坐标绕过 NOT_CLICKABLE。
+- current 模式下 APP_NOT_RUNNING 表示起始条件不满足。只有冷启动后观测到进程再消失，才可据此判断启动闪退。无法核实进程或 dump 读取失败时，先排查设备和观测条件。
+- timeoutMs 需覆盖前台检查、前置读屏和持续采样。剩余时间不足以验证 holdMs 时返回 EXPECT_HOLD_UNVERIFIED。断言及时命中后，必要的前台确认可额外使用最多 1500 毫秒，且额外时间不超过 timeoutMs。点击被拦截时没有派发时间。遇到 INPUT_DISPATCH_UNCONFIRMED 或 TAP_DISPATCH_UNCONFIRMED 时先核实实际结果，禁止直接重复发送。

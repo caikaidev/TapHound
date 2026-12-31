@@ -9,6 +9,22 @@ structural UI change) is proven.
 
 > **Outsource mechanics. Own semantics. Verify outcomes.**
 
+## Skills First, Runtime Shared, CLI Optional
+
+Ship each default workflow as a self-contained Skill. Core Field verification
+must work without a global installation, sibling Skill access or an npm install
+inside the uploaded folder. Keep shared logic in one source tree and assemble
+private copies at packaging time. Device tooling and project dependencies
+remain explicit prerequisites.
+
+Agents derive business intent and evaluate scope. The runtime validates plans,
+binds actions to fresh observations and preserves evidence. Optimize for fewer
+tool round trips and avoidable retries while keeping all required checks.
+Measure the full task separately from UI reads and archive export.
+
+See the [architecture decisions](skills-first-architecture.md),
+[Plan v2 execution contract](plan-v2-design.md) and [handoff](roadmap.md).
+
 ## Entry points and durable verification
 
 The default product entry points are `tap-check` and `tap-fix`: an external
@@ -22,9 +38,10 @@ verification need not create any of these assets. In advanced mode, the
 Core's deterministic outcomes remain authoritative and cannot be
 overridden by Agent judgment.
 
-Eventually device execution, locator and evidence primitives should be
-shared, rather than maintaining two independent implementations. That
-refactor is outside the scope of the Field Skills default-install PR.
+Plan v2 and managed scripts share Field device actions. Extend shared
+contract tests before moving device execution, locator and evidence
+primitives into modules consumed by both Field and Journey Core.
+Preserve independent ZIP operation throughout the migration.
 
 | Mechanics (reuse, behind adapters) | Semantics and outcomes (TapHound owns) |
 |---|---|

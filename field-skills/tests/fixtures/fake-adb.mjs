@@ -6,6 +6,13 @@ if (process.env.FAKE_ADB_TRACE) appendFileSync(process.env.FAKE_ADB_TRACE, JSON.
 if (args[0] === 'devices') { process.stdout.write('List of devices attached\nFAKE123\tdevice\n'); process.exit(0); }
 if (args[0] !== '-s' || args[1] !== 'FAKE123') process.exit(2);
 const cmd=args.slice(2);
+if(process.env.FAKE_NONEXPORTED && cmd[1]==='am' && cmd[2]==='start'){
+  console.error('Permission Denial: not exported');
+  process.exit(1);
+}
+if(process.env.FAKE_LOG_ON_SWIPE && cmd[1]==='input' && cmd[2]==='swipe'){
+  appendFileSync(process.env.FAKE_LOG_FILE,'10-30 13:00:00.000  4242  4242 I Ui: swipe performed\n');
+}
 const state = process.env.FAKE_PID_STATE ?? 'running';
 if (process.env.FAKE_UI_XML || process.env.FAKE_UI_DUMP_ERROR || process.env.FAKE_UI_FRAMES) {
   if (cmd[0] === 'shell' && cmd[1] === 'uiautomator') {

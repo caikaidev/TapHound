@@ -1,5 +1,6 @@
-# TapHound Skills v3.22 · Copy Ready
+# TapHound Skills v3.23 · Copy Ready
 
+New Android scenarios use [Plan v2](taphound-flash/references/plan-v2.md). Both ZIPs include the same runtime. Start a fresh feedback directory when upgrading.
 [真机测速与自定义脚本迁移指南](taphound-flash/references/ui-session.md) covers Mobile MCP session reuse, Android CLI layout and per-step measurements. Finish or export open work before upgrading.
 
 Run `taphound init --agent codex` to install **tap-check** and **tap-fix**.

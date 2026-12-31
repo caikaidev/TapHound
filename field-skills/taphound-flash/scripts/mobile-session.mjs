@@ -17,7 +17,7 @@ class McpClient {
         if (!line) continue;
         try {
           const data = JSON.parse(line), p = this.pending.get(data.id);
-          if (p) { this.pending.delete(data.id); data.error ? p.reject(fail('MCP_ERROR', JSON.stringify(data.error))) : p.resolve(data.result); }
+          if (p) { this.pending.delete(data.id); if(data.error) p.reject(fail('MCP_ERROR', JSON.stringify(data.error))); else p.resolve(data.result); }
         } catch { /* ignore invalid provider output, pending call times out */ }
       }
     });
@@ -77,15 +77,25 @@ export async function openMobile(opts, plan, adbSerial, adbActivity) {
     if ((opts.requireCrashCheck || plan.logChecks?.length) && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Crash/Logcat evidence');
     if (plan.steps.some(x => x.action === 'expectActivity') && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Activity assertions');
     const readElements = ms => client.tool('mobile_list_elements_on_screen', { device: serial, format: 'json' },ms);
+    // Keep validation and freshness failures outside the transport boundary.
+    const input=async(name,args)=>{
+      try { return await client.tool(name,{device:serial,...args}); }
+      catch(cause){
+        throw Object.assign(Error('Mobile MCP input was not confirmed',{cause}),{code:'INPUT_DISPATCH_UNCONFIRMED'});
+      }
+    };
     const initialElements=parseMcpElements(await readElements());
     return {
       kind: 'mobile-mcp', device: serial, crashSerial, initialElements, close: () => client.close(),
       start: async () => { await client.tool('mobile_terminate_app', { device: serial, packageName: plan.packageName }).catch(() => undefined); await client.tool('mobile_launch_app', { device: serial, packageName: plan.packageName }); },
       elements: async ms => parseMcpElements(await readElements(ms)),
-      tap: hit => dispatchTap(coordinateTap(hit,{requireClickable:false,flat:true}),
-        ({point}) => client.tool('mobile_click_on_screen_at_coordinates', { device:serial, ...point })),
-      type: (text,dispatch) => dispatch(() => client.tool('mobile_type_keys', { device: serial, text, submit: false })),
-      back: async () => client.tool('mobile_press_button', { device: serial, button: 'BACK' }),
+      tap: (hit,dispatch) => {
+        const tap=coordinateTap(hit,{requireClickable:false,flat:true});
+        return dispatch(()=>dispatchTap(tap,
+          ({point}) => client.tool('mobile_click_on_screen_at_coordinates', { device:serial, ...point })),hit.nodes);
+      },
+      type: (text,dispatch) => dispatch(() => input('mobile_type_keys', { text, submit: false })),
+      back: async () => input('mobile_press_button', { button: 'BACK' }),
       activity: ms => adbActivity(crashSerial, plan.packageName,ms),
       screenshot: async out => { await client.tool('mobile_save_screenshot', { device: serial, saveTo: out }); },
       evidence: async out => writeFile(out, await readElements())

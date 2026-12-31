@@ -2,18 +2,23 @@ import { selectMatches } from './ui-locator.mjs';
 
 const failure = (code, message) => Object.assign(new Error(message), {code});
 
+export const isMutation = action => ['tap','type','back','longPress','swipe','tapIfPresent'].includes(action);
+
 // Used in preflight (including probe) and at run time. Each expectation belongs
 // to its nearest preceding mutation, not a plan-wide "before" screenshot.
 export function indexFreshnessChecks(steps) {
   const byAction = new Map();
   let action;
   for (const [index,step] of steps.entries()) {
-    if (['tap','type','back'].includes(step.action)) action = index;
+    if (isMutation(step.action)) action = index;
     if (step.newSinceAction !== undefined && (step.action !== 'expect' || step.absent === true || typeof step.newSinceAction !== 'boolean')) {
       throw failure('PLAN_INVALID', `newSinceAction only applies to positive expect at step ${index}`);
     }
     if (step.newSinceAction !== true) continue;
     if (action === undefined) throw failure('PLAN_INVALID','newSinceAction requires a preceding mutation');
+    if (steps[action].action === 'tapIfPresent') {
+      throw failure('PLAN_INVALID','newSinceAction cannot follow an optional tapIfPresent. Assert immediately after the required action.');
+    }
     if (!byAction.has(action)) byAction.set(action,[]);
     byAction.get(action).push(index);
   }
@@ -25,14 +30,14 @@ export function createActionFreshness(steps, {packageName, readNodes, find}) {
   return {
     // Called after any target polling/handle acquisition and before sending input.
     // Coordinate hits already carry the exact layout used to choose the point.
-    async dispatch(index, send, hitNodes, recordDispatch) {
+    async dispatch(index, send, hitNodes, recordDispatch, readFrame = readNodes) {
       const inject=()=>{
         recordDispatch?.(Date.now());
         return send();
       };
       const checks = byAction.get(index);
       if (!checks) return inject();
-      const nodes = hitNodes ?? await readNodes?.();
+      const nodes = hitNodes ?? await readFrame?.();
       for (const check of checks) {
         const target = steps[check].target;
         const matches = nodes === undefined ? await find(target) : selectMatches(nodes,target,packageName);

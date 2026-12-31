@@ -16,7 +16,9 @@ The TapHound Journey is its own JSON protocol with its own recorder, generation,
 
 ## How It Works
 
-The default workflow requires **no Journey, Contract, Project Context, or routine user confirmations**. The coding Agent reviews requirements and source, uses shared tools on a bound device, runs related existing tests, checks impacted B…N scenarios, and archives evidence. Device UI backend priority is Mobile MCP → Appium → ADB.
+The default workflow requires **no Journey, Contract, Project Context, or routine user confirmations**. The coding Agent reviews requirements and source, uses shared tools on a bound device, runs related existing tests, checks impacted B…N scenarios, and archives evidence. Plan v2 requires ADB and selects a compatible reader from Mobile MCP, Android CLI and ADB. Appium remains available through v1.
+
+Maintainers can start with the [Field Skills handoff](docs/roadmap.md), [architecture](docs/skills-first-architecture.md) and [Plan v2 design](docs/plan-v2-design.md).
 
 ```text
 "Verify this change" → tap-check → Target + Existing Tests + Regression gates

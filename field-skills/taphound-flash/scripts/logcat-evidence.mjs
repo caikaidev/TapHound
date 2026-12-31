@@ -1,3 +1,4 @@
+import {isMutation} from './action-freshness.mjs';
 /** Android logcat evidence, independent of an application's logging wrapper/tag convention.
  *  Scope a capture to this run using an injected ADB log marker and host-side step windows.
  *  This is NOT an app log assertion library: the agent must derive predicates from source.
@@ -92,7 +93,7 @@ export class LogcatObserver {
       await execAsync(this.adb, ['-s', this.serial, 'shell', 'log', '-p', 'i', '-t', TAG, this.marker], {
         timeout: 3000, maxBuffer: 1024 * 1024
       });
-    } catch (error) { throw new Error(`Cannot fence logcat start: ${msg(error)}`); }
+    } catch (error) { throw new Error(`Cannot fence logcat start: ${msg(error)}`,{cause:error}); }
     const deadline = Date.now() + 3000;
     while (!this.ready && !this.fault && Date.now() < deadline) await sleep(30);
     if (!this.ready) throw new Error(`Logcat marker not observed; cannot prove a fresh log window (${this.fault || 'timeout'})`);
@@ -145,7 +146,7 @@ export function evaluateLogChecks(checks, steps, observer, uiFinishedAtMs) {
   let failing = false, inconclusive = !!observer.fault || observer.overflow;
   for (const check of checks) {
     const step=steps[check.fromStep];
-    const action=['tap','type','back'].includes(step?.action);
+    const action=isMutation(step?.action);
     const begin=action?step.dispatchedAtMs:step?.startedAtMs;
     const end = logCheckDeadline(check, steps, uiFinishedAtMs);
     if (begin === undefined || end === undefined) {

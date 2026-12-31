@@ -1,6 +1,8 @@
 #!/usr/bin/env node
+import {validatePlan} from './plan-schema.mjs';
+import {openPlanSession} from './plan-v2.mjs';
 /** TapHound portable field runner. Uses the bundled Flash ADB runner.
- *  Auto priority: mobile-mcp -> Appium -> bundled flash/ADB. Never switch after a test has begun.
+ *  Plan v2 shares the script session. V1 auto uses mobile-mcp, Appium, then Flash. Never switch after a test has begun.
  *  Node 22+; no required npm dependency (MCP protocol uses stdio JSON-RPC).
  */
 import {openMobile} from './mobile-session.mjs';
@@ -16,16 +18,14 @@ import { LogcatObserver, evaluateLogChecks, logCheckDeadline } from './logcat-ev
 import { appProcessState } from './adb-process.mjs';
 import { defaultDisplayActivity } from './adb-activity.mjs';
 import { validateTarget, targetXpath, parseUiXml, coordinateMatches, coordinateTap, dispatchTap } from './ui-locator.mjs';
-import { createActionFreshness, indexFreshnessChecks } from './action-freshness.mjs';
-import { observeUi, readBeforeDeadline, waitForTarget, stepFailureStatus, validateObservationOptions } from './ui-observation.mjs';
+import { createActionFreshness } from './action-freshness.mjs';
+import { observeUi, readBeforeDeadline, waitForTarget, stepFailureStatus } from './ui-observation.mjs';
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APPIUM = 'http://127.0.0.1:4723';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const message = error => error instanceof Error ? error.message : String(error);
 const fail = (code, explanation) => Object.assign(new Error(explanation), { code });
-const ACTIONS = ['tap', 'type', 'back', 'expect', 'expectActivity', 'wait'];
-const LOG_FIELDS = ['tag', 'tagRegex', 'messageContains', 'messageRegex', 'rawContains', 'rawRegex'];
 const WINDOW_MS = 250;
 
 function parseOptions(argv) {
@@ -48,73 +48,15 @@ function parseOptions(argv) {
   if (opts.out) opts.out = resolve(opts.out);
   return opts;
 }
-function validatePlan(data) {
-  if (!data || typeof data !== 'object' || Array.isArray(data) || data.version !== 1 || !Array.isArray(data.steps) || !data.steps.length || data.steps.length > 50) throw fail('PLAN_INVALID', 'Expected flash plan version 1 with 1..50 steps');
-  if (typeof data.packageName !== 'string' || !/^[A-Za-z][\w]*(\.[A-Za-z][\w]*)+$/.test(data.packageName)) throw fail('PLAN_INVALID', 'Invalid packageName');
-  if (data.activity !== undefined && (typeof data.activity !== 'string' || !data.activity)) throw fail('PLAN_INVALID', 'Invalid activity');
-  if (data.launchMode !== undefined && !['launcher','activity'].includes(data.launchMode)) throw fail('PLAN_INVALID','launchMode must be launcher or activity');
-  if (data.launchTimeoutMs !== undefined && (!Number.isSafeInteger(data.launchTimeoutMs) || data.launchTimeoutMs < 1)) throw fail('PLAN_INVALID','launchTimeoutMs must be a positive integer');
-  for (const [i, s] of data.steps.entries()) {
-    if (!s || !ACTIONS.includes(s.action)) throw fail('PLAN_INVALID', `Invalid action at step ${i}`);
-    validateObservationOptions(s,data.timeoutMs);
-    if (['tap', 'expect'].includes(s.action)) {
-      const t = s.target;
-      try { validateTarget(t); } catch (error) { throw fail('PLAN_INVALID', `Invalid target at step ${i}: ${message(error)}`); }
-    }
-    if (s.action === 'type' && (typeof s.text !== 'string' || !s.text)) throw fail('PLAN_INVALID', `Invalid type text at step ${i}`);
-    if (s.action === 'expectActivity' && (typeof s.activity !== 'string' || !s.activity)) throw fail('PLAN_INVALID', `Invalid activity at step ${i}`);
-    if (s.action === 'wait' && (!Number.isInteger(s.ms) || s.ms < 1)) throw fail('PLAN_INVALID', `Invalid wait duration at step ${i}`);
-    if (s.timeoutMs !== undefined && (!Number.isInteger(s.timeoutMs) || s.timeoutMs < 1)) throw fail('PLAN_INVALID', `Invalid timeout at step ${i}`);
-    if (s.absent !== undefined && (s.action !== 'expect' || typeof s.absent !== 'boolean')) throw fail('PLAN_INVALID', `Invalid absent flag at step ${i}`);
-  }
-  indexFreshnessChecks(data.steps);
-  if (data.verificationMode !== undefined && !['smoke', 'full'].includes(data.verificationMode)) throw fail('PLAN_INVALID', 'verificationMode must be smoke or full');
-  if (data.logChecks !== undefined) {
-    if (!Array.isArray(data.logChecks) || !data.logChecks.length || data.logChecks.length > 30) throw fail('PLAN_INVALID', 'logChecks must contain 1..30 checks');
-    const ids = new Set();
-    for (const check of data.logChecks) {
-      if (!check || typeof check !== 'object' || Array.isArray(check) || typeof check.id !== 'string' || !/^[a-z][\w-]{0,63}$/.test(check.id) || ids.has(check.id)) throw fail('PLAN_INVALID', 'logChecks need distinct ids');
-      ids.add(check.id);
-      if (!Number.isInteger(check.fromStep) || check.fromStep < 0 || check.fromStep >= data.steps.length) throw fail('PLAN_INVALID', `logCheck ${check.id} has invalid fromStep`);
-      if (check.toStep !== undefined && (!Number.isInteger(check.toStep) || check.toStep < check.fromStep || check.toStep >= data.steps.length)) throw fail('PLAN_INVALID', `logCheck ${check.id} has invalid toStep`);
-      if (!LOG_FIELDS.some(k=>check[k] !== undefined)) throw fail('PLAN_INVALID', `logCheck ${check.id} needs an application-derived matching predicate`);
-      for (const field of LOG_FIELDS) if (check[field] !== undefined) {
-        if (typeof check[field] !== 'string' || !check[field] || check[field].length > 512) throw fail('PLAN_INVALID', `Invalid ${field} in ${check.id}`);
-        if (field.endsWith('Regex')) { try { new RegExp(check[field]); } catch { throw fail('PLAN_INVALID', `Invalid regex in ${check.id}`); } }
-      }
-      if (check.minCount !== undefined && (!Number.isInteger(check.minCount) || check.minCount < 0)) throw fail('PLAN_INVALID', `Invalid minCount in ${check.id}`);
-      if (check.maxCount !== undefined && (!Number.isInteger(check.maxCount) || check.maxCount < 0 || (check.minCount !== undefined && check.maxCount < check.minCount))) throw fail('PLAN_INVALID', `Invalid maxCount in ${check.id}`);
-      if (check.timeoutMs !== undefined && (!Number.isInteger(check.timeoutMs) || check.timeoutMs < 0 || check.timeoutMs > 20000)) throw fail('PLAN_INVALID', `Invalid log timeout in ${check.id}`);
-      if (check.orderGroup !== undefined && (typeof check.orderGroup !== 'string' || !check.orderGroup)) throw fail('PLAN_INVALID', `Invalid orderGroup in ${check.id}`);
-      if (check.sourceRef !== undefined && (typeof check.sourceRef !== 'string' || !check.sourceRef)) throw fail('PLAN_INVALID', `Invalid sourceRef in ${check.id}`);
-    }
-  }
-  if(data.scenarioIds!==undefined){
-    if(!Array.isArray(data.scenarioIds)||data.scenarioIds.some(id=>typeof id!=='string'||!/^[a-zA-Z][a-zA-Z0-9_-]{0,79}$/.test(id))||new Set(data.scenarioIds).size!==data.scenarioIds.length)throw fail('PLAN_INVALID','scenarioIds must be unique identifiers');
-    if(!Array.isArray(data.scenarioChecks)||data.scenarioChecks.length!==data.scenarioIds.length)throw fail('PLAN_INVALID','Each scenarioId needs an independent scenarioChecks assertion mapping');
-    const usedIndices=new Set();
-    for(const check of data.scenarioChecks){
-      if(!data.scenarioIds.includes(check?.id)||!Array.isArray(check.assertionSteps)||!check.assertionSteps.length)throw fail('PLAN_INVALID','scenarioChecks needs id and nonempty assertionSteps[]');
-      for(const idx of check.assertionSteps){
-        if(!Number.isInteger(idx)||idx<0||idx>=data.steps.length||!['expect','expectActivity'].includes(data.steps[idx].action))throw fail('PLAN_INVALID','scenarioChecks can reference only assertion step indices');
-        if(usedIndices.has(idx))throw fail('PLAN_INVALID','Independent regression scenarios must not share the same sole assertion step');
-        usedIndices.add(idx);
-      }
-    }
-  }
-  // A test with only tapping is a smoke action, not an acceptance test.
-  if (!data.steps.some(x => x.action === 'expect' || x.action === 'expectActivity')) throw fail('PLAN_INVALID', 'At least one independent outcome assertion is required');
-  return data;
-}
-function adbCommand(args, timeoutMs = 5000) {
-  return execFileAsync(process.env.ADB || 'adb', args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 });
+function adbCommand(args, timeoutMs = 5000, signal) {
+  return execFileAsync(process.env.ADB || 'adb', args, { timeout: timeoutMs, signal, maxBuffer: 4 * 1024 * 1024 });
 }
 async function adbDeviceList() {
   try {const {stdout}=await adbCommand(['devices'],2000);return stdout.split(/\r?\n/).filter(l=>/\sdevice\s*$/.test(l)).map(l=>l.trim().split(/\s+/)[0]);}
   catch {return [];}
 }
-async function adbActivity(serial, packageName, ms=5000) {
-  const { stdout } = await adbCommand(['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], Math.min(ms,5000));
+async function adbActivity(serial, packageName, ms=5000, signal) {
+  const { stdout } = await adbCommand(['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], Math.min(ms,5000),signal);
   return defaultDisplayActivity(stdout, packageName);
 }
 function expectedActivity(activity, packageName) { return activity.startsWith('.') ? packageName + activity : activity; }
@@ -208,6 +150,7 @@ async function choose(opts, plan) {
   const probed = [];
   const order = opts.backend === 'auto' ? ['mobile-mcp','appium','adb'] : [opts.backend];
   const adbSerial = specified ? online.find(serial => serial === specified) : online[0];
+  if(plan.version===2)return openPlanSession(plan,opts,adbSerial,adbActivity);
   for (const choice of order) {
     try {
       if (choice === 'mobile-mcp') {
@@ -254,10 +197,15 @@ async function runUi(runner, opts, plan, probed) {
       let stepError, tap, observation, proof, dispatchedAtMs;
       try {
         const timeoutMs = step.timeoutMs ?? plan.timeoutMs ?? 10000;
-        const dispatch = (send,nodes) => freshness.dispatch(index,send,nodes,time=>{dispatchedAtMs=time;});
-        if (step.action === 'tap') {
+        const dispatch = (send,nodes,readFrame) => freshness.dispatch(index,send,nodes,time=>{dispatchedAtMs=time;},readFrame);
+        if (runner.execute) {
+          proof = freshness.evidenceFor(index);
+          ({tap, observation} = await runner.execute(step,index,timeoutMs,dispatch));
+        }
+        else if (step.action === 'tap') {
           const {match} = await waitForTarget(ms => find(runner,step.target,ms),step.target,false,timeoutMs);
-          tap = await dispatch(() => runner.tap(match),match.nodes);
+          tap = runner.kind==='mobile-mcp' ? await runner.tap(match,dispatch)
+            : await dispatch(() => runner.tap(match),match.nodes);
         }
         else if (step.action === 'type') await runner.type(step.text,dispatch);
         else if (step.action === 'back') await dispatch(runner.back);
@@ -305,7 +253,7 @@ async function runUi(runner, opts, plan, probed) {
       steps.push({ ...record, status:'passed', ...(proof ? {freshness:proof} : {}) });
     }
   } catch (error) { failure = { stepIndex: null, code: error.code || 'EXECUTION_ERROR', message: message(error) }; }
-  const evidence = {};
+  const evidence = {...runner.launch};
   const png=join(out,'screenshot.png');
   try {
     await runner.screenshot(png);
@@ -329,13 +277,15 @@ async function runUi(runner, opts, plan, probed) {
       evidence.crashLog = 'crash.log';
     } catch (error) { evidence.crashError = message(error); }
   }
-  const status = failure
-    ? (failure.stepIndex === null ? 'error' : steps.at(-1).status)
-    : (evidence.screenshot ? 'passed' : 'error');
+  let status = evidence.screenshot ? 'passed' : 'error';
+  if (failure) {
+    status = stepFailureStatus(failure.code);
+    if (failure.stepIndex === null && status !== 'inconclusive' && failure.code !== 'APP_CRASHED') status = 'error';
+  }
   return {
     schemaVersion: 1, status, backend: runner.kind,
     device: runner.device, startedAt, finishedAt: new Date().toISOString(),
-    plan: opts.planPath, probes: probed, steps, evidence,
+    plan: opts.planPath, probes: probed, steps, evidence, ui:runner.stats,
     ...(failure ? { failure } : (!evidence.screenshot ? { failure: { stepIndex: null, code: 'EVIDENCE_MISSING', message: evidence.screenshotError || 'Screenshot capture unavailable' } } : {}))
   };
 }
@@ -394,7 +344,7 @@ async function main() {
         console.log(JSON.stringify(result,null,2));process.exitCode=4;return;
       }
     }
-    const usesFlash = ['adb','android-cli'].includes(runner.kind);
+    const usesFlash = plan.version === 1 && ['adb','android-cli'].includes(runner.kind);
     const result = usesFlash
       ? await runAdb(opts,plan,probed,runner.device)
       : await runUi(runner,opts,plan,probed);

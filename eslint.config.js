@@ -9,8 +9,7 @@ export default tseslint.config(
       ".build-tools/**",
       "eslint.config.js",
       "node_modules/**",
-      // The standalone field-skills use Node-native tests and a separate toolchain.
-      "field-skills/**",
+      "field-skills/tests/**",
       "test/fixtures/bin/**"
     ]
   },
@@ -28,13 +27,27 @@ export default tseslint.config(
     }
   },
   {
-    files: ["scripts/**/*.mjs", "assets/skills/**/scripts/**/*.mjs"],
+    files: ["scripts/**/*.mjs", "assets/skills/**/scripts/**/*.mjs", "field-skills/**/scripts/**/*.mjs"],
     ...tseslint.configs.disableTypeChecked
   },
   {
-    files: ["scripts/**/*.mjs", "assets/skills/**/scripts/**/*.mjs"],
+    files: ["scripts/**/*.mjs", "assets/skills/**/scripts/**/*.mjs", "field-skills/**/scripts/**/*.mjs"],
     rules: {
       "@typescript-eslint/explicit-function-return-type": "off"
+    }
+  },
+  {
+    files: ["field-skills/**/scripts/**/*.mjs"],
+    languageOptions: {
+      globals: Object.fromEntries([
+        "process", "console", "Buffer", "setTimeout", "clearTimeout", "setInterval",
+        "clearInterval", "AbortController", "AbortSignal", "URL", "fetch", "performance",
+        "TextDecoder", "TextEncoder", "structuredClone"
+      ].map(name => [name, "readonly"]))
+    },
+    rules: {
+      "no-undef": "error",
+      "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }]
     }
   }
 );

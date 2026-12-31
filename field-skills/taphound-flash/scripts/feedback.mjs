@@ -2,6 +2,8 @@
 /** TapHound append-only local feedback journal and evidence packager.
  * No npm dependencies. Does not transmit any data; ZIP is local and may contain secrets.
  */
+import {validatePlan} from './plan-schema.mjs';
+import {checkCapabilities} from './plan-v2.mjs';
 import {timingReport,gateFailures} from './timing.mjs';
 import {gradlePlan,reportStamp,protectPipeline} from './gradle-tests.mjs';
 import {savePerformance,benchmarkSummary} from './local-history.mjs';
@@ -12,7 +14,7 @@ import { optimizeScreenshot } from './screenshot-compression.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, realpath, readFile, writeFile, appendFile, readdir, stat, copyFile, open, rename, chmod } from 'node:fs/promises';
+import { mkdir, realpath, readFile, writeFile, readdir, stat, copyFile, open, rename, chmod } from 'node:fs/promises';
 import { resolve, join, dirname, relative, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {isUploadPart,prepareUploads} from './split-feedback.mjs';
@@ -541,7 +543,7 @@ async function attach(o) {
   await loaded(o.dir);
   const file=o.flags.file;if(!file)throw fault('USAGE','attach requires --file PATH [--label NAME]');
   const source=resolve(file);const info=await stat(source);if(!info.isFile()||info.size>MAX_FILE_BYTES)throw fault('ATTACHMENT_INVALID','Attachment not a regular file or too large');
-  const out=join(o.dir,'attachments',`${Date.now()}-${randomUUID().slice(0,8)}-${basename(file).replace(/[^\w.\-]/g,'_')}`);
+  const out=join(o.dir,'attachments',`${Date.now()}-${randomUUID().slice(0,8)}-${basename(file).replace(/[^\w.-]/g,'_')}`);
   await copyFile(source,out);await timeline(o.dir,{type:'attachment',summary:o.flags.label??basename(file),path:relative(o.dir,out)});await refresh(o.dir);
   return {status:'attached',path:out,zip:join(o.dir,'feedback.zip')};
 }
@@ -597,6 +599,10 @@ async function commandRun(o) {
   if(type==='device'&&!o.flags.plan)throw fault('USAGE','run requires --plan PATH');
   const input = type === 'device' ? await readFile(resolve(o.flags.plan)) : undefined;
   const inputPlan = input ? JSON.parse(input.toString('utf8')) : undefined;
+  if(inputPlan?.version===2){
+    validatePlan(inputPlan);
+    checkCapabilities(inputPlan,o.flags.backend??'auto');
+  }
   const selected=o.flags.device??inputPlan?.device??manifest.deviceBinding?.serial;
   if(inputPlan?.device && selected!==inputPlan.device)throw fault('DEVICE_CONFLICT','Plan device differs from the fixed verification device');
   if(manifest.deviceBinding && selected && manifest.deviceBinding.serial!==selected)throw fault('DEVICE_CONFLICT','This feedback case is already bound to a different device');
@@ -749,13 +755,14 @@ async function commandRun(o) {
       const guardDir=join(attempt,'bin');await mkdir(guardDir,{recursive:true});
       const helper=join(SELF,'device-guard.mjs');
       const wrapper=join(guardDir,'adb');
-      await writeFile(wrapper,`#!/bin/sh\nexec "${process.execPath.replaceAll('\"','\\\"')}" "${helper.replaceAll('\"','\\\"')}" "$@"\n`,{mode:0o700});
+      const quote=path=>"'"+path.replaceAll("'","'\\''")+"'";
+      await writeFile(wrapper,`#!/bin/sh\nexec ${quote(process.execPath)} ${quote(helper)} "$@"\n`,{mode:0o700});
       await chmod(wrapper,0o700);
       executionEnv={...executionEnv,TAPHOUND_REAL_ADB:pathOut.trim(),TAPHOUND_DEVICE_SERIAL:serial,ANDROID_SERIAL:serial,SERIAL:serial,ADB:wrapper,PATH:`${guardDir}:${process.env.PATH??''}`};
       if(scopeMarker)executionEnv.TAPHOUND_APK_SCOPE_MARKER=scopeMarker;
       else delete executionEnv.TAPHOUND_APK_SCOPE_MARKER;
       isolation='path-guarded-not-sandboxed';
-    }catch(e){executionEnv={...executionEnv,TAPHOUND_DEVICE_SERIAL:serial,ANDROID_SERIAL:serial,SERIAL:serial};isolation='unverified-adb-guard-unavailable';}
+    }catch{executionEnv={...executionEnv,TAPHOUND_DEVICE_SERIAL:serial,ANDROID_SERIAL:serial,SERIAL:serial};isolation='unverified-adb-guard-unavailable';}
   }
   if(ui){
     const bin=join(attempt,'bin');
@@ -799,7 +806,7 @@ async function commandRun(o) {
   const crashState=captureDevice && o.flags['require-crash-check'] ? await appProcessState(serial,packageName) : undefined;
   const postEvidence=captureDevice?await timed('deviceCapture',()=>deviceEvidence(serial,packageName,evidenceDir,'after',o.dir,ui)):undefined;
   let crashArtifact;
-  if(captureDevice){try {crashArtifact=await writeCaptured(join(evidenceDir,'crash.log'),await commandBytes(process.env.ADB||'adb',['-s',serial,'logcat','-d','-b','crash','-t','250'],{timeoutMs:5000}));}catch{}}
+  if(captureDevice){try {crashArtifact=await writeCaptured(join(evidenceDir,'crash.log'),await commandBytes(process.env.ADB||'adb',['-s',serial,'logcat','-d','-b','crash','-t','250'],{timeoutMs:5000}));}catch{/* Optional crash log. Missing evidence is checked below. */}}
   await atomicJson(join(evidenceDir,'capture-manifest.json'),{before:preEvidence??null,after:postEvidence??null,logcat:logcatResult??null,crashArtifact:crashArtifact??null,crashState});
   const after=await timed('git',()=>captureGit(process.cwd(),o.dir));await atomicJson(join(attempt,'git-after.json'),after);
   let runnerResult;
@@ -870,18 +877,18 @@ async function commandRun(o) {
     for(const step of runnerResult.steps){
       if(Number.isFinite(step.dispatchedAtMs)){
         timingsMs.beforeInput=(timingsMs.beforeInput??0)+Math.max(0,step.dispatchedAtMs-step.startedAtMs);
-      }else if(['expect','expectActivity'].includes(step.action)){
+      }else if(['expect','expectActivity','waitAll'].includes(step.action)){
         timingsMs.expect=(timingsMs.expect??0)+(step.durationMs??0);
       }
     }
   }
-  const detail={schemaVersion:3,type,status,...(testReports?{testReports}:{}),...(ui?{ui:ui.stats}:{}),allocatedAt,timingsMs,requiredCrashCheck:!!o.flags['require-crash-check'],phase:o.flags.phase??null,label:o.flags.label??null,oracleReview:oracleReview?{sha256:oracleReview.sha256,versionPath:oracleReview.versionPath}:null,deviceVerification:deviceVerification||!!undeclaredDevice,device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??ui?.stats.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(failure?{failure}:{}),...(spawnError?{spawnError}:{})};
+  const detail={schemaVersion:3,type,status,...(testReports?{testReports}:{}),...(ui?{ui:ui.stats}:runnerResult?.ui?{ui:runnerResult.ui}:{}),allocatedAt,timingsMs,requiredCrashCheck:!!o.flags['require-crash-check'],phase:o.flags.phase??null,label:o.flags.label??null,oracleReview:oracleReview?{sha256:oracleReview.sha256,versionPath:oracleReview.versionPath}:null,deviceVerification:deviceVerification||!!undeclaredDevice,device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??ui?.stats.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(failure?{failure}:{}),...(spawnError?{spawnError}:{})};
   await writeFile(join(attempt,'attempt.json'),JSON.stringify(detail,null,2)+'\n',{flag:'wx'});
   await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:`${status} (exit ${code})`,...(detail.failure?{details:detail.failure.code??errText(detail.failure)}:{})});
   if(classification==='UNDETERMINED_FAILURE'||classification==='INCONCLUSIVE'||classification==='LOGCAT_EVIDENCE_UNAVAILABLE')
     await timeline(o.dir,{type:'verification-gap',attempt:number,summary:`Attempt ${number}: ${classification}; failure cause or required evidence not established`,details:'Inspect saved stdout/stderr and device artifacts before attributing a product defect'});
   const checkpoint=await summary(o.dir,o.dir,true);
-  return {...checkpoint,status,...(testReports?{testTotals:testTotals(testReports)}:{}),attempt:number,exitCode:code,...(ui?{ui:ui.stats}:{}),...(spawnError?{spawnError}:{}),...(detail.failure?{failure:detail.failure}:{}),evidenceDir:join(attempt,'evidence'),zip:join(o.dir,'feedback.zip')};
+  return {...checkpoint,status,...(testReports?{testTotals:testTotals(testReports)}:{}),attempt:number,exitCode:code,...(ui?{ui:ui.stats}:runnerResult?.ui?{ui:runnerResult.ui}:{}),...(spawnError?{spawnError}:{}),...(detail.failure?{failure:detail.failure}:{}),evidenceDir:join(attempt,'evidence'),zip:join(o.dir,'feedback.zip')};
   }finally{await ui?.close();}
 }
 async function recordImpactPlan(o) {

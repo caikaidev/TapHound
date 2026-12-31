@@ -26,7 +26,10 @@ echo '[{"window-title":"","package":"dev.taphound.demo","type":"APPLICATION","bo
   const run=async(file,...args)=>{
     const r=await invoke(process.execPath,[join(scripts,file),...args],{cwd,env,timeout:25000})
       .catch(e=>{if(!e.stdout)throw e;return e;});
-    return JSON.parse(r.stdout);
+    const result=JSON.parse(r.stdout);
+    if(file==='field-runner.mjs' && args[0]==='run')
+      assert.equal(r.code??0,({passed:0,failed:1,inconclusive:4,error:3})[result.status],r.stdout);
+    return result;
   };
   const journal=(cmd,...args)=>run('feedback.mjs',cmd,'--dir','journal',...args);
   const exec=(backend,command,...args)=>journal('exec','--package','dev.taphound.demo','--ui-backend',backend,...args,'--','sh','-ec',command);
@@ -248,4 +251,380 @@ esac`,{mode:0o700});
   const first=JSON.parse((await read('journal/attempts/001/evidence/ui-steps.jsonl')).split('\n')[0]);
   assert.equal(first.reads,1);
   assert.ok(first.readMs>=700);
+});
+
+async function planCase(t,steps,overrides={}){
+  const ctx=await setup(t);
+  ctx.env.ADB=fixture('fake-adb.mjs');
+  ctx.env.FAKE_ADB_TRACE=ctx.path('adb.log');
+  ctx.env.FAKE_UI_XML='<hierarchy/>';
+  await writeFile(ctx.path('plan.json'),JSON.stringify({version:2,packageName:'dev.taphound.demo',
+    launchMode:'current',steps,...overrides}));
+  return {...ctx,launch:(backend='auto')=>ctx.journal('run','--plan','plan.json','--backend',backend)};
+}
+
+test('Plan v2 runs an office workflow in one MCP session with fresh evidence',async t=>{
+  const {launch,read,path}=await planCase(t,[
+    {action:'tapIfPresent',target:{text:'Later'}},
+    {action:'longPress',target:{id:'result'},durationMs:800},
+    {action:'swipe',from:[50,150],to:[50,50]},
+    {action:'type',text:'项目周会'},
+    {action:'waitAll',scenario:'edit',targets:[{id:'result'},{text:'Saved'}]},
+    {action:'expect',target:{text:'Error'},absent:true,holdMs:60,timeoutMs:2500},
+    {action:'dump'}
+  ]);
+  const elements=['Hello','Saved'].map((text,i)=>({text,identifier:i?'status':'result',coordinates:{x:i*100,y:50,width:80,height:40}}));
+  await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],elements}));
+  const result=await launch();
+  assert.equal(result.status,'passed',JSON.stringify(result));
+  assert.equal(result.ui.backend,'mobile-mcp');
+  const dir='journal/attempts/001/evidence/';
+  const report=JSON.parse(await read(dir+'field-result.json'));
+  assert.equal(report.steps[0].observation.skipped,true);
+  assert.equal(report.steps[4].observation.matched,2);
+  assert.ok(report.steps[5].observation.consecutiveSamples>=2);
+  assert.match(await read(dir+'dump-6.json'),/Saved/);
+  const records=(await read(dir+'ui-steps.jsonl')).trim().split('\n').map(JSON.parse);
+  assert.equal(records[4].reads,1);
+  const trace=await read('trace');
+  assert.equal(trace.match(/mobile_list_available_devices/g).length,1);
+  assert.match(trace,/项目周会/);
+  assert.doesNotMatch(trace,/mobile_click/);
+  assert.doesNotMatch(await read('adb.log'),/force-stop|monkey/);
+});
+
+test('Plan v2 validates all actions and text capabilities before device work',async t=>{
+  for(const [step,code] of [
+    [{action:'type',text:'你好'},'CAPABILITY_MISSING'],
+    [{action:'swipe',from:[1,2],to:[2,-1]},'PLAN_INVALID'],
+    [{action:'tap',target:{id:'send'},optional:true},'PLAN_INVALID'],
+    [{action:'waitAll',targets:[{id:'ok'}]},'PLAN_INVALID']
+  ]){
+    const {launch,read}=await planCase(t,[{action:'tap',target:{id:'a'}},step,{action:'expect',target:{id:'saved'}}]);
+    const r=await launch('android-cli');
+    assert.equal(r.code,code,JSON.stringify(r));
+    await assert.rejects(read('adb.log'),{code:'ENOENT'});
+    await assert.rejects(read('journal/attempts/001/attempt.json'),{code:'ENOENT'});
+  }
+});
+
+test('Plan v2 checks freshness before Android CLI dispatch and preserves a skipped optional action',async t=>{
+  const {launch,read}=await planCase(t,[
+    {action:'tapIfPresent',target:{text:'Later'}},
+    {action:'tap',target:{id:'title'}},
+    {action:'expect',target:{text:'Hello'},newSinceAction:true}
+  ]);
+  const r=await launch('android-cli');
+  assert.equal(r.failure?.code,'STALE_EXPECTATION',JSON.stringify(r));
+  assert.doesNotMatch(await read('adb.log'),/"input"/);
+});
+
+test('a missing optional query is healthy and a failed read cannot prove absence',async t=>{
+  const {exec,path}=await setup(t);
+  const result=await exec('android-cli','th-ui exists --text Later; th-ui assert-absent --text Error');
+  assert.equal(result.ui.failed,0);
+  await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],sessionFrames:[
+    [{text:'Hello',coordinates:{x:0,y:0,width:100,height:100}}],[]]}));
+  const failed=await exec('mobile-mcp','th-ui exists --text Later || true');
+  assert.equal(failed.failure.code,'UI_STEP_FAILED');
+});
+
+test('Plan v2 refuses to combine two different screens or tap ambiguous hints',async t=>{
+  const item=(text,x)=>({text,coordinates:{x,y:10,width:20,height:20}});
+  const a=item('A',1),b=item('B',50);
+  for(const [first,frames,code] of [
+    [{action:'waitAll',targets:[{text:'A'},{text:'B'}],timeoutMs:900},[[a],[b]],'EXPECT_FAILED'],
+    [{action:'tapIfPresent',target:{text:'A'}},[[a,a]],'TARGET_AMBIGUOUS']
+  ]){
+    const {launch,path,read}=await planCase(t,[first,{action:'expect',target:{text:'B'}}]);
+    await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],sessionFrames:[[a],...frames]}));
+    const r=await launch('mobile-mcp');
+    assert.equal(r.failure?.code,code,JSON.stringify(r));
+    assert.doesNotMatch(await read('trace'),/mobile_click/);
+  }
+});
+
+const resumed='topResumedActivity: dev.taphound.demo/.MainActivity';
+const otherApp='topResumedActivity: org.example.other/.Home';
+const title={action:'expect',target:{id:'title'}};
+const pressTitle={action:'tap',target:{id:'title'},timeoutMs:1800};
+async function runPlan(ctx,backend='android-cli',mode='run'){
+  return ctx.run('field-runner.mjs',mode,'plan.json','--device','FAKE123','--backend',backend,'--out','out');
+}
+
+test('Plan v2 waits out empty foreground samples but never dispatches on missing or foreign foreground',async t=>{
+  for(const [frames,status,code] of [
+    [[resumed,'',resumed],'passed',undefined],
+    [[resumed,''],'inconclusive','UI_OBSERVATION_UNAVAILABLE'],
+    [[resumed,otherApp],'failed','LEFT_APP']
+  ]){
+    const ctx=await planCase(t,[pressTitle,title]);
+    ctx.env.FAKE_ACTIVITIES=JSON.stringify(frames);
+    const r=await runPlan(ctx);
+    assert.equal(r.status,status,JSON.stringify(r.failure));
+    assert.equal(r.failure?.code,code);
+    assert.equal((await ctx.read('adb.log')).match(/"input","tap"/g)?.length??0,code?0:1);
+  }
+});
+
+test('Plan v2 rejects an optional freshness anchor before allocating an attempt',async t=>{
+  const ctx=await planCase(t,[pressTitle,{action:'tapIfPresent',target:{id:'hint'}},{...title,newSinceAction:true}]);
+  assert.equal((await ctx.launch()).code,'PLAN_INVALID');
+  await assert.rejects(ctx.read('adb.log'),{code:'ENOENT'});
+});
+
+test('Plan v2 refuses foreign-only frames for both positive assertions and pre-input freshness',async t=>{
+  for(const steps of [
+    [{...title,timeoutMs:700}],
+    [{action:'waitAll',targets:[{id:'title'},{text:'Hello'}],timeoutMs:700}],
+    [{action:'type',text:'x'},{...title,newSinceAction:true}]
+  ]){
+    const ctx=await planCase(t,steps);
+    ctx.env.FAKE_UI_XML='<hierarchy><node package="com.android.systemui" text="Locked"/></hierarchy>';
+    const r=await runPlan(ctx,'adb');
+    assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+    assert.equal(r.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+    assert.doesNotMatch(await ctx.read('adb.log'),/"input"/);
+    if(steps[0].action==='type')assert.equal(JSON.parse(await ctx.read('out/ui-steps.jsonl')).reads,1);
+  }
+});
+
+test('Plan v2 probe does not launch and a cold run probes only after launcher or activity startup',async t=>{
+  const probe=await planCase(t,[title],{launchMode:'launcher'});
+  assert.equal((await runPlan(probe,'android-cli','probe')).status,'ready');
+  assert.doesNotMatch(await probe.read('adb.log'),/force-stop|monkey/);
+  probe.env.TAPHOUND_ANDROID_COMMAND=probe.path('missing');
+  assert.equal((await runPlan(probe,'android-cli','probe')).code,'NO_BACKEND');
+
+  for(const mode of ['launcher','activity','fallback']){
+    const ctx=await planCase(t,[title],mode==='launcher'?{launchMode:undefined}:{launchMode:'activity',activity:'.MainActivity'});
+    const original=await ctx.read('android');
+    await writeFile(ctx.path('android'),original.replace('#!/bin/sh','#!/bin/sh\ngrep -qE \'"monkey"|"start"\' adb.log || exit 8'));
+    if(mode==='fallback')ctx.env.FAKE_NONEXPORTED='1';
+    const r=await runPlan(ctx);
+    assert.equal(r.status,'passed',JSON.stringify(r.failure));
+    const trace=await ctx.read('adb.log');
+    assert.equal(trace.includes('"monkey"'),mode!=='activity');
+    assert.equal(trace.includes('"start"'),mode!=='launcher');
+    assert.equal(!!r.evidence.launchFallback,mode==='fallback');
+  }
+});
+
+test('current mode stops before input when the app is missing or behind another app',async t=>{
+  for(const code of ['APP_NOT_RUNNING','LEFT_APP']){
+    const ctx=await planCase(t,[pressTitle,title]);
+    if(code==='APP_NOT_RUNNING')ctx.env.FAKE_PID_STATE='missing';
+    else ctx.env.FAKE_ACTIVITIES=JSON.stringify([otherApp]);
+    const r=await runPlan(ctx);
+    assert.equal(r.failure.code,code);
+    assert.equal(r.status,'error');
+    assert.doesNotMatch(await ctx.read('adb.log'),/"input"|force-stop|monkey/);
+  }
+});
+
+test('Plan v2 records optional taps, activity checks and dumps at the same indices',async t=>{
+  const ctx=await planCase(t,[
+    {action:'tapIfPresent',target:{id:'title'}},
+    {action:'expectActivity',activity:'.MainActivity'},
+    {action:'dump'},
+    {action:'waitAll',targets:[{id:'title'},{text:'Hello'}],holdMs:80}
+  ]);
+  const r=await runPlan(ctx);
+  assert.equal(r.status,'passed',JSON.stringify(r.failure));
+  assert.ok(r.steps[0].dispatchedAtMs);
+  assert.equal(r.steps[2].observation.file,'dump-2.json');
+  assert.ok(r.steps[3].observation.consecutiveSamples>=2);
+  const rows=(await ctx.read('out/ui-steps.jsonl')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map(({index,action})=>[index,action]),r.steps.map(({index,action})=>[index,action]));
+});
+
+test('Plan v2 Logcat cannot count a skipped tap even when the next swipe emits the event',async t=>{
+  const ctx=await planCase(t,[
+    {action:'tapIfPresent',target:{id:'notThere'}},
+    {action:'swipe',from:[10,20],to:[40,60]},title
+  ],{logChecks:[{id:'optional',fromStep:0,messageContains:'swipe performed'},
+    {id:'swiped',fromStep:1,messageContains:'swipe performed'}]});
+  ctx.env.FAKE_LOG_FILE=ctx.path('device.log');
+  ctx.env.FAKE_LOG_ON_SWIPE='1';
+  const r=await runPlan(ctx);
+  assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+  assert.deepEqual(r.logcat.checks.map(c=>c.status),['notRun','passed']);
+  assert.equal(r.logcat.checks[1].windowStartMs,r.steps[1].dispatchedAtMs);
+});
+
+test('managed scripts record parse errors and enforce Android CLI clickable ancestry',async t=>{
+  const ctx=await setup(t);
+  await writeFile(ctx.path('android'),(await ctx.read('android')).replace('CLICKABLE','FOCUSABLE'));
+  const result=await ctx.exec('android-cli','th-ui tap --bad-flag || true; th-ui tap --id title || true');
+  assert.equal(result.ui.failed,2);
+  const rows=(await ctx.read('journal/attempts/001/evidence/ui-steps.jsonl')).trim().split('\n').map(JSON.parse);
+  assert.equal(rows[0].error,'ERR_PARSE_ARGS_UNKNOWN_OPTION');
+  assert.equal(rows[1].error,'NOT_CLICKABLE');
+});
+
+test('Plan v2 retries transient ADB failures but an unavailable post-check stays inconclusive',async t=>{
+  const ctx=await planCase(t,[{action:'expect',target:{text:'Hello'},timeoutMs:1500}]);
+  const original=ctx.env.ADB;
+  ctx.env.ADB=ctx.path('adb-wrapper');
+  await writeFile(ctx.env.ADB,`#!/bin/sh
+if [ "$4" = dumpsys ]; then
+  if [ ! -e first ]; then touch first; exit 1; fi
+  if [ -e resumed ]; then exit 1; fi
+  touch resumed
+fi
+exec "${original}" "$@"`,{mode:0o700});
+  const r=await runPlan(ctx,'mobile-mcp');
+  assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+  assert.equal(r.failure.stepIndex,0);
+  assert.equal(r.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+});
+
+test('optional queries abort an over-budget read and never dispatch a late tap',async t=>{
+  const {deviceSession}=await import('../taphound-flash/scripts/device-session.mjs');
+  const {path}=await setup(t);
+  let cancelled=0;
+  const reader={kind:'mobile-mcp',read:(_ms,signal)=>new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>resolve([]),500);
+    signal?.addEventListener('abort',()=>{
+      clearTimeout(timer);
+      cancelled++;
+      reject(Error('aborted'));
+    });
+  })};
+  const {record}=deviceSession(reader,'dev.taphound.demo',path('.'));
+  for(const action of ['exists','tap-if-present']){
+    await assert.rejects(record(action,perform=>perform({action,values:{id:'title',hold:10}})),/--hold/);
+    await assert.rejects(record(action,perform=>perform({action,values:{id:'title',timeout:40}})),
+      {code:'UI_OBSERVATION_UNAVAILABLE'});
+  }
+  assert.equal(cancelled,2);
+});
+
+async function wrapAdb(ctx,script){
+  const original=ctx.env.ADB;
+  ctx.env.ADB=ctx.path('adb-wrapper');
+  await writeFile(ctx.env.ADB,`#!/bin/sh
+${script}
+exec "${original}" "$@"`,{mode:0o700});
+}
+
+test('Plan v2 reports insufficient hold budget after the foreground check',async t=>{
+  const ctx=await planCase(t,[title,{action:'expect',target:{text:'Error'},absent:true,timeoutMs:3000,holdMs:2999}]);
+  await wrapAdb(ctx,'if [ "$4" = dumpsys ]; then sleep 0.05; fi');
+  const r=await runPlan(ctx);
+  assert.equal(r.status,'inconclusive');
+  assert.equal(r.failure.code,'EXPECT_HOLD_UNVERIFIED');
+});
+
+test('Plan v2 startup distinguishes observed process death from an unavailable check',async t=>{
+  const ctx=await planCase(t,[title],{launchMode:'launcher'});
+  ctx.env.FAKE_ACTIVITIES=JSON.stringify(['']);
+  await wrapAdb(ctx,'if [ "$4" = pidof ]; then if [ -e seen ]; then exit 1; fi; touch seen; fi');
+  const attempt=await ctx.launch('android-cli');
+  assert.equal(attempt.exitCode,1,JSON.stringify(attempt));
+  const evidence='attempts/001/evidence/field-result.json';
+  const crash=JSON.parse(await ctx.read('journal/'+evidence));
+  assert.equal(crash.failure.stepIndex,null);
+  assert.equal(crash.failure.code,'APP_CRASHED');
+  assert.equal(crash.status,'failed');
+  const event=await ctx.journal('event','--type','reproduction-confirmed','--attempt','001',
+    '--summary','Observed reported startup crash','--evidence',evidence);
+  assert.equal(event.status,'recorded',JSON.stringify(event));
+  const missing=await planCase(t,[title],{launchMode:'activity',activity:'.MainActivity',launchTimeoutMs:1000});
+  missing.env.FAKE_PID_STATE='missing';
+  const unseen=await runPlan(missing);
+  assert.equal(unseen.status,'inconclusive');
+  assert.equal(unseen.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+  for(const launchMode of ['launcher','current']){
+    const unknown=await planCase(t,[title],{launchMode});
+    unknown.env.FAKE_PID_STATE='unknown';
+    const r=await runPlan(unknown);
+    assert.equal(r.status,'inconclusive');
+    assert.equal(r.failure.code,'CRASH_CHECK_UNAVAILABLE');
+    assert.equal(r.failure.stepIndex,null);
+  }
+});
+
+test('Plan v2 empty diagnostic dump is unavailable evidence',async t=>{
+  const ctx=await planCase(t,[{action:'dump'},title]);
+  await writeFile(ctx.path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],sessionFrames:[[{text:'Hello',coordinates:{x:0,y:0,width:50,height:50}}],[]]}));
+  const r=await runPlan(ctx,'mobile-mcp');
+  assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+  assert.equal(r.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+  assert.equal(r.failure.stepIndex,0);
+});
+
+test('Plan v2 blocked MCP tap has no dispatch timestamp or click',async t=>{
+  const ctx=await planCase(t,[{action:'tap',target:{id:'result'}},title]);
+  await writeFile(ctx.path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],disabled:true}));
+  const r=await runPlan(ctx,'mobile-mcp');
+  assert.equal(r.failure.code,'TARGET_DISABLED');
+  assert.equal(r.steps[0].tap.outcome,'blocked');
+  assert.equal(r.steps[0].dispatchedAtMs,undefined);
+  assert.doesNotMatch(await ctx.read('trace'),/mobile_click/);
+});
+
+test('Plan v2 failed ADB inputs keep stable codes in both reports',async t=>{
+  for(const step of [{action:'swipe',from:[1,2],to:[3,4]},{action:'back'},{action:'type',text:'abc'}]){
+    const ctx=await planCase(t,[step,title]);
+    await wrapAdb(ctx,'if [ "$4" = input ]; then exit 1; fi');
+    const r=await runPlan(ctx);
+    assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+    assert.equal(r.failure.code,'INPUT_DISPATCH_UNCONFIRMED');
+    assert.equal(JSON.parse(await ctx.read('out/ui-steps.jsonl')).error,r.failure.code);
+  }
+});
+
+test('Plan v2 activity launch waits for resume but never acts on a persistent foreign foreground',async t=>{
+  for(const frames of [[otherApp,resumed],[otherApp]]){
+    const ctx=await planCase(t,[title],{launchMode:'activity',activity:'.MainActivity',launchTimeoutMs:2000});
+    ctx.env.FAKE_ACTIVITIES=JSON.stringify(frames);
+    const r=await runPlan(ctx);
+    if(frames.length===2)assert.equal(r.status,'passed',JSON.stringify(r.failure));
+    else{
+      assert.equal(r.failure.code,'LEFT_APP');
+      assert.deepEqual(r.steps,[]);
+      await assert.rejects(ctx.read('android.log'),{code:'ENOENT'});
+    }
+  }
+});
+
+test('MCP input failures cannot establish RED or retry an unconfirmed mutation',async t=>{
+  for(const [step,failTool] of [[{action:'type',text:'周会'},'mobile_type_keys'],[{action:'back'},'mobile_press_button']]){
+    const ctx=await planCase(t,[step,title]);
+    await writeFile(ctx.path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],failTool}));
+    const attempt=await ctx.launch('mobile-mcp');
+    assert.equal(attempt.exitCode,4,JSON.stringify(attempt));
+    const evidence='attempts/001/evidence/field-result.json';
+    const r=JSON.parse(await ctx.read('journal/'+evidence));
+    assert.equal(r.status,'inconclusive');
+    assert.equal(r.failure.code,'INPUT_DISPATCH_UNCONFIRMED');
+    assert.ok(r.steps[0].dispatchedAtMs);
+    assert.equal((await ctx.read('trace')).split(failTool).length,2);
+    const claim=await ctx.journal('event','--type','reproduction-confirmed','--attempt','001',
+      '--summary','Unconfirmed input','--evidence',evidence);
+    assert.equal(claim.code,'INVALID_REPRO');
+  }
+});
+
+test('Plan v2 reserves time for foreground confirmation after a timely absence check',async t=>{
+  const ctx=await planCase(t,[title,{action:'expect',absent:true,target:{text:'Error'},timeoutMs:1500}]);
+  await wrapAdb(ctx,'if [ "$4" = dumpsys ]; then sleep 0.85; fi');
+  const r=await runPlan(ctx);
+  assert.equal(r.status,'passed',JSON.stringify(r.failure));
+  assert.equal(r.ui.reads,2);
+});
+
+test('current mode checks app before probing and preserves failed backend diagnostics',async t=>{
+  for(const code of ['APP_NOT_RUNNING','LEFT_APP','NO_BACKEND']){
+    const ctx=await planCase(t,[title]);
+    ctx.env.TAPHOUND_ANDROID_COMMAND=ctx.path('missing');
+    if(code==='APP_NOT_RUNNING')ctx.env.FAKE_PID_STATE='missing';
+    if(code==='LEFT_APP')ctx.env.FAKE_ACTIVITIES=JSON.stringify([otherApp]);
+    const r=await runPlan(ctx);
+    assert.equal(r.failure.code,code);
+    assert.ok(r.evidence.screenshot);
+    assert.deepEqual(JSON.parse(await ctx.read('out/field-result.json')),r);
+    assert.deepEqual(r.probes.map(p=>p.backend),code==='NO_BACKEND'?['android-cli']:[]);
+  }
 });

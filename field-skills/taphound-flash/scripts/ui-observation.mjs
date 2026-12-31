@@ -9,8 +9,8 @@ export function validateObservationOptions(step, defaultTimeoutMs) {
   }
   if (step.holdMs === undefined) return;
   const timeoutMs = step.timeoutMs ?? defaultTimeoutMs ?? 10000;
-  if (step.action !== 'expect' || !Number.isSafeInteger(step.holdMs) || step.holdMs < 1 || step.holdMs >= timeoutMs) {
-    throw Object.assign(new Error('holdMs requires an expect step and a positive duration shorter than its timeout'), {code:'PLAN_INVALID'});
+  if (!['expect','waitAll'].includes(step.action) || !Number.isSafeInteger(step.holdMs) || step.holdMs < 1 || step.holdMs >= timeoutMs) {
+    throw Object.assign(new Error('holdMs requires an expect or waitAll step and a positive duration shorter than its timeout'), {code:'PLAN_INVALID'});
   }
 }
 
@@ -109,6 +109,24 @@ export async function waitForTarget(readMatches, target, absent, timeoutMs, hold
 }
 
 export function stepFailureStatus(code) {
-  return ['CRASH_CHECK_UNAVAILABLE','UI_OBSERVATION_UNAVAILABLE','TARGET_AMBIGUOUS','TAP_POINT_AMBIGUOUS','TAP_DISPATCH_UNCONFIRMED','EXPECT_HOLD_UNVERIFIED','STALE_EXPECTATION','FRESHNESS_UNVERIFIED'].includes(code)
+  return ['CRASH_CHECK_UNAVAILABLE','UI_OBSERVATION_UNAVAILABLE','TARGET_AMBIGUOUS','TAP_POINT_AMBIGUOUS','TAP_DISPATCH_UNCONFIRMED','INPUT_DISPATCH_UNCONFIRMED','EXPECT_HOLD_UNVERIFIED','STALE_EXPECTATION','FRESHNESS_UNVERIFIED'].includes(code)
     ? 'inconclusive' : 'failed';
+}
+
+// Retry only observations. A confirmed foreign foreground must abort input.
+export async function waitForForeground(read,timeout,expected){
+  try{
+    await waitForTarget(async(ms,signal)=>{
+      let actual;
+      try { actual=await read(ms,signal); }
+      catch(error){
+        if(error.code==='LEFT_APP')throw error;
+        throw Object.assign(new Error(error.message,{cause:error}),{code:'UI_OBSERVATION_UNAVAILABLE'});
+      }
+      return expected && actual!==expected ? [] : [actual];
+    },expected??'app foreground',false,timeout);
+  }catch(error){
+    if(error.code==='TARGET_NOT_FOUND')error.code='ACTIVITY_MISMATCH';
+    throw error;
+  }
 }

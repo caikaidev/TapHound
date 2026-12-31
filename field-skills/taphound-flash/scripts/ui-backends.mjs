@@ -15,7 +15,7 @@ export async function adb(serial,args,timeout=10000,signal){
   return stdout;
 }
 async function adbNodes(serial,ms,signal){
-  const file='/sdcard/th-ui-'+randomUUID()+'.xml';
+  const file='/data/local/tmp/th-ui-'+randomUUID()+'.xml';
   try{
     const result=await adb(serial,['shell','uiautomator','dump',file],ms,signal);
     if(/ERROR:|FAILED|null root node/i.test(result))throw Error('UIAutomator dump failed');
@@ -64,7 +64,7 @@ export async function chooseReader(device,kind,profile){
       probes.push({backend:candidate,error:error.message.slice(0,240)});
     }
   }
-  throw Error('No usable UI backend. '+JSON.stringify(probes));
+  throw Object.assign(Error('No usable UI backend. '+JSON.stringify(probes)),{code:'NO_BACKEND',probes});
 }
 
 // Sample Mobile MCP last. Its on-device service may outlive the host client.

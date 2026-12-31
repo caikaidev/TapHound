@@ -1,3 +1,7 @@
+# Plan v2
+
+Use [Plan v2](plan-v2.md) for device runs. Set scenario on each regression assertion. Index-based scenarioIds and scenarioChecks below apply to version 1 only.
+
 # v3.6 Local feedback, regression gates & device identity
 
 When an attached review requests a result, the final verification step runs the read-only [check-result.json export](check-result.md) after `finish`. Its output goes to the review folder.

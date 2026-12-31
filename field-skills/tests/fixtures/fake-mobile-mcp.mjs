@@ -42,5 +42,6 @@ for await (const line of createInterface({ input:process.stdin })) {
   const result = params?.name
     ? { content:[{type:'text', text:call(params.name, params.arguments)}] }
     : { protocolVersion:'2025-03-26', capabilities:{tools:{}}, serverInfo:{name:'fake-mobile-mcp', version:'1'} };
+  if (params?.name && config.failTool===params.name) result.isError=true;
   process.stdout.write(JSON.stringify({ jsonrpc:'2.0', id, result }) + '\n');
 }

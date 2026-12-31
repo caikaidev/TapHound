@@ -8,9 +8,11 @@
 
 默认保存在 `~/.taphound/`，可将 `TAPHOUND_HOME` 设为工作树外的固定绝对路径。两个目录都只存本地。删除相应 JSON 即可清理。
 
-- `benchmarks/` 按设备序列号保存最新测速结果，特殊字符使用哈希文件名。相同设备、包范围、采样数及选择器在 7 天内复用成功结果，返回 reused。可用 --output 另存一份。测速缓存仅用于复测和报告，不改变默认顺序。Plan v2 和受管脚本的 auto 均先尝试 Mobile MCP，预检不可用时依次尝试 Android CLI、ADB。显式 --ui-profile 或固定后端优先。每次仍读取当前界面。
+- `benchmarks/` 按设备序列号保存最新测速结果，特殊字符使用哈希文件名。相同设备、包范围、采样数及选择器在 7 天内复用成功结果，返回 reused。可用 --output 另存一份。测速缓存用于复测、提示和报告，不改变默认顺序。Plan v2 和受管脚本的 auto 均先尝试 Mobile MCP，预检不可用时依次尝试 Android CLI、ADB。显式 --ui-profile 或固定后端优先。每次仍读取当前界面。
 - `performance/<runId>.json` 在每次 exec 或 run 返回后更新。finish 成功后返回 performance 摘要和 path，final 为 true。写入失败会给出警告，不改变验收结论。报告只保留数值、预定义分类和尝试编号，不能替代原始证据包。
 - 通过 --phase build、install、target-validation、regression、existing-tests 标记阶段。真正重试的执行保留阶段并加 --label retry。retryMs 是明确标记的执行耗时，retryDecisions 是事件数量。repeatedAfterFailureMs 单列未标记、上次同一命令或计划失败或无结论的重复耗时，可能包含必要验证。UI 读取、重试、取证均与阶段耗时重叠。totalMs 截止最终判定，不含其后打包耗时。
+
+普通 auto 选中 Mobile MCP 后，若适用的有效测速记录显示 MCP 未通过读屏检查或选择器未能在每次采样中唯一命中，且有其他推荐后端，`ui.probes` 会出现 `MCP_BENCHMARK_INELIGIBLE`。查看 `warning` 和 `recommended`。测速页面可能不同，预检成功也不能保证后续每个控件都可定位。需要更改后端时，在脚本启动前显式指定。
 
 ## 1. 在稳定页面测速
 

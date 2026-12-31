@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Field Skills 3.25 default to Mobile MCP for Plan v2 and managed auto sessions. Cached benchmarks no longer override backend order. Android CLI and ADB remain preflight fallbacks. Explicit backend pins and managed profiles still take precedence. Finish or export open journals before upgrading.
+- Field Skills 3.25 default to Mobile MCP for Plan v2 and managed auto sessions. Cached benchmarks no longer override backend order. Auto sessions warn when the applicable benchmark found Mobile MCP ineligible and recommended another backend. Android CLI and ADB remain preflight fallbacks. Explicit backend pins and managed profiles still take precedence. Finish or export open journals before upgrading.
 
 - Field auto selection rechecks target application visibility before accepting a reader. Unscoped Mobile MCP raw frames cannot prove absence or qualify for a benchmark recommendation. Use `th-ui benchmark --package APP` for package-specific measurements.
 - Core checks swipe paths during proposal validation and again before dispatch. A scrollTo that already found its target needs no swipe.

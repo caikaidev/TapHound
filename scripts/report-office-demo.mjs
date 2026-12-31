@@ -5,7 +5,6 @@ import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import process from 'node:process';
 import console from 'node:console';
-import {feedbackRevision as current} from '../field-skills/taphound-flash/scripts/feedback-projections.mjs';
 import {checkDialog,checkFrame,pkg,scenarios} from './office-demo-evidence.mjs';
 
 const digest=path=>createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -16,11 +15,16 @@ function readSample(dir){
   const {sha256,runs,series}=load(dir,'summary.json');
   assert.match(sha256,/^[a-f0-9]{64}$/);
   assert.ok(Array.isArray(runs) && runs.length>0);
+  // Validate path components before opening any versioned evidence. Each
+  // completed round must also match its original runtime-context revision.
+  for(const {version,round} of runs){
+    assert.ok(typeof version==='string' && /^[1-9]\d{0,5}\.(?:0|[1-9]\d{0,5})$/.test(version),'Invalid Field revision');
+    assert.ok(Number.isSafeInteger(round)&&round>0);
+  }
   if(series!==undefined){
     assert.ok(backends.includes(series?.backend));
     assert.ok(Number.isInteger(series.rounds)&&series.rounds>=runs.length&&series.rounds<=10);
     const {version}=runs[0];
-    assert.ok(['3.24',current].includes(version));
     assert.ok(runs.every((row,i)=>row.version===version&&row.round===i+1));
     assert.equal(digest(join(dir,version,'tap-check.zip')),series.zipSha256);
   }
@@ -173,15 +177,13 @@ if(series){
   }
 }else{
   assert.equal(samples.length,1);
-  for(const version of ['3.22','3.23','3.24',current]){
+  const versions=[...new Set(runs.map(r=>r.version))].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+  for(const version of versions){
     const rows=runs.filter(r=>r.version===version);
-    if(!rows.length)continue;
-    assert.ok(rows.every(r=>Number.isSafeInteger(r.round)&&r.round>0));
     assert.equal(new Set(rows.map(r=>r.round)).size,rows.length);
     groups.push(summarize(samples[0],rows,{version}));
   }
-  assert.equal(groups.reduce((sum,g)=>sum+g.rounds,0),runs.length);
-  if(groups.length===3)compare(groups);
+  if(groups.length===3 && versions[0]==='3.22' && versions[1]==='3.23')compare(groups);
 }
 console.log(JSON.stringify({sha256,zipSha256:series?.zipSha256,groups},null,2));
 if(groups.some(g=>(g.planned??g.rounds)!==g.completed))process.exitCode=1;

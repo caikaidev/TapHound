@@ -25,7 +25,7 @@ Use the bundled `./taphound-flash/scripts/feedback.mjs` for every attempt. Resol
 
 ## Device verification
 
-Plan v2 and managed scripts in auto mode try Mobile MCP first, then Android CLI and ADB at preflight only. A saved benchmark cannot override this order.
+Plan v2 and managed scripts in auto mode try Mobile MCP first, then Android CLI and ADB at preflight only. Check ui.probes for MCP_BENCHMARK_INELIGIBLE. A saved benchmark can warn about a past failure without changing this order.
 
 Prefer [Plan v2](./taphound-flash/references/plan-v2.md). Use waitAll for simultaneous conditions, holdMs for sustained state and newSinceAction for newly produced content. Keep sequential transitions separate. Use launchMode current only after establishing the starting screen. Keep cold launches for restart checks.
 

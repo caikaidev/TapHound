@@ -78,12 +78,18 @@ test('benchmark checks a required selector and binds the profile to the serial',
   assert.equal(automatic.ui.backend,'mobile-mcp');
   assert.equal(automatic.ui.preference,'default');
   assert.equal(automatic.status,'passed');
+  assert.equal(automatic.ui.probes[0].code,'MCP_BENCHMARK_INELIGIBLE');
+  assert.equal(automatic.ui.probes[0].recommended,'android-cli');
+  assert.match(automatic.ui.probes[0].warning,/selector/i);
+  assert.doesNotMatch(JSON.stringify(automatic.ui.probes),/title|FAKE123|dev.taphound.demo/);
   const pinned=await exec('mobile-mcp','th-ui wait --id result');
   assert.equal(pinned.ui.backend,'mobile-mcp');
+  assert.deepEqual(pinned.ui.probes,[]);
   const selected=await exec('auto','th-ui wait --id title; th-ui tap --text Hello','--ui-profile','profile.json');
   assert.equal(selected.status,'passed',JSON.stringify(selected));
   assert.equal(selected.ui.backend,'android-cli');
   assert.equal(selected.ui.preference,'explicit');
+  assert.deepEqual(selected.ui.probes,[]);
   assert.match(await read('android.log'),/--no-idle/);
   await writeFile(path('profile.json'),JSON.stringify({...result,device:'OTHER'}));
   const wrong=await exec('auto','touch should-not-run','--ui-profile','profile.json');
@@ -271,7 +277,13 @@ test('Plan v2 defaults to MCP despite an Android CLI benchmark and honors an exp
     '--package','dev.taphound.demo','--id','title');
   assert.equal(bench.recommended,'android-cli');
   const prior=await ctx.read('android.log');
+  const probe=await ctx.run('field-runner.mjs','probe','plan.json','--device','FAKE123');
+  assert.equal(probe.selected,'mobile-mcp');
+  assert.equal(probe.probes[0].code,'MCP_BENCHMARK_INELIGIBLE');
+  assert.equal(probe.probes[0].recommended,'android-cli');
   const result=await ctx.journal('run','--plan','plan.json');
+  assert.deepEqual(result.ui.probes,probe.probes);
+  assert.deepEqual(JSON.parse(await ctx.read('journal/attempts/001/attempt.json')).probes,probe.probes);
   assert.equal(result.ui.backend,'mobile-mcp');
   assert.equal(result.ui.preference,'default');
   assert.equal(result.status,'passed');
@@ -280,6 +292,29 @@ test('Plan v2 defaults to MCP despite an Android CLI benchmark and honors an exp
   assert.equal(pinned.ui.backend,'android-cli');
   assert.equal(pinned.ui.preference,'pinned');
   assert.equal(pinned.status,'passed');
+});
+
+test('only a fresh applicable benchmark with explicit MCP ineligibility warns',async t=>{
+  const ctx=await planCase(t,[{action:'expect',target:{text:'Hello'}}]);
+  await ctx.run('th-ui.mjs','benchmark','--device','FAKE123','--samples','1',
+    '--package','dev.taphound.demo','--id','title');
+  const file='home/benchmarks/FAKE123.json';
+  const cached=JSON.parse(await ctx.read(file));
+  const probe=async patch=>{
+    await writeFile(ctx.path(file),JSON.stringify({...cached,...patch}));
+    const r=await ctx.run('field-runner.mjs','probe','plan.json','--device','FAKE123');
+    assert.equal(r.selected,'mobile-mcp');
+    return r.probes;
+  };
+  const other=cached.results.filter(r=>r.backend!=='mobile-mcp');
+  const mobile={backend:'mobile-mcp',eligible:true};
+  for(const patch of [{device:'OTHER'},{createdAt:'2000-01-01'},{packageKey:'different'},
+    {results:other},{results:[...other,mobile]},{results:[...other,null]}]){
+    assert.deepEqual(await probe(patch),[]);
+  }
+  const warnings=await probe({results:[...other,{...mobile,eligible:false,error:'private backend details'}]});
+  assert.equal(warnings[0].code,'MCP_BENCHMARK_INELIGIBLE');
+  assert.doesNotMatch(JSON.stringify(warnings),/private|selector/i);
 });
 
 test('Plan v2 runs an office workflow in one MCP session with fresh evidence',async t=>{

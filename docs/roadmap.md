@@ -25,7 +25,7 @@ gh pr checks 30
 | [PR #28](https://github.com/caikaidev/TapHound/pull/28) 合并提交 `cf1441c`，Field 3.22 | 双独立包、受管会话、Android CLI 窗口读取、按任务重跑 Gradle、计时和上传分片 | 可用于对照的旧版本，不能当作已测的新性能基准 |
 | [PR #29](https://github.com/caikaidev/TapHound/pull/29) 已合并，最终分支提交 `dac2941`，合并提交 `00f3ffb`，Field 3.23 | Plan v2、共享设备操作、可选点击、同屏断言、中文输入选择、按断言标记回归、前台重试和日志派发窗口。[PR 最终检查](https://github.com/caikaidev/TapHound/actions/runs/52876575652/job/163694752730) 通过 | 只作为固定对照版本。存在下述同包系统窗口误匹配 |
 | 2026-12-31，[PR #30](https://github.com/caikaidev/TapHound/pull/30) 已合并，最终分支提交 `41ec547`，合并提交 `435f984`，[quality 通过](https://github.com/caikaidev/TapHound/actions/runs/52894121810/job/163753059682)，Field 3.24 / feedbackRevision 3.24 | 修复窗口定位范围、Core 窗口解析、Core feedback-pack 对项目符号链接及 macOS 临时路径别名的脱敏。新增 Mobile MCP 模拟器校验和离线办公 Demo。更新两包与安装器测试 | 升级前先用原版本完成或导出旧任务，新版新建目录，重新测速 |
-| 分支 `codex/office-backend-benchmark`，基于 `435f984`，Field 3.25 / feedbackRevision 3.25 | 两个独立包的默认 UI 后端均为 Mobile MCP，支持显式覆盖。更新双后端采样与报告 | 用 `gh pr status` 和 `gh pr checks` 核对本分支最新检查。先用旧包完成或导出旧任务，升级后新建目录 |
+| [PR #31](https://github.com/caikaidev/TapHound/pull/31)，分支 `codex/office-backend-benchmark`，基于 `435f984`，Field 3.25 / feedbackRevision 3.25 | 两个独立包的默认 UI 后端均为 Mobile MCP，支持显式覆盖。更新双后端采样与报告 | 用 `gh pr status` 和 `gh pr checks` 核对本分支最新检查。先用旧包完成或导出旧任务，升级后新建目录 |
 
 PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输入未确认、断言后前台校验和 current 模式探测顺序的回归测试。第二轮复审修复覆盖启动闪退 RED、持续采样预算、dump 异常、被拦截点击和 ADB 输入未确认。详见 [失败分类表](plan-v2-design.md)。真机对照时额外核对启动进程、首次前台切换耗时、Compose 点击能力和 /data/local/tmp 的 dump 权限。
 
@@ -106,11 +106,18 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 
 ### Field 3.25 默认后端与验证
 
-- [共享 reader](../field-skills/taphound-flash/scripts/ui-backends.mjs) 在 Plan v2 省略 `--backend` 或指定 auto、脚本使用 `exec --ui-backend auto` 时，先尝试 Mobile MCP。仅预检失败且能力允许时，依次尝试 Android CLI 和 ADB。已开始的会话不切换、不重放输入。固定后端和显式 `--ui-profile` 仍生效。测速缓存保留供复测与指标导出。未更改 Journey Core、全局设置或已安装的用户目录。
+- [共享 reader](../field-skills/taphound-flash/scripts/ui-backends.mjs) 在 Plan v2 省略 `--backend` 或指定 auto、脚本使用 `exec --ui-backend auto` 时，先尝试 Mobile MCP。仅预检失败且能力允许时，依次尝试 Android CLI 和 ADB。已开始的会话不切换、不重放输入。固定后端和显式 `--ui-profile` 仍生效。测速缓存保留供复测、风险提示与指标导出。未更改 Journey Core、全局设置或已安装的用户目录。
 - 在 [会话测试](../field-skills/tests/ui-session.test.mjs) 中，旧版两个入口均复现缓存把 Android CLI 排在前面。新版验证默认选择、显式覆盖、无归属首帧、中文输入约束及执行中不回退。单版本 Demo 基准默认固定 Mobile MCP，历史跨版本 `--compare` 仍固定 Android CLI。
 - API 36 模拟器、相同 Demo 1.2 APK。两个新 ZIP 独立解压，在隔离的 `TAPHOUND_HOME` 中模拟一条有效的 Android CLI 推荐。省略 `--backend`，开启崩溃检查。tap-check 的 IM-02 通过 12 步，tap-fix 的 IM-05 通过 3 步，均记录 `mobile-mcp`、`preference=default` 与 APK 匹配。归档为 INCONCLUSIVE，仅验证后端选择。证据在本机 `examples/office-demo/build/default-325-mjbVMD/`。
 - 另以 3.25 单版本基准复跑四场景，34 步和离线报告复核通过，见本机 `examples/office-demo/build/benchmark-1Y2pwm/`。该轮与本地测试并行，只作回归检查。3.24 原两组报告仍可复核。
-- 3.25 本地检查通过。`npm test` 通过 2350 项、跳过 4 项，`npm run check:field` 通过 247 项和打包安装检查。类型检查、lint、构建、CLI 帮助、品牌重绘无差异及两个独立 ZIP 完整性检查均通过。
+- 3.25 首版本地检查通过。`npm test` 通过 2350 项、跳过 4 项，`npm run check:field` 通过 247 项和打包安装检查。类型检查、lint、构建、CLI 帮助、品牌重绘无差异及两个独立 ZIP 完整性检查均通过。
+
+### PR #31 复审
+
+- [首版检查](https://github.com/caikaidev/TapHound/actions/runs/52897721580/job/163764795965) 对应 `e82d4d2`。普通 auto 仍先用 Mobile MCP。若当前设备和应用范围适用的有效测速记录将 MCP 标为不合格并推荐其他后端，预检选中 MCP 时在 `probes` 中给出 `MCP_BENCHMARK_INELIGIBLE`，区分选择器未唯一命中和读屏失败，保留推荐后端。旧页面的选择器未必适用于当前任务，不能据此自动更换后端。见 [Plan v2 指南](../field-skills/taphound-flash/references/plan-v2.md)。
+- 独立包固定文件顺序与 ZIP 时间戳，反馈证据保留原始时间。两组基准继续核对 ZIP、脚本与 APK 摘要。报告先校验数字版本路径，再逐轮核对 `feedbackRevision`。已复核 3.24 双后端、3.25 单组和三版本历史样本。非法后端值和互斥参数分别报错。
+- 两个独立 ZIP 用模拟服务验证了预检警告。故意让第二步断言查找缺失控件，两包都保留警告并正确返回 `EXPECT_FAILED`。跨时区、改变源文件时间戳后重新打包的字节相同，内容变更会改变摘要。本次复审未重新操作设备。
+- 复审后 `npm run check:field` 通过 250 项，含 Unix socket 受管会话，npm 打包和安装检查通过。`npm test` 通过 2350 项、跳过 4 项。类型检查、lint、构建、CLI 帮助、品牌重绘无差异、两个 ZIP 完整性检查均通过。
 
 ## 当前优先级与完成条件
 

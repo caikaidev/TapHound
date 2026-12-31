@@ -88,7 +88,7 @@ node scripts/report-office-demo.mjs examples/office-demo/build/benchmark-XXXXXX
 
 ### 用同一版本比较两个后端
 
-为避免混用后端，单版本基准默认固定 Mobile MCP，不执行 auto 回退。使用 `--backend` 可固定当前版本的 UI 后端，设备绑定、启动和崩溃检查仍依赖 ADB。此选项与 `--compare` 互斥。先确认模拟器和共享服务可供本次测试独占。两个后端分组执行，脚本不会自行停止服务或切换后端。每次调用都会重新打包，两组之间保持同一工作树和文件时间戳，避免 ZIP 摘要变化。保留两次打印的 Evidence 目录。
+为避免混用后端，单版本基准默认固定 Mobile MCP，不执行 auto 回退。使用 `--backend` 可固定当前版本的 UI 后端，设备绑定、启动和崩溃检查仍依赖 ADB。此选项与 `--compare` 互斥。先确认模拟器和共享服务可供本次测试独占。两个后端分组执行，脚本不会自行停止服务或切换后端。每次调用都会重新打包，独立包使用固定的 ZIP 时间戳和文件顺序。两组请使用相同的打包工具链和文件内容，源文件时间戳变化不影响摘要。保留两次打印的 Evidence 目录。
 
 ```bash
 # 手动确认 mobilecli daemon 已停止，且 Android CLI 插桩未运行
@@ -102,7 +102,7 @@ node scripts/report-office-demo.mjs examples/office-demo/build/benchmark-XXXXXX 
 ```
 
 - 每组第一轮列为 `first`，后续轮列为 `repeat`。是否真正冷启动服务需要另行核实。在同一组内，后端服务可以保持运行，每次 attempt 仍启动独立进程。每轮开始前都冷启动 Demo。
-- 可单独复核一组。对比时校验相同的 APK、tap-check ZIP、运行时脚本摘要和模拟器序列号，逐项复核冻结计划与仓库四份计划的摘要、固定后端、崩溃检查、步骤轨迹及读取统计。Android CLI 使用应用窗口和包名，Mobile MCP 使用 raw 树的资源命名空间，平面列表不满足本基准的取证条件。
+- 可单独复核一组。报告从样本读取数字版本号，逐轮核对目录名和 `feedbackRevision`。复核历史数据时使用采样时的计划文件。对比时校验相同的 APK、tap-check ZIP、运行时脚本摘要和模拟器序列号，逐项复核冻结计划与仓库四份计划的摘要、固定后端、崩溃检查、步骤轨迹及读取统计。Android CLI 使用应用窗口和包名，Mobile MCP 使用 raw 树的资源命名空间，平面列表不满足本基准的取证条件。
 - 两组都完成全部计划轮次且各有相同数量、至少三轮的连续样本时，以 Android CLI 为基线计算 `repeat` 的 journal 中位数降幅。未完成或证据复核失败时返回非零退出码。服务释放时间与错误成员负例单列。
 - `firstStepStartMs` 是 IM-02 从 runner 开始到第一步开始的间隔，包含前台检查与后端预检。它无法单独说明连接成本。`beforeStepsMs` 和 `afterStepsMs` 分别累计四次 runner 在首步前和末步后的时间。`actionReadMs` 按动作汇总每轮步骤读屏时间，再跨轮统计。各项中位数不可相加。
 

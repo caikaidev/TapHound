@@ -18,8 +18,10 @@ if(!/^emulator-\d+$/.test(values.device??'')||!Number.isInteger(rounds)||rounds<
   throw Error('Use --device emulator-PORT [--compare | --backend android-cli|mobile-mcp] [--rounds 1..10]');
 // Keep the historical cross-version comparison pinned to its common backend.
 const backend=values.backend??(values.compare?'android-cli':'mobile-mcp');
-if(!['android-cli','mobile-mcp'].includes(backend) || (values.compare && values.backend!==undefined))
-  throw Error('Use --backend android-cli|mobile-mcp separately from --compare');
+if(!['android-cli','mobile-mcp'].includes(backend))
+  throw Error('Invalid --backend. Choose android-cli or mobile-mcp.');
+if(values.compare && values.backend!==undefined)
+  throw Error('Cannot combine --compare and --backend. Cross-version runs require Android CLI.');
 const root=resolve(import.meta.dirname,'..');
 const cwd=join(root,'examples/office-demo');
 const apk=join(cwd,'build/office-demo.apk');

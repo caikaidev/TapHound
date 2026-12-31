@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {appendFile,cp,mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
+import {appendFile,cp,mkdir,mkdtemp,readFile,rename,rm,utimes,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -40,6 +41,28 @@ test('separate hash roots bind the requested workflow and recheck it after start
   await appendFile(file,'\nchanged\n');
   assert.equal(call('exec','--',process.execPath,'--version').code,'RUNTIME_MISMATCH');
   assert.equal(call('export').status,'exported');
+});
+
+test('standalone ZIPs ignore source timestamps and local time zones but bind content',async t=>{
+  const dir=await sandbox(t);
+  await mkdir(join(dir,'scripts'));
+  const pack=join(dir,'scripts/pack-standalone.mjs');
+  await cp(join(root,'../scripts/pack-standalone.mjs'),pack);
+  for(const name of ['tap-check','tap-fix','taphound-flash']){
+    await cp(join(root,name),join(dir,'field-skills',name),{recursive:true});
+  }
+  const build=async TZ=>{
+    execFileSync(process.execPath,[pack,dir],{cwd:dir,env:{...process.env,TZ}});
+    const hash=async name=>createHash('sha256').update(await readFile(join(dir,name+'.zip'))).digest('hex');
+    return [await hash('tap-check'),await hash('tap-fix')];
+  };
+  const file=join(dir,'field-skills/taphound-flash/FLASH.md');
+  const first=await build('UTC');
+  await utimes(file,946684800,946684800);
+  assert.deepEqual(await build('Asia/Shanghai'),first);
+  await appendFile(file,'changed');
+  const changed=await build('UTC');
+  assert.ok(changed.every((hash,i)=>hash!==first[i]));
 });
 
 for(const skill of ['tap-check','tap-fix']){

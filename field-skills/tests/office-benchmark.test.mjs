@@ -20,19 +20,19 @@ const frame=(backend,values)=>Object.entries(values).map(([id,text])=>({
   id:pkg+':id/'+id,text,visible:true,...(backend==='mobile-mcp'?{resourcePackage:pkg}:{pkg,windowType:'APPLICATION',windowPackage:pkg})
 }));
 
-function series(t,backend,totals){
+function series(t,backend,totals,version='3.25'){
   const dir=mkdtempSync(join(tmpdir(),'th-report-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const sha256=digest('apk');
   const runs=[];
-  save(join(dir,'3.25/tap-check.zip'),'zip');
+  save(join(dir,version,'tap-check.zip'),'zip');
   for(const totalMs of totals){
-    const round=runs.length+1,root=join(dir,'3.25','round-'+round);
+    const round=runs.length+1,root=join(dir,version,'round-'+round);
     const runId=randomUUID();
     const timing={totalMs,insideMs:totalMs-10,outsideMs:10,uiReads:31,uiReadMs:31};
-    const row={version:'3.25',round,completed:true,scenarios:[],wallMs:totalMs+10,exportMs:5,...timing};
+    const row={version,round,completed:true,scenarios:[],wallMs:totalMs+10,exportMs:5,...timing};
     runs.push(row);
-    save(join(root,'runtime-context.json'),{feedbackRevision:'3.25',layout:'standalone',scriptsSha256:digest('scripts')});
+    save(join(root,'runtime-context.json'),{feedbackRevision:version,layout:'standalone',scriptsSha256:digest('scripts')});
     save(join(root,'manifest.json'),{runId,deviceBinding:{serial:device},final:{status:'INCONCLUSIVE',finishedAt:'done'}});
     save(join(dir,'history/performance',runId+'.json'),{...timing,final:true,attemptCount:4,unmeasured:[]});
     for(const [i,id] of scenarios.entries()){
@@ -105,11 +105,28 @@ test('the report rejects mismatched APK, bundle, backend, plan and device eviden
   replace('summary.json',s=>s.replace(digest('apk'),digest('another apk')));
   replace('3.25/tap-check.zip',()=> 'changed');
   const root='3.25/round-1/';
+  replace(root+'runtime-context.json',s=>s.replace('3.25','3.26'));
+  replace(root+'runtime-context.json',s=>s.replace(digest('scripts'),digest('changed')));
   replace(root+'manifest.json',s=>s.replace(device,'other'));
   const attempt=root+'attempts/001/';
   replace(attempt+'evidence/ui-steps.jsonl',s=>s.replace('mobile-mcp','android-cli'));
   replace(attempt+'plan.snapshot.json',s=>s+' ');
   replace(attempt+'evidence/hierarchy.txt',s=>s.replace('U03','U04'));
+});
+
+test('series accept numeric Field revisions independently of the checkout and reject unsafe paths',t=>{
+  const sample=series(t,'mobile-mcp',[160],'3.26');
+  const result=run(sample.dir);
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout).groups[0].version,'3.26');
+  assert.notEqual(run(sample.dir,series(t,'android-cli',[200]).dir).status,0);
+  delete sample.summary.series;
+  sample.persist();
+  for(const version of ['../3.26','3.26/../3.26',3.26]){
+    sample.summary.runs[0].version=version;
+    sample.persist();
+    assert.notEqual(run(sample.dir).status,0);
+  }
 });
 
 test('dialog audit rejects unscoped or ambiguous roots, same-package system controls and stale dialogs',()=>{
@@ -138,11 +155,14 @@ test('a truncated series and two runs of the same backend cannot establish a red
 });
 
 test('the version comparison and unsupported backend combinations fail before device access',()=>{
-  for(const args of [['--backend','auto'],['--compare','--backend','mobile-mcp']]){
+  for(const [args,expected] of [
+    [['--backend','auto'],/Invalid --backend/],
+    [['--compare','--backend','mobile-mcp'],/Cannot combine --compare and --backend/]
+  ]){
     const result=spawnSync(process.execPath,[join(scripts,'benchmark-office-demo.mjs'),'--device',device,...args],{
       encoding:'utf8',env:{PATH:''}
     });
     assert.notEqual(result.status,0);
-    assert.match(result.stderr,/Use --backend/);
+    assert.match(result.stderr,expected);
   }
 });

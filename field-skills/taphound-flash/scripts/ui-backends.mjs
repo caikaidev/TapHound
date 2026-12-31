@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {backends,digest} from './local-history.mjs';
+import {backends,cachedProfile,digest} from './local-history.mjs';
 import {openMobile} from './mobile-session.mjs';
 import {androidLayout} from './android-layout.mjs';
 import {hasAppContent,parseUiXml,selectMatches} from './ui-locator.mjs';
@@ -52,9 +52,23 @@ function usable(nodes,pkg){
   return nodes;
 }
 
+// A cached selector may describe another screen. Warn without changing live
+// selection or exposing the selector, package, serial or provider diagnostics.
+async function mobileBenchmarkWarning(device,pkg){
+  const saved=await cachedProfile(device);
+  if(!saved || saved.recommended==='mobile-mcp' ||
+     (saved.packageKey!==undefined && saved.packageKey!==digest(pkg??'')))return;
+  const mobile=saved.results.find(r=>r?.backend==='mobile-mcp');
+  if(mobile?.eligible!==false)return;
+  const missed=Array.isArray(mobile.targetMatches) && mobile.targetMatches.some(n=>n!==1);
+  const reason=missed?'the selector matched zero or multiple elements in at least one sample':'the UI check failed';
+  return {backend:'mobile-mcp',code:'MCP_BENCHMARK_INELIGIBLE',recommended:saved.recommended,
+    warning:`Mobile MCP was ineligible in the last benchmark because ${reason}. The benchmark recommended ${saved.recommended}.`};
+}
+
 export async function chooseReader(device,kind,profile,pkg){
   // Only an explicit profile may move another reader ahead of Mobile MCP.
-  let order=kind==='auto'?backends:[kind];
+  let order=kind==='auto'?[...backends]:[kind];
   if(profile){
     const saved=JSON.parse(await readFile(profile,'utf8'));
     if(saved?.packageKey!==undefined && saved.packageKey!==digest(pkg??''))
@@ -71,6 +85,10 @@ export async function chooseReader(device,kind,profile,pkg){
       // Auto can try another backend only before the session starts. Fixed
       // CLI/ADB readers still allow diagnostic dumps of system-only frames.
       usable(reader.initial,kind==='auto'||reader.mobile?.raw?pkg:undefined);
+      if(kind==='auto' && !profile && candidate==='mobile-mcp'){
+        const warning=await mobileBenchmarkWarning(device,pkg);
+        if(warning)probes.push(warning);
+      }
       return {...reader,probes,preference:profile?'explicit':kind==='auto'?'default':'pinned'};
     }catch(error){
       await reader?.close();

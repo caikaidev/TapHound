@@ -18,10 +18,28 @@ if(process.env.FAKE_NONEXPORTED && cmd[1]==='am' && cmd[2]==='start'){
   console.error('Permission Denial: not exported');
   process.exit(1);
 }
+// Emit application logs at input dispatch so the real plan runner owns the observation window.
+if(process.env.SIM_VARIANT && cmd[1]==='input' && cmd[2]==='tap'){
+  const variant=process.env.SIM_VARIANT;
+  function emit(tag,content) {appendFileSync(process.env.FAKE_LOG_FILE,`10-30 14:00:01.000  4242  4242 I ${tag}: ${content}\n`);}
+  if (variant === 'busy' || variant === 'busy-fatal') {
+    appendFileSync(process.env.FAKE_LOG_FILE, '10-30 14:00:01.000  1010  1010 I System: noise\n'.repeat(26000));
+    emit('Wrapped/LogProxy','start key=Q9');
+    emit('StorageFacade','persisted key=Q9');
+    if (variant === 'busy-fatal') emit('AndroidRuntime','FATAL EXCEPTION');
+  }
+  if(variant==='pass'||variant==='reverse'||variant==='forbidden') {
+    if(variant==='reverse') { emit('AppLogger','persisted key=Q9'); emit('AppLogger','start key=Q9'); }
+    else { emit('Wrapped/LogProxy','start key=Q9'); emit('StorageFacade','persisted key=Q9'); }
+  } else if(variant==='partial') emit('Wrapped/LogProxy','start key=Q9');
+  if(variant==='forbidden') emit('Wrapped/LogProxy','error invalid state key=Q9');
+}
 if(process.env.FAKE_LOG_ON_SWIPE && cmd[1]==='input' && cmd[2]==='swipe'){
   appendFileSync(process.env.FAKE_LOG_FILE,'10-30 13:00:00.000  4242  4242 I Ui: swipe performed\n');
 }
-const state = process.env.FAKE_PID_STATE ?? 'running';
+const afterLaunch=process.env.FAKE_PID_AFTER_LAUNCH &&
+  readFileSync(process.env.FAKE_ADB_TRACE,'utf8').includes('"dumpsys","activity"');
+const state = afterLaunch ? process.env.FAKE_PID_AFTER_LAUNCH : process.env.FAKE_PID_STATE ?? 'running';
 if (process.env.FAKE_UI_XML || process.env.FAKE_UI_DUMP_ERROR || process.env.FAKE_UI_FRAMES) {
   if (cmd[0] === 'shell' && cmd[1] === 'uiautomator') {
     console.log(process.env.FAKE_UI_DUMP_ERROR ?? 'UI hierarchy dumped');

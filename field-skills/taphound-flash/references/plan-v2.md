@@ -1,12 +1,14 @@
 # Plan v2 · 一次调用执行一段真实业务流程
 
+Field 3.31 只执行 `"version": 2` 的设备计划。旧计划会在分配尝试编号和访问设备前返回 `PLAN_INVALID`。升级前先用原包完成或导出已有任务，再用新包建案。
+
 从 [邮件草稿示例](../templates/office-plan.json) 开始。用项目源码和当前测试设备确认包名、定位器、测试数据及预期。仅使用授权的测试账号和测试数据。示例只保存草稿，不发送邮件。新建任务目录，在项目根目录执行，JOURNAL 指向本 Skill 内的脚本。
 
 ```bash
 node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" --phase target-validation
 ```
 
-运行时先检查整个计划，再读取设备。需要 Node.js 22+ 和在线 ADB，支持 Mobile MCP、Android CLI 或 ADB。省略 --backend 或指定 auto 时，默认先用 Mobile MCP，预检无法读取目标应用时尝试 Android CLI。两者都不可用时停止。测速缓存不改变这个顺序。可用 --backend mobile-mcp 固定后端并禁用回退。已知中途可能出现只有框架 ID 的弹窗时，先看[读屏范围与测速](ui-session.md)。包含中文等非基础输入时只选 Mobile MCP，需保证本机可启动 mcp-server-mobile 或配置 TAPHOUND_MCP_COMMAND。固定不匹配的后端会在启动前被拒绝。步骤执行期间不切换后端。固定 sleep 仅适用于旧版计划。
+运行时先检查整个计划，再读取设备。需要 Node.js 22+ 和在线 ADB，支持 Mobile MCP、Android CLI 或 ADB。省略 --backend 或指定 auto 时，默认先用 Mobile MCP，预检无法读取目标应用时尝试 Android CLI。两者都不可用时停止。测速缓存不改变这个顺序。可用 --backend mobile-mcp 固定后端并禁用回退。已知中途可能出现只有框架 ID 的弹窗时，先看[读屏范围与测速](ui-session.md)。包含中文等非基础输入时只选 Mobile MCP，需保证本机可启动 mcp-server-mobile 或配置 TAPHOUND_MCP_COMMAND。固定不匹配的后端会在启动前被拒绝。步骤执行期间不切换后端。等待页面变化时使用带超时的 expect 或 waitAll。
 
 执行前可在目标页面用 `field-runner.mjs probe` 检查 `probes`。若出现 `MCP_BENCHMARK_INELIGIBLE`，先核对历史测速的页面和选择器是否适用。计划不需要中文等专属输入能力时，可在运行前用 `--backend android-cli` 或 `--backend adb` 固定合适的后端。不要因警告重放已派发的动作。
 

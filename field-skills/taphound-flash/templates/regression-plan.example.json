@@ -1,13 +1,11 @@
 {
-  "version": 1,
+  "version": 2,
   "packageName": "com.example.app",
   "device": "emulator-5554",
-  "scenarioIds": ["normal-chat", "switch-chat"],
-  "scenarioChecks": [{"id":"normal-chat","assertionSteps":[0]},{"id":"switch-chat","assertionSteps":[2]}],
   "verificationMode": "smoke",
   "steps": [
-    { "action": "expect", "target": { "id": "pinned_banner" } },
+    { "action": "expect", "scenario": "normal-chat", "target": { "id": "pinned_banner" } },
     { "action": "tap", "target": { "id": "switch_chat" } },
-    { "action": "expect", "target": { "text": "Other conversation" } }
+    { "action": "expect", "scenario": "switch-chat", "target": { "text": "Other conversation" } }
   ]
 }

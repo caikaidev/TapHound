@@ -38,7 +38,7 @@ async function cli(dir, script, args, env) {
 }
 async function planFile(dir,steps) {
   const path = join(dir,'plan.json');
-  await writeFile(path,JSON.stringify({version:1,packageName:pkg,activity:'.MainActivity',verificationMode:'smoke',steps}));
+  await writeFile(path,JSON.stringify({version:2,packageName:pkg,activity:'.MainActivity',verificationMode:'smoke',steps}));
   return path;
 }
 async function run(dir,backend,steps,env={}) {
@@ -61,9 +61,9 @@ async function mobile(dir,steps,frames,options={}) {
   const exe=join(dir,'mobile.mjs'),trace=join(dir,'mobile.jsonl');
   await copyFile(join(here,'fixtures','fake-mobile-mcp.mjs'),exe);
   await chmod(exe,0o700);
-  await writeFile(join(dir,'mcp-config.json'),JSON.stringify({devices:[serial],frames,...options}));
+  await writeFile(join(dir,'mcp-config.json'),JSON.stringify({devices:[serial],sessionFrames:[frames[0],...frames],...options}));
   await writeFile(trace,'');
-  const result=await run(dir,'mobile-mcp',steps,{TAPHOUND_MCP_COMMAND:exe,FAKE_MCP_TRACE:trace,ADB:'__no_adb__'});
+  const result=await run(dir,'mobile-mcp',steps,{TAPHOUND_MCP_COMMAND:exe,FAKE_MCP_TRACE:trace,FAKE_UI_XML:'<hierarchy/>'});
   const calls=(await readFile(trace,'utf8')).trim().split('\n').map(line=>JSON.parse(line).name);
   return {...result,calls};
 }
@@ -90,7 +90,7 @@ test('ADB uses the tap frame for freshness when a result and button appear toget
   const button = '<node resource-id="open" clickable="true" bounds="[0,0][40,40]"/>';
   const saved = '<node text="Saved" bounds="[80,0][120,40]"/>';
   const {exit,body} = await run(dir,'adb',fresh,{FAKE_ADB_TRACE:trace,
-    FAKE_UI_FRAMES:JSON.stringify([frame(''),frame(button+saved)])});
+    FAKE_UI_FRAMES:JSON.stringify([frame('<node text="Loading"/>'),frame(button+saved)])});
   assert.equal(body.status,'inconclusive');
   assert.equal(exit,4);
   assert.equal(body.failure.code,'STALE_EXPECTATION');
@@ -124,7 +124,7 @@ test('an absent baseline and a readable missing postcondition still fail after o
 test('freshness proof is local to one acknowledged mutation and all of its checks',async()=>{
   const check = {action:'expect',target:{text:'Saved'},newSinceAction:true};
   let sends = 0, reads = 0;
-  const gate = createActionFreshness([{action:'back'},tapOpen,check,{action:'wait',ms:1},
+  const gate = createActionFreshness([{action:'back'},tapOpen,check,{action:'dump'},
     {...check,target:{text:'Second'}},{action:'back'},check],{packageName:pkg,readNodes:async()=>{reads++;return [];}});
   const send = () => ++sends;
   await gate.dispatch(0,send); // No bound assertion: do not read the device.
@@ -143,7 +143,7 @@ test('freshness proof is local to one acknowledged mutation and all of its check
 test('a visible disabled Mobile MCP element satisfies exact and regex expect, and a regex tap is blocked', async t=>{
   const dir = await workspace(t);
   const regex = {text:'^Saved$',match:'regex'};
-  const {body,exit,calls}=await mobile(dir,[expectSaved,{action:'expect',target:regex},{action:'tap',target:regex}],[[{...saved,enabled:false}]]);
+  const {body,exit,calls}=await mobile(dir,[expectSaved,{action:'expect',target:regex},{action:'tap',target:regex},expectSaved],[[{...saved,enabled:false}]]);
   assert.equal(exit,1);
   assert.deepEqual(body.steps.map(step=>step.status),['passed','passed','failed']);
   assert.equal(body.failure.code,'TARGET_DISABLED');
@@ -164,7 +164,7 @@ test('expect hold observes a second frame and records the achieved interval', as
   const dir = await workspace(t);
   const step = {...expectSaved,absent:true,timeoutMs:700,holdMs:40};
   for (const lateCard of [true,false]) {
-    const {body,exit,calls}=await mobile(dir,[step],[[open],lateCard?[saved]:[open]]);
+    const {body,exit,calls}=await mobile(dir,[{action:'expect',target:{id:'open'}},step],[[open],[open],lateCard?[saved]:[open]]);
     assert.ok(calls.filter(name=>name==='mobile_list_elements_on_screen').length>=3);
     if (lateCard) {
       assert.equal(exit,4);
@@ -172,7 +172,7 @@ test('expect hold observes a second frame and records the achieved interval', as
       assert.ok(body.failure.observations.valid>=2);
     } else {
       assert.equal(exit,0);
-      const {observation} = body.steps[0];
+      const {observation} = body.steps[1];
       assert.ok(observation.consecutiveSamples>=2 && observation.observedMs>=40);
     }
   }
@@ -263,7 +263,8 @@ test('unreadable ADB hierarchies produce a journal gap and a readable mismatch c
   const start = await cli(dir,'feedback.mjs',['start','--dir',journal,'--skill','tap-fix','--task','Check Saved','--device',serial]);
   assert.equal(start.exit,0);
   const args = ['run','--dir',journal,'--backend','adb','--plan',path];
-  const unknown = await cli(dir,'feedback.mjs',args,{FAKE_UI_DUMP_ERROR:'ERROR: null root node'});
+  const unknown = await cli(dir,'feedback.mjs',args,{FAKE_ADB_TRACE:join(dir,'trace'),
+    FAKE_UI_FRAMES:JSON.stringify([hierarchy(189),'ERROR: null root node'])});
   assert.equal(unknown.exit,4);
   assert.equal(unknown.body.failure.code,'UI_OBSERVATION_UNAVAILABLE');
   const detail = JSON.parse(await readFile(join(journal,'attempts','001','attempt.json'),'utf8'));
@@ -286,17 +287,17 @@ test('unreadable ADB hierarchies produce a journal gap and a readable mismatch c
   assert.equal((await cli(dir,'feedback.mjs',event('003'))).body.code,'INVALID_REPRO');
 });
 
-test('both plan entry points reject invalid observation and freshness options before device access',async t=>{
+test('probe and run reject invalid observation and freshness options before device access',async t=>{
   const dir = await workspace(t);
   const trace = join(dir,'adb.jsonl');
   await writeFile(trace,'');
   for (const invalid of [{expectedBounds:[0,0,1,1]},{boundsKind:'layout'},{holdMs:0},{holdMs:20,timeoutMs:20},
     {newSinceAction:true},{newSinceAction:'yes'},{newSinceAction:true,absent:true}]) {
     const path = await planFile(dir,[{...expectSaved,...invalid}]);
-    for (const script of ['field-runner.mjs','flash.mjs']) {
-      const {exit,body} = await cli(dir,script,['run',path,'--out',join(dir,'invalid')],{FAKE_ADB_TRACE:trace});
+    for(const args of [['probe',path],['run',path,'--out',join(dir,'invalid')]]){
+      const {exit,body}=await cli(dir,'field-runner.mjs',args,{FAKE_ADB_TRACE:trace});
       assert.equal(exit,2);
-      assert.equal(body.code ?? body.failure.code,'PLAN_INVALID');
+      assert.equal(body.code,'PLAN_INVALID');
     }
   }
   assert.equal(await readFile(trace,'utf8'),'');

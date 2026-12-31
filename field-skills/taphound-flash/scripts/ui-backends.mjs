@@ -38,7 +38,7 @@ async function openReader(kind,device){
       const output=await adb(device,['emu','avd','name'],3000);
       return output.trimEnd().replaceAll('\r\n','\n')===id+'\nOK';
     };
-    const mobile=await openMobile({device,verifyAvd,preferRaw:true},{steps:[]});
+    const mobile=await openMobile({device,verifyAvd,preferRaw:true});
     return {kind,device,mobile,initial:mobile.initialElements,read:mobile.elements,close:mobile.close};
   }
   const read=kind==='android-cli'

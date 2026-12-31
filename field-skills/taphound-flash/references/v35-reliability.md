@@ -4,7 +4,7 @@ Both Skills use the **same** device-safe UI locator, app-derived Logcat checks, 
 
 ## 1. Do NOT rewrite UI plumbing in temporary Bash scripts
 
-For common UI actions use a frozen Flash JSON plan through `feedback.mjs run`. The `field-runner.mjs` and bundled ADB Flash share `scripts/ui-locator.mjs`. Targets have exactly one of `id`, `text`, `desc` and optional `match`:
+For common UI actions use a frozen Plan v2 through `feedback.mjs run`. Device plans and managed scripts share `scripts/ui-locator.mjs`. Targets have exactly one of `id`, `text`, `desc` and optional `match`:
 
 ```json
 {"action":"tap","target":{"desc":"Messages","match":"prefix"}}
@@ -24,7 +24,7 @@ node '<skill-root>/taphound-flash/scripts/ui-probe.mjs' find --device SERIAL --p
 
 Android CLI and ADB taps derive the point from the current accessibility hierarchy. A clickable ancestor can receive a tap on its label. When a different visible, enabled clickable node also covers the chosen point, the runner records `TAP_POINT_AMBIGUOUS` and stops before injection. Overlap elsewhere in the rectangles is allowed. A flat MCP list may omit parentage and clickability. Another named element covering the point with unknown clickability makes that hit inconclusive. Coverage depends on which nodes the backend exposes.
 
-Inspect `steps[].tap` in `field-result.json`. Coordinate actions record the selector, matched bounds, `boundsSource: "accessibility"`, point, and any blocking candidates. The driver can acknowledge a dispatch, or its outcome can be unconfirmed. Use an independent assertion to verify the effect. Accessibility rectangles do not establish layout dimensions. Flash v1 rejects step fields `expectedBounds` and `boundsKind` during validation.
+Inspect `steps[].tap` in `field-result.json`. Coordinate actions record the selector, matched bounds, `boundsSource: "accessibility"`, point, and any blocking candidates. The driver can acknowledge a dispatch, or its outcome can be unconfirmed. Use an independent assertion to verify the effect. Accessibility rectangles do not establish layout dimensions. Plan v2 rejects step fields `expectedBounds` and `boundsKind` during validation.
 
 A normal `expect` can pass on one matching observation. To verify that an error banner stays absent for 500 ms after an action, freeze the duration in the plan.
 

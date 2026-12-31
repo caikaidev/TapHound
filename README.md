@@ -16,7 +16,7 @@ The TapHound Journey is its own JSON protocol with its own recorder, generation,
 
 ## How It Works
 
-The default workflow requires **no Journey, Contract, Project Context, or routine user confirmations**. The coding Agent reviews requirements and source, uses shared tools on a bound device, runs related existing tests, checks impacted B…N scenarios, and archives evidence. Plan v2 requires ADB and defaults to Mobile MCP for UI. Both plan versions and managed scripts can fall back to the official Android CLI during preflight when the plan allows. ADB screen reading requires an explicit pin.
+The default workflow requires **no Journey, Contract, Project Context, or routine user confirmations**. The coding Agent reviews requirements and source, uses shared tools on a bound device, runs related existing tests, checks impacted B…N scenarios, and archives evidence. Plan v2 requires ADB and defaults to Mobile MCP for UI. Plan v2 and managed scripts can fall back to the official Android CLI during preflight when the plan allows. ADB screen reading requires an explicit pin.
 
 Maintainers can start with the [Field Skills handoff](docs/roadmap.md), [architecture](docs/skills-first-architecture.md) and [Plan v2 design](docs/plan-v2-design.md).
 

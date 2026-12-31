@@ -1,6 +1,6 @@
 # Plan v2
 
-Use [Plan v2](plan-v2.md) for device runs. Set scenario on each regression assertion. Index-based scenarioIds and scenarioChecks below apply to version 1 only.
+Use [Plan v2](plan-v2.md) for device runs. Set scenario on each regression assertion.
 
 # v3.6 Local feedback, regression gates & device identity
 
@@ -176,7 +176,7 @@ node "$JOURNAL" event --dir "$FB" --type assertion-evaluated --expectation other
 node "$JOURNAL" finish --dir "$FB" --status FIXED --summary "Target, existing tests, regression all passed"
 ```
 
-`impact-plan.json` names the real project's target, affected scenarios B...N and relevant existing tests; sample file `../templates/impact-plan.example.json` is illustrative only. A regression device plan requires `scenarioIds: ["other-caller"]`, `scenarioChecks: [{"id":"other-caller","assertionSteps":[0]}]` and a real passing `expect` at step index 0; declaring a scenario ID alone cannot satisfy the gate. A custom script uses `attempts/NNN/evidence/scenario-results.json` with version 2, a `scenarios` array of `{id,status:"passed",assertions:[{id:"check",operator:"equals",expected:true,actual:true,evidence:"attempts/003/evidence/observed.json"}]}` (attach each observation as additional `--evidence`). Every required scenario must have a corresponding successful attempt. Existing-test Gate requires a **fresh JUnit XML or Node TAP report** with a nonzero number of *passed* tests; zero, all skipped, stale or failed reports are rejected. The journal saves report copies in `tests/reports/`.
+`impact-plan.json` names the real project's target, affected scenarios B...N and relevant existing tests; sample file `../templates/impact-plan.example.json` is illustrative only. In a regression plan, put `"scenario":"other-caller"` on the corresponding `expect`, `expectActivity` or `waitAll` step. Every assertion marked with that ID must pass. A custom script uses `attempts/NNN/evidence/scenario-results.json` with version 2, a `scenarios` array of `{id,status:"passed",assertions:[{id:"check",operator:"equals",expected:true,actual:true,evidence:"attempts/003/evidence/observed.json"}]}` (attach each observation as additional `--evidence`). Every required scenario must have a corresponding successful attempt. Existing-test Gate requires a **fresh JUnit XML or Node TAP report** with a nonzero number of *passed* tests; zero, all skipped, stale or failed reports are rejected. The journal saves report copies in `tests/reports/`.
 
 If a JUnit suite lists test cases, its declared `tests` total must match the reported cases (including nested suites). A mismatch returns `TEST_REPORT_UNRECOGNIZED`; regenerate the report instead of counting missing cases as passes. Summary-only reports remain supported.
 

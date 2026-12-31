@@ -32,7 +32,7 @@ export function expandFlow(spec,source){
      !Array.isArray(cases)||!cases.length||cases.length>25||!Array.isArray(navigationIds))
     invalid('Expected version 1, sourceAttempt, checkpoint, start, navigationIds and cases');
   validatePlan(source);
-  if(source.version!==2||source.logChecks||source.verificationMode==='full')
+  if(source.logChecks||source.verificationMode==='full')
     invalid('Only UI-only Plan v2 sources can supply navigation');
   const entry=source.steps[checkpoint];
   if(entry?.action!=='waitAll'||!entry.targets.every(exact)||

@@ -31,7 +31,7 @@ For results that could already be visible (previous AI message, saved result car
 Only after an acknowledged input and a matching post-action observation does the expectation report freshness. If the baseline was absent but the result never appears in a readable UI, the assertion still fails normally. Example:
 
 ```json
-{"version":1,"packageName":"com.example.app","steps":[
+{"version":2,"packageName":"com.example.app","steps":[
   {"action":"tap","target":{"id":"send_summary"}},
   {"action":"expect","target":{"desc":"Summary completed for request 123"},"newSinceAction":true}
 ]}

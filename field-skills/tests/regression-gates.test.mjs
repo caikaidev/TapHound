@@ -14,7 +14,7 @@ async function sandbox(fn){const base=await mkdtemp(join(tmpdir(),'tap34-'));try
 function call(cwd,args,env={}){const x=spawnSync(process.execPath,[feedback,...args],{cwd,encoding:'utf8',env:{...process.env,...env},timeout:20000});assert.equal(x.signal,null);return {...JSON.parse(x.stdout||'{}'),exit:x.status};}
 async function fixture(base,override={}){
   const fb=join(base,'feedback');const planPath=join(base,'plan.json');
-  const plan={version:1,packageName:'dev.example.app',steps:[{action:'expect',target:{text:'Done'}}]};await writeFile(planPath,JSON.stringify(plan));
+  const plan={version:2,packageName:'dev.example.app',steps:[{action:'expect',target:{text:'Done'}}]};await writeFile(planPath,JSON.stringify(plan));
   const impact={version:1,changeIntent:'Preserve other routes while fixing A',target:{id:'A',expected:'Done appears'},scenarios:[{id:'B',description:'Old route works',intent:'preserve',risk:'high',required:true},{id:'C',description:'Other call site works',intent:'preserve',risk:'medium',required:true}],existingTests:[{id:'unit1',command:'node --test test.mjs',required:true}],risks:[],...override};
   const impactFile=join(base,'impact.json');await writeFile(impactFile,JSON.stringify(impact));
   assert.equal(call(base,['start','--dir',fb,'--skill','tap-check','--task','Check changed behavior']).exit,0);
@@ -55,7 +55,9 @@ test('PASS after target + old unit tests + scenarios B/C; latest attempt may be 
   const unit=call(base,['exec','--dir',fb,'--',process.execPath,'-e','process.stdout.write("# tests 3\\n# pass 3\\n# fail 0\\n")']);assert.equal(unit.exit,0);
   const xml=await report(base);
   assert.equal(gate(base,fb,'existing-tests',['--attempt','002','--test','unit1','--test-report',xml]).exit,0);
-  const newPlan=JSON.parse(await readFile(planPath,'utf8'));newPlan.scenarioIds=['B','C'];newPlan.steps=[{action:'expect',target:{text:'B expected'}},{action:'expect',target:{text:'C expected'}}];newPlan.scenarioChecks=[{id:'B',assertionSteps:[0]},{id:'C',assertionSteps:[1]}];await writeFile(planPath,JSON.stringify(newPlan));
+  const newPlan=JSON.parse(await readFile(planPath,'utf8'));
+  newPlan.steps=[{action:'expect',scenario:'B',target:{text:'B expected'}},{action:'expect',scenario:'C',target:{text:'C expected'}}];
+  await writeFile(planPath,JSON.stringify(newPlan));
   assert.equal(run(base,fb,planPath).exit,0);
   assert.equal(gate(base,fb,'regression',['--attempt','003','--scenario','B','--scenario','C']).exit,0);
   const finish=()=>call(base,['finish','--dir',fb,'--status','PASS','--summary','Attempt']);
@@ -150,10 +152,9 @@ test('Node TAP parser can evidence existing unit tests instead of assuming build
   assert.equal(result.exit,0,JSON.stringify(result));
 }));
 
-test('a regression plan that only declares scenario IDs with no assertion mapping cannot get a green Gate',()=>sandbox(async base=>{
+test('a regression plan with no scenario on its assertions cannot get a green Gate',()=>sandbox(async base=>{
   const {fb,planPath}=await fixture(base,{existingTests:[],scenarios:[{id:'B',description:'Old behavior still works',intent:'preserve',risk:'high',required:true}]});
   assert.equal(run(base,fb,planPath).exit,0);assert.equal(gate(base,fb,'target',['--attempt','001']).exit,0);
-  const p=JSON.parse(await readFile(planPath,'utf8'));p.scenarioIds=['B'];await writeFile(planPath,JSON.stringify(p));
   assert.equal(run(base,fb,planPath).exit,0);
   assert.equal(gate(base,fb,'regression',['--attempt','002','--scenario','B']).code,'GATE_SCENARIO_EVIDENCE');
   const timeline=await readFile(join(fb,'timeline.jsonl'),'utf8');assert.match(timeline,/GATE_SCENARIO_EVIDENCE/);
@@ -302,7 +303,8 @@ test('target and regression must be distinct in either order, including replacem
   const scenarios=[{id:'B',required:true,description:'history',intent:'preserve',risk:'high'}];
   const {fb,planPath}=await fixture(base,{scenarios});
   const plan=JSON.parse(await readFile(planPath,'utf8'));
-  await writeFile(planPath,JSON.stringify({...plan,scenarioIds:['B'],scenarioChecks:[{id:'B',assertionSteps:[0]}]}));
+  plan.steps[0].scenario='B';
+  await writeFile(planPath,JSON.stringify(plan));
   assert.equal(run(base,fb,planPath).exit,0);
   assert.equal(run(base,fb,planPath).exit,0);
   const target=id=>gate(base,fb,'target',['--attempt',id]);

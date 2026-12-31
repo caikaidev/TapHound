@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Field 3.31 runs only Plan v2 in tap-check and tap-fix. Device plans require online ADB. Use condition-based assertions and put `scenario` on each regression assertion. Older device plans fail with `PLAN_INVALID` before attempt allocation or device access. Finish or export existing journals with the original package. Sealed archives remain available to the offline analyzer. Managed scripts and the separate legacy profile remain available.
+
 - Field 3.30 removes the Appium integration from both standalone Skills. Plan v1, Plan v2 and managed scripts now try Mobile MCP then Android CLI during automatic preflight. Use an explicit ADB pin for diagnostic layout dumps. The offline analyzer still recognizes archived Appium results. Finish or export open journals with the original package before upgrading.
 
 - Field 3.29 adds explicit work phase switches and diagnostic hints for failed UI checks. The offline analyzer ranks unattributed gaps, summarizes direct Gradle options and reads multiple attempt IDs in one pass. On macOS, double-click `scripts/analyze-feedback.command` to select local archives. Existing sealed 3.26 archives work without repackaging.

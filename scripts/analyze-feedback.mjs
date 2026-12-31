@@ -18,7 +18,7 @@ const number=value=>Number.isSafeInteger(value)&&value>=0?value:null;
 // Archived Field runs can contain retired drivers. These labels never enable execution.
 const drivers=[...backends,'appium'];
 const backend=value=>allowed(value,drivers);
-const reason=value=>allowed(value,['APPIUM_NOT_READY','APPIUM_URL_INVALID','APPIUM_ERROR'],fieldReason(value));
+const reason=value=>allowed(value,['APPIUM_NOT_READY','APPIUM_URL_INVALID','APPIUM_ERROR','FLASH_OUTPUT_INVALID'],fieldReason(value));
 function counts(values){
   const result={};
   for(const key of values)result[key]=(result[key]??0)+1;

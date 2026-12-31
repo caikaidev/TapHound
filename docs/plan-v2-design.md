@@ -49,7 +49,7 @@ Agent 负责说明要做什么、预期从哪里来、需要保护哪些其他�
 
 | 顺序 | 代码入口 | 必须保持的行为 |
 |---|---|---|
-| 1 | `feedback.mjs` 的 commandRun、`plan-schema.mjs`、`plan-v2.mjs` | v2 格式和固定后端能力冲突在分配 attempt 前拒绝。运行期设备故障仍保留记录。冻结原计划并计算摘要 |
+| 1 | `feedback.mjs` 的 commandRun、`plan-schema.mjs`、`plan-v2.mjs` | 只接受版本 2 的设备计划。其他版本、格式错误或固定后端能力冲突都在分配 attempt 和访问设备前拒绝。运行期设备故障仍保留记录。冻结原计划并计算摘要 |
 | 2 | `field-runner.mjs` 的 choose、runUi，`app-launch.mjs` | 检查设备、启动日志观察、按启动策略执行。运行时不能换设备或悄悄换后端重做失败步骤 |
 | 3 | `ui-backends.mjs`、`mobile-session.mjs`、`android-layout.mjs` | 选择一个读取后端。探测与实际操作分开。读速推荐不代表具备中文输入和全窗口能力 |
 | 4 | `device-session.mjs`、`ui-locator.mjs`、`ui-observation.mjs` | Plan 在进程内调用。脚本经 `th-ui.mjs` 和 `ui-session.mjs` 进入同一操作层。每步记录读取次数、耗时和失败 |

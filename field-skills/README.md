@@ -1,6 +1,6 @@
-# TapHound Skills v3.30 · Copy Ready
+# TapHound Skills v3.31 · Copy Ready
 
-New Android scenarios use [Plan v2](taphound-flash/references/plan-v2.md). Both ZIPs include the same runtime. Start a fresh feedback directory when upgrading.
+All Field device plans require [Plan v2](taphound-flash/references/plan-v2.md). Both ZIPs include the same runtime. Start a fresh feedback directory when upgrading.
 [真机测速与自定义脚本迁移指南](taphound-flash/references/ui-session.md) covers Mobile MCP session reuse, Android CLI layout and per-step measurements. Finish or export open work before upgrading.
 
 Run `taphound init --agent codex` to install **tap-check** and **tap-fix**.
@@ -75,11 +75,11 @@ Auto-trigger is decided by the coding Agent; explicitly naming the Skill is more
 2. **Fresh-result check when needed.** A positive UI `expect` may specify `"newSinceAction":true`: it observes the target *before* the preceding tap/type/back, then asserts it appears afterward. It refuses old AI messages/result cards that were already present. This is optional and does not itself prove causality unless combined with a unique result or correlated Logcat.
 3. **Critical-first feedback.zip.** The prior ZIP packed files alphabetically, so large logs could displace `summary.md`, Gate JSON, timelines and the final Attempt. v3.6 retains essential metadata first, then raw evidence. `zip-manifest.json` records completeness and omitted paths; bulk logs/screenshots stay locally if over the size budget. A missing essential file is an archive error.
 4. **Async completion recognition.** If `feedback.mjs exec` runs a wrapper that exits 0 but prints a structured nonterminal result such as `{"state":"running","exit_code":null}`, the Attempt is `INCONCLUSIVE` / `ASYNC_NOT_COMPLETED`. Agent must record the actual completed command in a new Attempt before any green gate. Opaque detached processes cannot be detected generically.
-5. **Non-exported Android Activity startup fallback.** Flash can recover to the package Launcher if explicit `am start` is denied due to a non-exported Activity. `"launchMode":"launcher"` can be used explicitly to avoid a direct internal Activity launch. Device serial binding remains unchanged.
+5. **Non-exported Android Activity startup fallback.** Plan v2 can recover to the package Launcher if explicit `am start` is denied due to a non-exported Activity. `"launchMode":"launcher"` can be used explicitly to avoid a direct internal Activity launch. Device serial binding remains unchanged.
 
 ## Preserved from v3.5
 
-- Plan v1, Plan v2 and managed auto sessions try Mobile MCP, then Android CLI during preflight. Only an explicit profile overrides the order in managed auto sessions. Use `--backend adb` or `--ui-backend adb` for an explicit ADB layout dump. ADB on the **same selected serial** is the sidecar for source-derived Logcat, Crash and APK evidence.
+- Plan v2 and managed auto sessions try Mobile MCP, then Android CLI during preflight. Only an explicit profile overrides the order in managed auto sessions. Use `--backend adb` or `--ui-backend adb` for an explicit ADB layout dump. ADB on the **same selected serial** is the sidecar for source-derived Logcat, Crash and APK evidence.
 - Exactly one selected device per case; never fall back to another. The PATH-based ADB guard is best-effort, not an OS sandbox.
 - Target / Existing Tests / Regression **three mandatory evidence-backed gates**; related unit tests require real JUnit XML / TAP counts. Impact plans and test-discovery inventory remain versioned.
 - RED and GREEN in `tap-fix` must retain identical frozen test scripts and expectations; modifying the test can be explained, but cannot silently count as FIXED.

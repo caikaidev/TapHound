@@ -51,7 +51,7 @@ async function publish(dir,home) {
   return JSON.parse(await read(dir,'check-result.json'));
 }
 async function prep(dir,skill='tap-check',options=[]){
-  const home=join(dir,'feedback');const plan=join(dir,'plan.json');await writeFile(plan,'{"version":1,"packageName":"dev.example.app","steps":[{"action":"expect","target":{"text":"Done"}}]}\n');
+  const home=join(dir,'feedback');const plan=join(dir,'plan.json');await writeFile(plan,'{"version":2,"packageName":"dev.example.app","steps":[{"action":"expect","target":{"text":"Done"}}]}\n');
   assert.equal(invoke(dir,['start','--dir',home,'--skill',skill,'--task','Verify form submit',...options]).exit,0);
   const impact=join(dir,'impact-plan.json');
   await writeFile(impact,JSON.stringify({version:1,changeIntent:'Verify form submit',target:{id:'form-submit',expected:'Done element visible'},scenarios:[],existingTests:[],risks:[]}));

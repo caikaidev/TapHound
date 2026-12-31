@@ -16,7 +16,7 @@ TapHound Journey 是本项目自研的 JSON 协议，拥有独立的 Recorder、
 
 ## 工作原理
 
-默认验证不需要预先创建 Journey、Contract 或 Project Context，也不会逐项询问用户。Agent 结合需求和源码建立验证预期，在指定设备上执行目标验证、原有相关单测、影响范围回归，并归档证据。Plan v2 需要 ADB，默认使用 Mobile MCP 操作界面。两版计划和受管脚本都只在预检失败且能力允许时回退到官方 Android CLI。使用 ADB 读屏需显式指定。
+默认验证不需要预先创建 Journey、Contract 或 Project Context，也不会逐项询问用户。Agent 结合需求和源码建立验证预期，在指定设备上执行目标验证、原有相关单测、影响范围回归，并归档证据。Plan v2 需要 ADB，默认使用 Mobile MCP 操作界面。Plan v2 和受管脚本都只在预检失败且能力允许时回退到官方 Android CLI。使用 ADB 读屏需显式指定。
 
 跨会话继续开发时，先看 [交接记录与路线图](docs/roadmap.md)，再按需查阅 [架构决策](docs/skills-first-architecture.md) 和 [Plan v2 设计](docs/plan-v2-design.md)。
 

@@ -12,8 +12,7 @@ const exec=promisify(execFile);
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 const runner=join(root,'taphound-flash','scripts','field-runner.mjs');
 const fakeAdb=join(root,'tests','fixtures','fake-adb.mjs');
-const fakeFlash=join(root,'tests','fixtures','fake-flash.mjs');
-const basePlan={version:1,verificationMode:'full',packageName:'dev.taphound.demo',steps:[{action:'tap',target:{id:'save'}},{action:'expect',target:{text:'Saved'}}],logChecks:[
+const basePlan={version:2,verificationMode:'full',packageName:'dev.taphound.demo',steps:[{action:'tap',target:{id:'save'}},{action:'expect',target:{text:'Saved'}}],logChecks:[
   {id:'request-start',fromStep:0,messageContains:'start key=Q9',sourceRef:'src/logging/Facade.kt:call',orderGroup:'save'},
   {id:'persisted',fromStep:0,messageContains:'persisted key=Q9',sourceRef:'src/storage/Repo.kt:call',orderGroup:'save'}
 ]};
@@ -21,7 +20,8 @@ async function run(t,variant,plan=basePlan,prepend='') {
   const dir=await mkdtemp(join(tmpdir(),'taphound-log-v3-')); t.after(()=>rm(dir,{recursive:true,force:true}));
   const log=join(dir,'device.log'); const p=join(dir,'plan.json');const out=join(dir,'run');
   await writeFile(log,prepend);await writeFile(p,JSON.stringify(plan));
-  const env={...process.env,ADB:fakeAdb,TAPHOUND_FLASH_SCRIPT:fakeFlash,
+  const env={...process.env,ADB:fakeAdb,FAKE_UI_XML:
+    '<hierarchy><node package="dev.taphound.demo" text="Saved" resource-id="save" clickable="true" bounds="[1,1][50,50]"/></hierarchy>',
     TAPHOUND_MCP_COMMAND:'___MCP_NOT_INSTALLED___',FAKE_LOG_FILE:log,SIM_VARIANT:variant};
   try {const r=await exec(process.execPath,[runner,'run',p,'--backend','adb','--out',out],{env,timeout:15000});return {code:0,result:JSON.parse(r.stdout),out};}
   catch(e){if(typeof e.code==='number'&&e.stdout)return {code:e.code,result:JSON.parse(e.stdout),out};throw e;}

@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {backends,cachedProfile,digest} from './local-history.mjs';
+import {backends,digest} from './local-history.mjs';
 import {openMobile} from './mobile-session.mjs';
 import {androidLayout} from './android-layout.mjs';
 import {hasAppContent,parseUiXml,selectMatches} from './ui-locator.mjs';
@@ -53,13 +53,12 @@ function usable(nodes,pkg){
 }
 
 export async function chooseReader(device,kind,profile,pkg){
-  let order=kind==='auto'?[...backends]:[kind];
-  let saved=profile?JSON.parse(await readFile(profile,'utf8')):kind==='auto'?await cachedProfile(device):null;
-  if(saved?.packageKey!==undefined&&saved.packageKey!==digest(pkg??'')){
-    if(profile)throw Error('UI benchmark profile is for another application');
-    saved=null;
-  }
-  if(profile||backends.includes(saved?.recommended)){
+  // Only an explicit profile may move another reader ahead of Mobile MCP.
+  let order=kind==='auto'?backends:[kind];
+  if(profile){
+    const saved=JSON.parse(await readFile(profile,'utf8'));
+    if(saved?.packageKey!==undefined && saved.packageKey!==digest(pkg??''))
+      throw Error('UI benchmark profile is for another application');
     if(saved?.device!==device || !backends.includes(saved.recommended))
       throw Error('UI benchmark profile has no recommendation for this device');
     order=[saved.recommended,...order.filter(x=>x!==saved.recommended)];
@@ -72,8 +71,7 @@ export async function chooseReader(device,kind,profile,pkg){
       // Auto can try another backend only before the session starts. Fixed
       // CLI/ADB readers still allow diagnostic dumps of system-only frames.
       usable(reader.initial,kind==='auto'||reader.mobile?.raw?pkg:undefined);
-      return {...reader,probes,preference:profile?'explicit':kind!=='auto'?'pinned':
-        backends.includes(saved?.recommended)?'cached':'default'};
+      return {...reader,probes,preference:profile?'explicit':kind==='auto'?'default':'pinned'};
     }catch(error){
       await reader?.close();
       if(error.code==='DEVICE_CONFLICT')throw error;

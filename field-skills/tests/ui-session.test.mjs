@@ -74,14 +74,16 @@ test('benchmark checks a required selector and binds the profile to the serial',
   const cached=await run('th-ui.mjs','benchmark','--device','FAKE123','--id','title','--samples','1');
   assert.equal(cached.reused,true);
   assert.equal(cached.createdAt,result.createdAt);
-  const automatic=await exec('auto','th-ui wait --id title');
-  assert.equal(automatic.ui.backend,'android-cli');
-  assert.equal(automatic.ui.preference,'cached');
+  const automatic=await exec('auto','th-ui wait --id result --timeout 1000');
+  assert.equal(automatic.ui.backend,'mobile-mcp');
+  assert.equal(automatic.ui.preference,'default');
+  assert.equal(automatic.status,'passed');
   const pinned=await exec('mobile-mcp','th-ui wait --id result');
   assert.equal(pinned.ui.backend,'mobile-mcp');
   const selected=await exec('auto','th-ui wait --id title; th-ui tap --text Hello','--ui-profile','profile.json');
   assert.equal(selected.status,'passed',JSON.stringify(selected));
   assert.equal(selected.ui.backend,'android-cli');
+  assert.equal(selected.ui.preference,'explicit');
   assert.match(await read('android.log'),/--no-idle/);
   await writeFile(path('profile.json'),JSON.stringify({...result,device:'OTHER'}));
   const wrong=await exec('auto','touch should-not-run','--ui-profile','profile.json');
@@ -262,6 +264,23 @@ async function planCase(t,steps,overrides={}){
     launchMode:'current',steps,...overrides}));
   return {...ctx,launch:(backend='auto')=>ctx.journal('run','--plan','plan.json','--backend',backend)};
 }
+
+test('Plan v2 defaults to MCP despite an Android CLI benchmark and honors an explicit pin',async t=>{
+  const ctx=await planCase(t,[{action:'expect',target:{text:'Hello'}}]);
+  const bench=await ctx.run('th-ui.mjs','benchmark','--device','FAKE123','--samples','1',
+    '--package','dev.taphound.demo','--id','title');
+  assert.equal(bench.recommended,'android-cli');
+  const prior=await ctx.read('android.log');
+  const result=await ctx.journal('run','--plan','plan.json');
+  assert.equal(result.ui.backend,'mobile-mcp');
+  assert.equal(result.ui.preference,'default');
+  assert.equal(result.status,'passed');
+  assert.equal(await ctx.read('android.log'),prior);
+  const pinned=await ctx.launch('android-cli');
+  assert.equal(pinned.ui.backend,'android-cli');
+  assert.equal(pinned.ui.preference,'pinned');
+  assert.equal(pinned.status,'passed');
+});
 
 test('Plan v2 runs an office workflow in one MCP session with fresh evidence',async t=>{
   const {launch,read,path}=await planCase(t,[
@@ -672,7 +691,7 @@ test('Plan v2 auto skips raw frames with unprovable app scope before input',asyn
   }
 });
 
-test('managed auto rechecks cached MCP and falls through foreign Android CLI to ADB',async t=>{
+test('managed auto checks MCP scope despite a successful benchmark and falls through foreign Android CLI to ADB',async t=>{
   const ctx=await setup(t);
   await rawConfig(ctx,[rawView('dev.taphound.demo:id/unique')]);
   const profile=await ctx.run('th-ui.mjs','benchmark','--device','FAKE123','--samples','1','--package','dev.taphound.demo','--id','unique');
@@ -681,7 +700,7 @@ test('managed auto rechecks cached MCP and falls through foreign Android CLI to 
   await writeFile(ctx.path('android'),(await ctx.read('android')).replaceAll('dev.taphound.demo','other.app'));
   const r=await ctx.exec('auto','th-ui wait --id chat --timeout 1500');
   assert.equal(r.status,'passed',JSON.stringify(r.failure));
-  assert.equal(r.ui.preference,'cached');
+  assert.equal(r.ui.preference,'default');
   assert.equal(r.ui.backend,'adb');
   assert.deepEqual(r.ui.probes.map(p=>p.backend),['mobile-mcp','android-cli']);
 });

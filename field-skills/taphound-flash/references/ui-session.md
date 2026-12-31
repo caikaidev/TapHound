@@ -1,6 +1,6 @@
-# 真机操作与测速 · Field Skills 3.24
+# 真机操作与测速 · Field Skills 3.25
 
-3.24 处理新版 Android CLI 窗口树时，只在目标包的 APPLICATION 窗口里匹配业务控件。系统窗口即使与应用同包也不能证明业务状态。应用内容不可读时，缺失断言和可选点击都不能按“没有找到”处理。其他窗口仍参与点击冲突检查。用 th-ui dump 检查 windowType、windowPackage 和 pkg，结合 th-ui windows 与可见内容单独验证 Overlay。旧版仅报告 center、没有 bounds 的控件可用于查找，Field 不据此点击。升级后重新测速。
+自 3.24 起，处理新版 Android CLI 窗口树时，只在目标包的 APPLICATION 窗口里匹配业务控件。系统窗口即使与应用同包也不能证明业务状态。应用内容不可读时，缺失断言和可选点击都不能按“没有找到”处理。其他窗口仍参与点击冲突检查。用 th-ui dump 检查 windowType、windowPackage 和 pkg，结合 th-ui windows 与可见内容单独验证 Overlay。旧版仅报告 center、没有 bounds 的控件可用于查找，Field 不据此点击。
 
 每个业务 Skill 已内置脚本，升级时替换使用中的独立包。请先用旧版完成或导出正在进行的任务，再为新版创建新的反馈目录。需要 Node.js 22+、ADB 以及一台已授权的测试设备。Mobile MCP 和 Android CLI 都是可选项。支持 macOS 和 Linux 上的 Bash 脚本。
 
@@ -8,7 +8,7 @@
 
 默认保存在 `~/.taphound/`，可将 `TAPHOUND_HOME` 设为工作树外的固定绝对路径。两个目录都只存本地。删除相应 JSON 即可清理。
 
-- `benchmarks/` 按设备序列号保存最新测速结果，特殊字符使用哈希文件名。相同设备、包范围、采样数及选择器在 7 天内复用成功结果，返回 reused。可用 --output 另存一份。exec --ui-backend auto 优先实测推荐后端，失败时在操作前探测其他后端。显式 --ui-profile 或固定后端优先。这里只复用后端偏好，每次仍读取当前界面。
+- `benchmarks/` 按设备序列号保存最新测速结果，特殊字符使用哈希文件名。相同设备、包范围、采样数及选择器在 7 天内复用成功结果，返回 reused。可用 --output 另存一份。测速缓存仅用于复测和报告，不改变默认顺序。Plan v2 和受管脚本的 auto 均先尝试 Mobile MCP，预检不可用时依次尝试 Android CLI、ADB。显式 --ui-profile 或固定后端优先。每次仍读取当前界面。
 - `performance/<runId>.json` 在每次 exec 或 run 返回后更新。finish 成功后返回 performance 摘要和 path，final 为 true。写入失败会给出警告，不改变验收结论。报告只保留数值、预定义分类和尝试编号，不能替代原始证据包。
 - 通过 --phase build、install、target-validation、regression、existing-tests 标记阶段。真正重试的执行保留阶段并加 --label retry。retryMs 是明确标记的执行耗时，retryDecisions 是事件数量。repeatedAfterFailureMs 单列未标记、上次同一命令或计划失败或无结论的重复耗时，可能包含必要验证。UI 读取、重试、取证均与阶段耗时重叠。totalMs 截止最终判定，不含其后打包耗时。
 
@@ -48,7 +48,7 @@ node "$S/feedback.mjs" exec --dir "$FB" --package "$PKG" \
 node "$S/feedback.mjs" export --dir "$FB"
 ```
 
-`--ui-profile` 会先尝试同一序列号的推荐后端。未测速可改用 `--ui-backend auto`，顺序为 mobile-mcp、android-cli、adb。仅预检可以回退。需要固定后端时改成 `--ui-backend mobile-mcp`、`--ui-backend android-cli` 或 `--ui-backend adb`。固定模式预检失败会返回 INCONCLUSIVE，脚本不会启动。传统的 `exec --backend` 只标注外部命令，不能与新参数混用。
+`--ui-profile` 会先尝试同一序列号的推荐后端。默认使用 `--ui-backend auto`，顺序为 mobile-mcp、android-cli、adb。仅预检可以回退。需要固定后端时改成 `--ui-backend mobile-mcp`、`--ui-backend android-cli` 或 `--ui-backend adb`。固定模式预检失败会返回 INCONCLUSIVE，脚本不会启动。传统的 `exec --backend` 只标注外部命令，不能与新参数混用。
 
 ## 3. 改造自定义脚本
 

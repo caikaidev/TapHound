@@ -2,10 +2,10 @@
 name: taphound-flash
 metadata:
   author: TapHound
-  version: "3.24-copy-ready"
+  version: "3.25-copy-ready"
 ---
 
-# TapHound Flash — copy-ready UI + Logcat runner v3.24
+# TapHound Flash — copy-ready UI + Logcat runner v3.25
 Use [Plan v2](references/plan-v2.md) for new workflows. The direct flash.mjs interface below is limited to v1.
 
 Internal runtime for tap-check and tap-fix. Always use the copy inside the active workflow.
@@ -16,7 +16,7 @@ The runner is `scripts/field-runner.mjs`, invoked via the **required** feedback 
 
 Label attempts with --phase build, install, target-validation, regression or existing-tests. For a genuine retry retain its original phase and add --label retry. In the final answer summarize the finish response's performance totals, UI reads, retry time, unassigned gaps and report path or warning. Do not attribute gaps to the agent without evidence.
 
-For new multi-step device scripts, read [the session guide](references/ui-session.md). Prefer `feedback.mjs exec --device SERIAL --package APP --ui-backend auto -- bash scenario.sh`. Use `th-ui wait`, `tap`, `long-press` and filtered JSON dumps inside the script. Avoid fixed sleeps, repeated host calls, raw UIAutomator and restarting DeviceServer. Keep ADB for business logs, injections and scoped system checks. Use auto for cached device preferences. Run th-ui.mjs benchmark once on a representative screen for a new device, then use --refresh only when conditions change. For an existing XML-based script, migrate its selectors first or keep legacy exec. For a frozen Flash plan, `run --backend android-cli` reads Android layout with `--no-idle`. Do not feed the impact file to run.
+For new multi-step device scripts, read [the session guide](references/ui-session.md). Prefer `feedback.mjs exec --device SERIAL --package APP --ui-backend auto -- bash scenario.sh`. Use `th-ui wait`, `tap`, `long-press` and filtered JSON dumps inside the script. Avoid fixed sleeps, repeated host calls, raw UIAutomator and restarting DeviceServer. Keep ADB for business logs, injections and scoped system checks. Plan v2 and managed auto sessions try Mobile MCP, Android CLI, then ADB at preflight. Benchmark results are advisory. Pass --ui-profile to exec to prioritize an explicit recommendation. For an existing XML-based script, migrate its selectors first or keep legacy exec. For a frozen Flash plan, `run --backend android-cli` reads Android layout with `--no-idle`. Do not feed the impact file to run.
 
 ## Test plan
 

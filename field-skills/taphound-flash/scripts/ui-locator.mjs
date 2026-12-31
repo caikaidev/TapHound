@@ -84,6 +84,10 @@ function belongsToApp(element, packageName) {
 // Flat MCP lists can omit all package IDs. Once a frame exposes ownership,
 // anonymous wrappers cannot establish that the requested app is visible.
 export function hasAppContent(nodes, pkg) {
+  // A framework-only dialog may coexist with a scoped activity. Ignoring it
+  // would let the underlying page prove a false absence or optional skip.
+  if (nodes.some(node => node.visible !== false && node.resourcePackage === null
+    && (node.id || node.text || node.desc || node.clickable))) return false;
   const scoped = pkg && nodes.some(node => node.pkg);
   return nodes.some(node => node.visible !== false && belongsToApp(node, pkg)
     && (!scoped || node.pkg === pkg) && (node.id || node.text || node.desc));

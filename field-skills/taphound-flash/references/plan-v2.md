@@ -6,7 +6,7 @@
 node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" --phase target-validation
 ```
 
-运行时先检查整个计划，再读取设备。需要 Node.js 22+ 和在线 ADB，支持 Mobile MCP、Android CLI 或 ADB。默认 auto 参考设备测速偏好。包含中文等非基础输入时只选 Mobile MCP，需保证本机可启动 mcp-server-mobile 或配置 TAPHOUND_MCP_COMMAND。固定不匹配的后端会在启动前被拒绝。启动后不切换后端。Appium 和固定 sleep 属于旧版计划。
+运行时先检查整个计划，再读取设备。需要 Node.js 22+ 和在线 ADB，支持 Mobile MCP、Android CLI 或 ADB。默认 auto 参考设备测速偏好，并在预检时核对当前应用是否可读。已知中途可能出现只有框架 ID 的弹窗时，先看[读屏范围与测速](ui-session.md)。包含中文等非基础输入时只选 Mobile MCP，需保证本机可启动 mcp-server-mobile 或配置 TAPHOUND_MCP_COMMAND。固定不匹配的后端会在启动前被拒绝。启动后不切换后端。Appium 和固定 sleep 属于旧版计划。
 
 ## 编写步骤
 

@@ -15,7 +15,11 @@ function call(name, args) {
       launched = true;
       return 'ok';
     case 'mobile_list_elements_on_screen': {
-      if(args.format==='raw'&&config.rawHierarchy)return JSON.stringify(config.rawHierarchy);
+      if(args.format==='raw'&&config.rawHierarchy){
+        if(clicked&&config.afterClickRaw)return JSON.stringify(config.afterClickRaw);
+        if(screenReads++&&config.nextRaw)return JSON.stringify(config.nextRaw);
+        return JSON.stringify(config.rawHierarchy);
+      }
       if (args.format !== 'json' || config.textOnly) return '[100,100] Hello';
       if (config.sessionFrames) return 'Found these elements on screen: ' + JSON.stringify(config.sessionFrames[Math.min(screenReads++,config.sessionFrames.length-1)]);
       if (launched && config.frames) {

@@ -27,7 +27,8 @@ export function parseAndroidLayout(raw,pkg){
     if(b!=null&&(!bounds||bounds.length!==4||!bounds.every(Number.isSafeInteger)))throw Error('Invalid Android layout bounds');
     const pkgName=item.packageName||item.package||parent?.pkg||'';
     const windowType=parent ? parent.windowType :
-      ('content' in item || 'window-title' in item ? item.type??'UNKNOWN' : undefined);
+      ('content' in item || 'window-title' in item ||
+        ['APPLICATION','SYSTEM','INPUT_METHOD'].includes(item.type) ? item.type??'UNKNOWN' : undefined);
     const node={
       id:item.resourceId??item['resource-id']??'',text:item.text??'',
       desc:item.contentDescription??item['content-desc']??'',

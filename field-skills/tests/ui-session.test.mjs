@@ -203,7 +203,7 @@ test('expired benchmarks and wrong serials fall back to fresh detection',async t
     await journal('export');
     assert.equal(JSON.parse(await read('journal/metrics.json')).benchmark,null);
   }
-  await writeFile(path(file),JSON.stringify({...saved,readerRevision:3}));
+  await writeFile(path(file),JSON.stringify({...saved,readerRevision:4}));
   assert.equal((await run('th-ui.mjs',...args)).reused,false);
   await writeFile(path(file),JSON.stringify({...saved,createdAt:'2000-01-01T00:00:00Z'}));
   assert.equal((await run('th-ui.mjs',...args)).reused,false);
@@ -646,4 +646,99 @@ test('current mode checks app before probing and preserves failed backend diagno
     assert.deepEqual(JSON.parse(await ctx.read('out/field-result.json')),r);
     assert.deepEqual(r.probes.map(p=>p.backend),code==='NO_BACKEND'?['android-cli']:[]);
   }
+});
+
+const rawView=(id,text='Hello',children=[])=>({
+  'resource-id':id,text,children,enabled:true,clickable:true,visible:true,
+  rect:{x:10,y:20,width:20,height:40}
+});
+const rawTitle=rawView('dev.taphound.demo:id/title');
+const rawDialog=rawView('android:id/alertTitle','Confirm',[rawView('android:id/button1','OK')]);
+const rawConfig=(ctx,hierarchy,extra={})=>writeFile(ctx.path('mcp-config.json'),
+  JSON.stringify({devices:['FAKE123'],rawHierarchy:{hierarchy},...extra}));
+
+test('Plan v2 auto skips raw frames with unprovable app scope before input',async t=>{
+  for(const hierarchy of [[rawView('')],[rawView('sdk.maps:id/map','Map',[rawTitle])],
+    [rawDialog],[rawTitle,rawDialog],[rawView('another.app:id/title')]]){
+    const ctx=await planCase(t,[pressTitle,title]);
+    await rawConfig(ctx,hierarchy);
+    const r=await runPlan(ctx,'auto');
+    assert.equal(r.status,'passed',JSON.stringify(r.failure));
+    assert.equal(r.backend,'android-cli');
+    assert.equal(r.probes[0].backend,'mobile-mcp');
+    assert.match(r.probes[0].error,/scope|application/i);
+    assert.doesNotMatch(await ctx.read('trace'),/mobile_click/);
+    assert.equal((await ctx.read('adb.log')).match(/"tap"/g)?.length,1);
+  }
+});
+
+test('managed auto rechecks cached MCP and falls through foreign Android CLI to ADB',async t=>{
+  const ctx=await setup(t);
+  await rawConfig(ctx,[rawView('dev.taphound.demo:id/unique')]);
+  const profile=await ctx.run('th-ui.mjs','benchmark','--device','FAKE123','--samples','1','--package','dev.taphound.demo','--id','unique');
+  assert.equal(profile.recommended,'mobile-mcp',JSON.stringify(profile));
+  await rawConfig(ctx,[rawDialog]);
+  await writeFile(ctx.path('android'),(await ctx.read('android')).replaceAll('dev.taphound.demo','other.app'));
+  const r=await ctx.exec('auto','th-ui wait --id chat --timeout 1500');
+  assert.equal(r.status,'passed',JSON.stringify(r.failure));
+  assert.equal(r.ui.preference,'cached');
+  assert.equal(r.ui.backend,'adb');
+  assert.deepEqual(r.ui.probes.map(p=>p.backend),['mobile-mcp','android-cli']);
+});
+
+test('benchmark scopes all samples, selectors and cache reuse without storing package names',async t=>{
+  const ctx=await setup(t);
+  const bench=(...args)=>ctx.run('th-ui.mjs','benchmark','--device','FAKE123','--samples','1','--text','Hello',...args);
+  const mcp=result=>result.results.find(row=>row.backend==='mobile-mcp');
+  await rawConfig(ctx,[rawDialog,rawTitle]);
+  assert.equal(mcp(await bench()).eligible,false);
+  await rawConfig(ctx,[rawTitle,rawView('other.app:id/title')]);
+  const scoped=await bench('--package','dev.taphound.demo');
+  assert.equal(scoped.reused,false);
+  assert.deepEqual(mcp(scoped).targetMatches,[1,1]);
+  assert.equal(mcp(scoped).eligible,true);
+  assert.equal((await bench('--package','dev.taphound.demo')).reused,true);
+  assert.doesNotMatch(await ctx.read('home/benchmarks/FAKE123.json'),/dev\.taphound\.demo/);
+  const wrong=await bench('--package','wrong.package');
+  assert.equal(wrong.reused,false);
+  assert.equal(wrong.recommended,null);
+  await rawConfig(ctx,[rawTitle],{nextRaw:{hierarchy:[rawDialog]}});
+  assert.equal(mcp(await bench('--package','dev.taphound.demo','--refresh')).eligible,false);
+});
+
+test('raw dialog during a session cannot prove absence or switch backend after a tap',async t=>{
+  const ctx=await planCase(t,[pressTitle,{action:'expect',target:{text:'OK'},absent:true,timeoutMs:600},title]);
+  await rawConfig(ctx,[rawTitle],{afterClickRaw:{hierarchy:[rawTitle,rawDialog]}});
+  const r=await runPlan(ctx,'auto');
+  assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+  assert.equal(r.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+  assert.equal((await ctx.read('trace')).match(/mobile_click/g)?.length,1);
+  await assert.rejects(ctx.read('android.log'),{code:'ENOENT'});
+});
+
+test('unscoped MCP preflight cannot bypass a pin or a Unicode input requirement',async t=>{
+  for(const backend of ['auto','mobile-mcp']){
+    const steps=backend==='auto'?[{action:'type',text:'你好'},title]:[pressTitle,title];
+    const ctx=await planCase(t,steps);
+    await rawConfig(ctx,[rawDialog]);
+    const r=await runPlan(ctx,backend);
+    assert.equal(r.failure.code,'NO_BACKEND');
+    assert.deepEqual(r.probes.map(p=>p.backend),['mobile-mcp']);
+    assert.doesNotMatch(await ctx.read('trace'),/mobile_click|mobile_type/);
+    await assert.rejects(ctx.read('android.log'),{code:'ENOENT'});
+  }
+});
+
+test('package-specific profile cannot override another application’s reader',async t=>{
+  const ctx=await setup(t);
+  await rawConfig(ctx,[rawView('other.app:id/result')]);
+  const report=await ctx.run('th-ui.mjs','benchmark','--device','FAKE123','--samples','1',
+    '--package','other.app','--id','result','--output','profile.json');
+  assert.equal(report.recommended,'mobile-mcp');
+  const explicit=await ctx.exec('auto','touch should-not-run','--ui-profile','profile.json');
+  assert.equal(explicit.failure.code,'UI_PREFLIGHT_FAILED');
+  await assert.rejects(ctx.read('should-not-run'),{code:'ENOENT'});
+  await rawConfig(ctx,[rawView('dev.taphound.demo:id/result')]);
+  const auto=await ctx.exec('auto','th-ui wait --id result');
+  assert.equal(auto.ui.preference,'default');
 });

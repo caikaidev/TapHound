@@ -40,3 +40,12 @@ test('out-of-scope windows still block competing taps on the same frame',async()
   const [match]=coordinateMatches(nodes,{text:'item32'},app.package);
   assert.throws(()=>coordinateTap(match),{code:'TAP_POINT_AMBIGUOUS'});
 });
+
+test('empty CLI 1.1 window roots keep ownership without content or window-title',()=>{
+  for(const type of ['APPLICATION','SYSTEM','INPUT_METHOD']){
+    const [node]=parseAndroidLayout(JSON.stringify({type,package:'example.app',bounds:'[0,70][100,100]'}));
+    assert.equal(node.windowType,type);
+    assert.equal(node.windowPackage,'example.app');
+    assert.throws(()=>requireAppFrame([node],'example.app'),{code:'UI_OBSERVATION_UNAVAILABLE'});
+  }
+});

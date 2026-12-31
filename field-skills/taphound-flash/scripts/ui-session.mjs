@@ -8,7 +8,7 @@ import {compact,deviceSession,parseCommand} from './device-session.mjs';
 
 // One private socket per attempt. No network listener, persisted daemon or cross-device requests.
 export async function startSession(device,pkg,kind,profile,evidenceDir){
-  const reader=await chooseReader(device,kind,profile);
+  const reader=await chooseReader(device,kind,profile,pkg);
   let dir,server,closing=false,busy=false,active;
   const sockets=new Set();
   const close=async()=>{

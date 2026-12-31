@@ -84,7 +84,7 @@ export async function openPlanSession(plan,opts,serial,activity){
   const launch={},probed=[];
   let reader,session;
   async function connect(){
-    try { reader=await chooseReader(serial,kind); }
+    try { reader=await chooseReader(serial,kind,undefined,pkg); }
     catch(error){
       probed.push(...(error.probes??[]));
       throw error;

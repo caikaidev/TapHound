@@ -203,7 +203,7 @@ test('expired benchmarks and wrong serials fall back to fresh detection',async t
     await journal('export');
     assert.equal(JSON.parse(await read('journal/metrics.json')).benchmark,null);
   }
-  await writeFile(path(file),JSON.stringify({...saved,readerRevision:2}));
+  await writeFile(path(file),JSON.stringify({...saved,readerRevision:3}));
   assert.equal((await run('th-ui.mjs',...args)).reused,false);
   await writeFile(path(file),JSON.stringify({...saved,createdAt:'2000-01-01T00:00:00Z'}));
   assert.equal((await run('th-ui.mjs',...args)).reused,false);

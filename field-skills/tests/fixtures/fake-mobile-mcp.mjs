@@ -38,8 +38,14 @@ function call(name, args) {
 }
 
 for await (const line of createInterface({ input:process.stdin })) {
-  const { id, params } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
   if (id === undefined) continue;
+  if (method==='tools/list') {
+    const formats=config.rawHierarchy || config.advertiseRaw ? ['json','raw'] : ['json'];
+    const tools=[{name:'mobile_list_elements_on_screen',inputSchema:{properties:{format:{enum:formats}}}}];
+    process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result:{tools}})+'\n');
+    continue;
+  }
   const result = params?.name
     ? { content:[{type:'text', text:call(params.name, params.arguments)}] }
     : { protocolVersion:'2025-03-26', capabilities:{tools:{}}, serverInfo:{name:'fake-mobile-mcp', version:'1'} };

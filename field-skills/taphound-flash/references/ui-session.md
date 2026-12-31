@@ -25,7 +25,8 @@ node "$S/th-ui.mjs" benchmark --device "$SERIAL" --samples 3
 推荐加上页面上唯一、稳定的 `--id et_input` 或 `--text '发送'`。只有每次读取都恰好匹配一个目标的后端才参与推荐。不加选择器时只检查能否读到可识别的节点。报告包含首次启动耗时、后续读取样本、中位数、可见节点数量和目标命中次数。按后续读取中位数推荐，不能据此推断整条链的提速比例。切换 App、客户端版本或页面类型后加 `--refresh` 强制重测。
 
 - Mobile MCP 默认查找 `mcp-server-mobile`。如仅在 IDE 配置过 MCP，请设置 `TAPHOUND_MCP_COMMAND` 为可执行文件的绝对路径。需要参数时使用独立启动脚本。
-- Mobile MCP 1.0.25 可能把模拟器列为 AVD 名称。Plan v2 和受管脚本仍传 `--device emulator-PORT`。仅当 MCP 只列出一台在线 Android 模拟器、ADB 也只看到一台在线模拟器且 `adb -s SERIAL emu avd name` 精确匹配时才接受别名。此路径使用 raw 层级，保留可点击父节点及其他窗口的冲突检查。缺少唯一资源包名的根不能用于业务定位。纯 Compose 无资源 ID 的页面请先验证可观测性。
+- Mobile MCP 1.0.25 可能把模拟器列为 AVD 名称。Plan v2 和受管脚本仍传 `--device emulator-PORT`。仅当 MCP 只列出一台在线 Android 模拟器、ADB 也只看到一台在线模拟器且 `adb -s SERIAL emu avd name` 精确匹配时才接受别名。
+- 序列号和别名均按服务端声明的格式读屏。支持 raw 时保留可点击父节点及其他窗口的冲突检查。未声明支持或显式启用旧版 robot 时使用平面列表。raw 响应无效时停止该次读取，不自动切换到平面格式。缺少唯一资源包名的根不能用于业务定位。纯 Compose 无资源 ID 的页面请先验证可观测性。
 - 两个后端可能争用 UiAutomation。若刚用过 Android CLI，Mobile MCP 报超时或 dump 被终止，先检查是否有其他活动测试。经授权关闭自己启动的测试会话后再重测，避免并行读取。启动后的单次读屏耗时不代表完整计划耗时。
 - Android CLI 需要 `android layout --device=SERIAL --no-idle`，可通过 `TAPHOUND_ANDROID_COMMAND` 指定程序路径。旧版 SDK 里的同名工具可能不支持该命令。
 - 没有可用后端时测速退出码为 4，报告会给出每个后端的原因。若其他工具占用 UiAutomation，先退出相关客户端。不要在脚本里反复杀进程。

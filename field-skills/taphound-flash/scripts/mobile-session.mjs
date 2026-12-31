@@ -37,6 +37,15 @@ class McpClient {
     this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     return work;
   }
+  async supportsRawHierarchy() {
+    // Legacy Android robots advertise the same tool schema but implement only the flat list.
+    if (process.env.MOBILEMCP_LEGACY_ROBOT === '1') return false;
+    const listing = await this.request('tools/list');
+    if (!Array.isArray(listing?.tools)) throw fail('UI_UNAVAILABLE','Invalid Mobile MCP tool list');
+    const reader = listing.tools.find(tool => tool?.name === 'mobile_list_elements_on_screen');
+    const formats = reader?.inputSchema?.properties?.format?.enum;
+    return Array.isArray(formats) && formats.includes('raw');
+  }
   async tool(name, args = {}, timeoutMs=20000) {
     const r = await this.request('tools/call', { name, arguments: args }, Math.min(timeoutMs,20000));
     const text = (r.content ?? []).filter(x => x.type === 'text').map(x => x.text).join('\n');
@@ -63,8 +72,11 @@ function parseMcpElements(raw) {
 // mobilecli's raw Android hierarchy preserves ancestry and the clickability
 // missing from its compact list. Every root stays in the hit-test frame.
 export function parseMobileHierarchy(raw) {
-  const {hierarchy}=JSON.parse(raw);
   const invalid=()=>{throw fail('UI_UNAVAILABLE','Invalid Mobile MCP Android hierarchy');};
+  let payload;
+  try { payload=JSON.parse(raw); } catch { invalid(); }
+  if(!payload||typeof payload!=='object'||Array.isArray(payload))invalid();
+  const {hierarchy}=payload;
   if(!Array.isArray(hierarchy)||!hierarchy.length)invalid();
   const nodes=[];
   function visit(item,parent,owners){
@@ -117,7 +129,8 @@ export async function openMobile(opts, plan, adbSerial, adbActivity) {
     const crashSerial = adbSerial === serial ? serial : undefined;
     if ((opts.requireCrashCheck || plan.logChecks?.length) && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Crash/Logcat evidence');
     if (plan.steps.some(x => x.action === 'expectActivity') && !crashSerial) throw fail('CAPABILITY_MISSING', 'Mobile MCP requires auxiliary ADB for Activity assertions');
-    const raw=!!verifiedAvd;
+    // Negotiate once, before the first observation. Never downgrade a failed raw frame.
+    const raw=opts.preferRaw===true && await client.supportsRawHierarchy();
     const parse=raw?parseMobileHierarchy:parseMcpElements;
     const readElements = ms => client.tool('mobile_list_elements_on_screen', { device: serial, format: raw?'raw':'json' },ms);
     // Keep validation and freshness failures outside the transport boundary.
@@ -129,7 +142,7 @@ export async function openMobile(opts, plan, adbSerial, adbActivity) {
     };
     const initialElements=parse(await readElements());
     return {
-      kind: 'mobile-mcp', device: serial, crashSerial, initialElements, close: () => client.close(),
+      kind: 'mobile-mcp', device: serial, crashSerial, raw, initialElements, close: () => client.close(),
       start: async () => { await client.tool('mobile_terminate_app', { device: serial, packageName: plan.packageName }).catch(() => undefined); await client.tool('mobile_launch_app', { device: serial, packageName: plan.packageName }); },
       elements: async ms => parse(await readElements(ms)),
       tap: (hit,dispatch) => {

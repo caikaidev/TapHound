@@ -115,7 +115,7 @@ async function perform(reader,pkg,action,v,stats,read,dispatch){
     if(action==='wait')return {element:compact(match.element),observation:result.observation};
   }
   if(action==='tap'&&reader.mobile)return {tap:await reader.mobile.tap(match,dispatch)};
-  const tap=coordinateTap(match,{requireClickable:action==='tap'&&reader.kind!=='mobile-mcp',flat:!!reader.mobile});
+  const tap=coordinateTap(match,{requireClickable:action==='tap',flat:reader.mobile?.raw===false});
   const {x,y}=tap.point;
   const p=[String(x),String(y)];
   return {tap:await dispatch(()=>dispatchTap(tap,()=>action==='tap'?input('tap',...p):input('swipe',...p,...p,duration)),match.nodes)};

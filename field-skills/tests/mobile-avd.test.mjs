@@ -31,7 +31,15 @@ test('raw MCP scopes roots by resource namespace and keeps competitors from othe
   assert.throws(()=>parse({...root,children:{}}),{code:'UI_UNAVAILABLE'});
 });
 
-test('only a verified singleton emulator alias can receive MCP reads and clicks',async t=>{
+test('raw MCP reports UI_UNAVAILABLE without including invalid payloads in diagnostics',()=>{
+  for(const raw of ['Found these elements on screen: []','{"hierarchy":','null','[]','true','"text"','{}']){
+    assert.throws(()=>parseMobileHierarchy(raw),{
+      code:'UI_UNAVAILABLE',message:'Invalid Mobile MCP Android hierarchy'
+    });
+  }
+});
+
+async function setup(t){
   const dir=await mkdtemp(join(tmpdir(),'th-avd-'));
   const file=name=>join(dir,name);
   const previous={...process.env};
@@ -46,8 +54,39 @@ test('only a verified singleton emulator alias can receive MCP reads and clicks'
   process.env.FAKE_MCP_TRACE=file('trace');
   await copyFile(join(import.meta.dirname,'fixtures/fake-mobile-mcp.mjs'),file('server'));
   await chmod(file('server'),0o700);
-  const configure=(devices,deviceType='emulator')=>writeFile(file('mcp-config.json'),
-    JSON.stringify({devices,deviceType,rawHierarchy:{hierarchy:[root]}}));
+  const configure=(devices,deviceType='emulator',options={rawHierarchy:{hierarchy:[root]}})=>
+    writeFile(file('mcp-config.json'),JSON.stringify({devices,deviceType,...options}));
+  return {file,configure};
+}
+
+test('MCP negotiates raw by capability for exact emulator and hardware serials',async t=>{
+  const {file,configure}=await setup(t);
+  for(const [device,type] of [['emulator-5554','emulator'],['REAL123','real']]){
+    await configure([device],type);
+    const reader=await chooseReader(device,'mobile-mcp');
+    try{
+      assert.equal(reader.mobile.raw,true);
+      await reader.mobile.tap(hits(await reader.read(3000))[0],send=>send());
+    }finally{await reader.close();}
+  }
+  const calls=(await readFile(file('trace'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.deepEqual(calls.filter(c=>c.args.format).map(c=>c.args.format),['raw','raw','raw','raw']);
+  assert.deepEqual(calls.filter(c=>c.name.includes('click')).map(c=>c.args.device),['emulator-5554','REAL123']);
+});
+
+test('MCP uses JSON only when raw is not advertised and never retries malformed raw as flat',async t=>{
+  const {file,configure}=await setup(t);
+  await configure(['REAL123'],'real',{});
+  const reader=await chooseReader('REAL123','mobile-mcp');
+  try{ assert.equal(reader.mobile.raw,false); }finally{await reader.close();}
+  await configure(['REAL123'],'real',{advertiseRaw:true});
+  await assert.rejects(chooseReader('REAL123','mobile-mcp'),{code:'NO_BACKEND'});
+  const calls=(await readFile(file('trace'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.deepEqual(calls.filter(c=>c.args.format).map(c=>c.args.format),['json','raw']);
+});
+
+test('only a verified singleton emulator alias can receive MCP reads and clicks',async t=>{
+  const {file,configure}=await setup(t);
   const adb=async(second='')=>writeFile(file('adb'),`#!/bin/sh
 if [ "$*" = "devices" ]; then printf 'emulator-5554\\tdevice\\n${second}'; exit 0; fi
 [ "$*" = "-s emulator-5554 emu avd name" ] || exit 1

@@ -1,6 +1,6 @@
 # TapHound 跨会话交接与路线图
 
-**Field 3.28 本地分支已加入[回归导航复用](../field-skills/taphound-flash/references/session-flow.md)，保留[验收报告、可选录像和项目历史](../field-skills/taphound-flash/references/case-report.md)。下一步在获授权的真实项目试点两个 Skill，先看本地报告，再按[反馈分析指南](field-feedback-analysis.md) 分享审查过的摘要。** 默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
+**[PR #34](https://github.com/caikaidev/TapHound/pull/34) · Field 3.28 已加入[回归导航复用](../field-skills/taphound-flash/references/session-flow.md)，保留[验收报告、可选录像和项目历史](../field-skills/taphound-flash/references/case-report.md)。下一步在获授权的真实项目试点两个 Skill，先看本地报告，再按[反馈分析指南](field-feedback-analysis.md) 分享审查过的摘要。** 默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
 
 本轮工作从 [Plan v2 验收清单](plan-v2-design.md#下一轮验收清单)继续，已完成的对照与未验证项见[进度记录](#验收报告与重复回归进度)。
 
@@ -151,16 +151,17 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 
 ## 验收报告与重复回归进度
 
-2026-12-31 · 本地分支 `codex/field-case-reports`，基线 `76f195d`，当前分支无 PR。下列结果来自本地工作树。详细验收方法和待办项统一维护在 [Plan v2](plan-v2-design.md#验收报告与重复回归计划)。
+2026-12-31 · [PR #34](https://github.com/caikaidev/TapHound/pull/34) 已提交评审。分支 `codex/field-case-reports` 在推送前快进到 `main` 的 `3f5393c`，功能提交 `920481e`。下列结果来自本地验证。详细验收方法和待办项统一维护在 [Plan v2](plan-v2-design.md#验收报告与重复回归计划)。
 
 | 日期 | 里程碑 | 已核实的进度 | 待验证 |
 |---|---|---|---|
 | 2026-12-31 | 3.27 报告、录像与历史 | 9 轮历史记录共 306 步离线对照一致。封存、录像保留与项目隔离测试通过 | 真实任务复现、录屏可读性和空间开销、历史命中与失效 |
 | 2026-12-31 | 3.28 会话内路径复用 | 两个独立包用模拟设备复测。两条回归从当前页继续时，点击由 6 次降至 2 次，读屏由 16 次降至 10 次 | 同一 Case 重跑和多个 Case 共用起点的真机净耗时、状态污染与错误拦截 |
+| 2026-12-31 | [PR #34](https://github.com/caikaidev/TapHound/pull/34) 提交评审 | 从 `920481e` 对应的文件树独立打包，两个 ZIP 完整性检查通过。`node --test field-skills/tests/{case-report,session-flow,isolated-skills}.test.mjs` 通过 20 项 | 远端 CI、评审与真机验收 |
 
 ### Field 3.27 本地案例报告与经验检索
 
-- [PR #33](https://github.com/caikaidev/TapHound/pull/33) 已合并，最终分支提交 `76f195d`，合并提交 `3f5393c`。开发分支 `codex/field-case-reports` 基于 `76f195d`。3.27 改动在本地，尚未发布。切换前使用原包完成或导出进行中的任务。
+- [PR #33](https://github.com/caikaidev/TapHound/pull/33) 已合并，最终分支提交 `76f195d`，合并提交 `3f5393c`。开发分支 `codex/field-case-reports` 基于 `76f195d`。3.27 改动随 3.28 一起提交评审，尚未发布。切换前使用原包完成或导出进行中的任务。
 - [报告投影](../field-skills/taphound-flash/scripts/case-report.mjs) 按冻结计划、执行结果、场景断言和门禁关联生成 HTML 与 JSON，随封存事务一起发布。本地报告和[媒体缓存](../field-skills/taphound-flash/scripts/review-media.mjs) 不进入反馈 ZIP。默认 standard 额外采集最多两张 Plan v2 关键帧。视频需要在获授权的绑定设备上显式使用 `start --media video`。对照旧版采证量使用 lite。
 - [历史检索](../field-skills/taphound-flash/scripts/case-history.mjs) 以 Git 公共目录或非 Git 项目真实路径隔离，跨 worktree 可查。只参考历史导航信息，Git 提交相同也要重新验证。先观察真实复用次数、节省的尝试和路径失效率，暂不引入第三个 Skill。
 - 离线核对 `examples/office-demo/build/` 下 `benchmark-MnIFay/3.24`、`benchmark-kfXNJI/3.24` 和 `benchmark-1Y2pwm/3.25` 共 9 轮。每轮 4 个 Demo 场景 34 步，共 306 步的索引、动作和状态与原始记录一致，整体均为 INCONCLUSIVE。首组第 2 轮生成了本机预览 `artifacts/standalone/demo/report.html`。Chrome 1140 和 420 像素宽度下，点击 IM-02 的步骤 11 能展开对应记录并加载原有结束截图。没有把历史结果算作 3.27 设备验收。

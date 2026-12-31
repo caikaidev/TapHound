@@ -7,8 +7,8 @@ export const backends=Object.freeze(['mobile-mcp','android-cli','adb']);
 const home=resolve(process.env.TAPHOUND_HOME||join(homedir(),'.taphound'));
 export const digest=value=>createHash('sha256').update(value).digest('hex');
 const serialKey=device=>/^[a-zA-Z0-9_-]{1,128}$/.test(device)?device:'serial-'+digest(device);
-// Discard recommendations measured before Android CLI window content was parsed.
-const readerRevision=2;
+// Older readers counted system controls as application targets.
+const readerRevision=3;
 const profilePath=device=>join(home,'benchmarks',serialKey(device)+'.json');
 
 async function save(file,data){

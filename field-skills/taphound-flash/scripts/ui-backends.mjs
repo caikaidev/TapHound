@@ -27,7 +27,15 @@ async function adbNodes(serial,ms,signal){
 
 async function openReader(kind,device){
   if(kind==='mobile-mcp'){
-    const mobile=await openMobile({device},{steps:[]});
+    const verifyAvd=async id=>{
+      if(!/^emulator-\d+$/.test(device)||typeof id!=='string'||!/^[\w.-]+$/.test(id))return false;
+      const {stdout}=await execute(process.env.ADB||'adb',['devices'],{timeout:3000});
+      const emulators=stdout.split(/\r?\n/).filter(line=>/^emulator-\d+\s+device\s*$/.test(line));
+      if(emulators.length!==1||emulators[0].split(/\s+/)[0]!==device)return false;
+      const output=await adb(device,['emu','avd','name'],3000);
+      return output.trimEnd().replaceAll('\r\n','\n')===id+'\nOK';
+    };
+    const mobile=await openMobile({device,verifyAvd},{steps:[]});
     return {kind,device,mobile,initial:mobile.initialElements,read:mobile.elements,close:mobile.close};
   }
   const read=kind==='android-cli'

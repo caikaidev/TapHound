@@ -10,11 +10,12 @@ function call(name, args) {
   if (process.env.FAKE_MCP_TRACE) appendFileSync(process.env.FAKE_MCP_TRACE, JSON.stringify({name,args}) + '\n');
   switch (name) {
     case 'mobile_list_available_devices':
-      return JSON.stringify({ devices:config.devices.map(id => ({id, platform:'Android', state:'online'})) });
+      return JSON.stringify({ devices:config.devices.map(id => ({id, platform:'Android', state:'online',type:config.deviceType})) });
     case 'mobile_launch_app':
       launched = true;
       return 'ok';
     case 'mobile_list_elements_on_screen': {
+      if(args.format==='raw'&&config.rawHierarchy)return JSON.stringify(config.rawHierarchy);
       if (args.format !== 'json' || config.textOnly) return '[100,100] Hello';
       if (config.sessionFrames) return 'Found these elements on screen: ' + JSON.stringify(config.sessionFrames[Math.min(screenReads++,config.sessionFrames.length-1)]);
       if (launched && config.frames) {

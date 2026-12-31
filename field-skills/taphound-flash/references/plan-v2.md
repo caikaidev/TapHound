@@ -10,6 +10,7 @@ node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" -
 
 ## 编写步骤
 
+- 3.24 起，Android CLI 窗口树中的业务定位只匹配目标包 APPLICATION 窗口的控件。系统窗口需另查 [窗口与采样指南](ui-session.md)。业务目标缺失不能证明 Overlay 消失。
 - 顶层使用 version 2、packageName 和 1–50 个 steps。默认冷启动。指定 launchMode 为 current 时，先核实应用进程及前台包，保留当前页面。仅在已知起点时使用，并先验证页面身份。冷启动和持久化场景不要跳过重启。指定 activity 可启动指定页面。应用内不可导出的 Activity 可能退回桌面入口。
 - target 只选 id、text、desc 之一，可加 match 为 exact、contains、prefix、regex。默认精确匹配。目标不唯一时停止。时间单位为毫秒，timeoutMs 默认 10000，上限 120000。
 - tap、longPress 使用 target。swipe 使用 from 和 to 两个像素坐标数组，如 [300,800] 到 [300,200]。长按和滑动的 durationMs 为 1–10000，默认 700。type 使用 text，输入前确认焦点。back 返回。涉及发送、删除或真实参与人的操作须先确认已授权。

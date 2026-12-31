@@ -3,7 +3,7 @@ import {appendFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {adb} from './ui-backends.mjs';
-import {coordinateMatches,coordinateTap,validateTarget,dispatchTap} from './ui-locator.mjs';
+import {hasAppContent,coordinateMatches,coordinateTap,validateTarget,dispatchTap} from './ui-locator.mjs';
 import {observeUi,readBeforeDeadline,waitForTarget} from './ui-observation.mjs';
 
 export const compact=({parent,children,...node})=>node;
@@ -20,11 +20,8 @@ const point=value=>{
   return parts.map(s=>String(integer(s,0,65535)));
 };
 
-// Flat MCP lists may not expose package IDs. Once a hierarchy exposes
-// packages, an anonymous wrapper cannot establish that our app is visible.
 export function requireAppFrame(nodes,pkg){
-  const scoped=pkg && nodes.some(node=>node.pkg);
-  if(!nodes.some(node=>node.visible!==false && (!scoped||node.pkg===pkg) && (node.id||node.text||node.desc))){
+  if(!hasAppContent(nodes,pkg)){
     throw Object.assign(Error('No visible app nodes'),{code:'UI_OBSERVATION_UNAVAILABLE'});
   }
   return nodes;

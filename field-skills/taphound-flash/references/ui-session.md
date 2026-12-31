@@ -1,4 +1,6 @@
-# 真机操作与测速 · Field Skills 3.23
+# 真机操作与测速 · Field Skills 3.24
+
+3.24 处理新版 Android CLI 窗口树时，只在目标包的 APPLICATION 窗口里匹配业务控件。系统窗口即使与应用同包也不能证明业务状态。应用内容不可读时，缺失断言和可选点击都不能按“没有找到”处理。其他窗口仍参与点击冲突检查。用 th-ui dump 检查 windowType、windowPackage 和 pkg，结合 th-ui windows 与可见内容单独验证 Overlay。旧版仅报告 center、没有 bounds 的控件可用于查找，Field 不据此点击。升级后重新测速。
 
 每个业务 Skill 已内置脚本，升级时替换使用中的独立包。请先用旧版完成或导出正在进行的任务，再为新版创建新的反馈目录。需要 Node.js 22+、ADB 以及一台已授权的测试设备。Mobile MCP 和 Android CLI 都是可选项。支持 macOS 和 Linux 上的 Bash 脚本。
 
@@ -23,6 +25,8 @@ node "$S/th-ui.mjs" benchmark --device "$SERIAL" --samples 3
 推荐加上页面上唯一、稳定的 `--id et_input` 或 `--text '发送'`。只有每次读取都恰好匹配一个目标的后端才参与推荐。不加选择器时只检查能否读到可识别的节点。报告包含首次启动耗时、后续读取样本、中位数、可见节点数量和目标命中次数。按后续读取中位数推荐，不能据此推断整条链的提速比例。切换 App、客户端版本或页面类型后加 `--refresh` 强制重测。
 
 - Mobile MCP 默认查找 `mcp-server-mobile`。如仅在 IDE 配置过 MCP，请设置 `TAPHOUND_MCP_COMMAND` 为可执行文件的绝对路径。需要参数时使用独立启动脚本。
+- Mobile MCP 1.0.25 可能把模拟器列为 AVD 名称。Plan v2 和受管脚本仍传 `--device emulator-PORT`。仅当 MCP 只列出一台在线 Android 模拟器、ADB 也只看到一台在线模拟器且 `adb -s SERIAL emu avd name` 精确匹配时才接受别名。此路径使用 raw 层级，保留可点击父节点及其他窗口的冲突检查。缺少唯一资源包名的根不能用于业务定位。纯 Compose 无资源 ID 的页面请先验证可观测性。
+- 两个后端可能争用 UiAutomation。若刚用过 Android CLI，Mobile MCP 报超时或 dump 被终止，先检查是否有其他活动测试。经授权关闭自己启动的测试会话后再重测，避免并行读取。启动后的单次读屏耗时不代表完整计划耗时。
 - Android CLI 需要 `android layout --device=SERIAL --no-idle`，可通过 `TAPHOUND_ANDROID_COMMAND` 指定程序路径。旧版 SDK 里的同名工具可能不支持该命令。
 - 没有可用后端时测速退出码为 4，报告会给出每个后端的原因。若其他工具占用 UiAutomation，先退出相关客户端。不要在脚本里反复杀进程。
 

@@ -64,7 +64,7 @@ for(const skill of ['tap-check','tap-fix']){
     const runtime=JSON.parse(await readFile(join(dir,'case/runtime-context.json')));
     assert.equal(runtime.layout,'standalone');
     assert.equal(runtime.skillName,skill);
-    assert.equal(runtime.skillVersion,'3.23-copy-ready');
+    assert.equal(runtime.skillVersion,'3.24-copy-ready');
     assert.equal(runtime.skillVersion,runtime.flashVersion);
     assert.equal(call('exec','--',process.execPath,'--version').status,'passed');
     assert.equal(call('finish','--status','INCONCLUSIVE','--summary','smoke').status,'INCONCLUSIVE');

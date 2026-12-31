@@ -203,7 +203,7 @@ test('expired benchmarks and wrong serials fall back to fresh detection',async t
     await journal('export');
     assert.equal(JSON.parse(await read('journal/metrics.json')).benchmark,null);
   }
-  await writeFile(path(file),JSON.stringify({...saved,readerRevision:1}));
+  await writeFile(path(file),JSON.stringify({...saved,readerRevision:2}));
   assert.equal((await run('th-ui.mjs',...args)).reused,false);
   await writeFile(path(file),JSON.stringify({...saved,createdAt:'2000-01-01T00:00:00Z'}));
   assert.equal((await run('th-ui.mjs',...args)).reused,false);
@@ -351,6 +351,25 @@ const pressTitle={action:'tap',target:{id:'title'},timeoutMs:1800};
 async function runPlan(ctx,backend='android-cli',mode='run'){
   return ctx.run('field-runner.mjs',mode,'plan.json','--device','FAKE123','--backend',backend,'--out','out');
 }
+
+test('Plan v2 cannot prove absence or tap a same-package system control from a system-only frame',async t=>{
+  const frame=[{type:'SYSTEM',package:'dev.taphound.demo',content:[
+    {'resource-id':'title',interactions:['CLICKABLE'],bounds:'[0,0][40,40]'}
+  ]}];
+  for(const first of [
+    {action:'expect',target:{id:'error'},absent:true,timeoutMs:800},
+    {action:'tapIfPresent',target:{id:'title'}}
+  ]){
+    const ctx=await planCase(t,[first,title]);
+    await writeFile(ctx.path('android'),`#!/bin/sh
+echo '${JSON.stringify(frame)}'
+`);
+    const r=await runPlan(ctx);
+    assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+    assert.equal(r.failure.code,'UI_OBSERVATION_UNAVAILABLE');
+    assert.doesNotMatch(await ctx.read('adb.log'),/"input"/);
+  }
+});
 
 test('Plan v2 waits out empty foreground samples but never dispatches on missing or foreign foreground',async t=>{
   for(const [frames,status,code] of [

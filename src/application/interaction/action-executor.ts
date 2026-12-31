@@ -38,11 +38,12 @@ function commandResult(result: CommandResult): ActionExecutionResult {
   return { status: "succeeded" };
 }
 
-function swipePoints(
+export function resolveSwipePath(
+  layout: readonly LayoutElement[],
   bounds: Bounds,
   direction: Extract<JourneyStep, { action: "swipe" }>["direction"],
   distancePercent: number
-): { from: Point; to: Point } {
+): { from: Point; to: Point } | undefined {
   const centerX = (bounds.left + bounds.right) / 2;
   const centerY = (bounds.top + bounds.bottom) / 2;
   const horizontalDistance = (bounds.right - bounds.left) * distancePercent;
@@ -68,7 +69,7 @@ function swipePoints(
   } satisfies Record<string, { from: Point; to: Point }>;
 
   const selected = points[direction];
-  return {
+  const path = {
     from: {
       x: Math.round(selected.from.x),
       y: Math.round(selected.from.y)
@@ -78,6 +79,7 @@ function swipePoints(
       y: Math.round(selected.to.y)
     }
   };
+  return touchIsCovered(layout, path.from, path.to) ? undefined : path;
 }
 
 /** Taps and axis-aligned swipes use half-open Android window bounds. */
@@ -172,8 +174,8 @@ export class ActionExecutor {
     durationMs: number,
     signal?: AbortSignal
   ): Promise<ActionExecutionResult> {
-    const points = swipePoints(bounds, direction, distancePercent);
-    if (touchIsCovered(layout, points.from, points.to)) {
+    const points = resolveSwipePath(layout, bounds, direction, distancePercent);
+    if (!points) {
       return failed("Swipe path is covered by another window");
     }
     this.beforeMutation?.();

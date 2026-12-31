@@ -16,6 +16,7 @@ import {
 import {
   locatorEvidenceForElement
 } from "../../domain/locator-evidence.js";
+import { resolveSwipePath, type ActionTarget } from "../interaction/action-executor.js";
 import {
   resolveActionTarget,
   type TargetedAction
@@ -60,7 +61,7 @@ function requireActionTarget(
   action: TargetedAction,
   locator: Locator,
   touchPolicy?: TouchPolicy
-): void {
+): ActionTarget {
   const resolved = resolveActionTarget(
     snapshot.layout,
     action,
@@ -71,6 +72,7 @@ function requireActionTarget(
   if (resolved.status !== "found") {
     rejectResolution(resolved);
   }
+  return resolved.target;
 }
 
 /**
@@ -172,26 +174,26 @@ function validateAction(
     requireElementTouch(snapshot, proposal);
     return;
   }
-  if (
-    proposal.action === "click"
-    || proposal.action === "longClick"
-    || proposal.action === "swipe"
-  ) {
+  if (proposal.action === "click" || proposal.action === "longClick") {
     requireActionTarget(snapshot, proposal.action, proposal.locator);
     return;
   }
-  if (proposal.action === "scrollTo") {
-    requireActionTarget(snapshot, "swipe", proposal.container);
-    const target = resolveLocator(
-      snapshot.layout,
-      proposal.locator,
-      { requireEnabled: false }
-    );
-    if (target.status === "failed" && target.code === "LOCATOR_AMBIGUOUS") {
-      throw new GenerationOperationError(
-        "LOCATOR_AMBIGUOUS",
-        `scrollTo target is ambiguous: ${target.message}`
-      );
+  if (proposal.action === "swipe" || proposal.action === "scrollTo") {
+    const locator = proposal.action === "swipe" ? proposal.locator : proposal.container;
+    const { bounds } = requireActionTarget(snapshot, "swipe", locator);
+    if (proposal.action === "scrollTo") {
+      const target = resolveLocator(snapshot.layout, proposal.locator, { requireEnabled: false });
+      // Replay stops without swiping when the target is already present.
+      if (target.status === "found") return;
+      if (target.code === "LOCATOR_AMBIGUOUS") {
+        throw new GenerationOperationError(
+          "LOCATOR_AMBIGUOUS",
+          `scrollTo target is ambiguous: ${target.message}`
+        );
+      }
+    }
+    if (!bounds || !resolveSwipePath(snapshot.layout, bounds, proposal.direction, proposal.distancePercent)) {
+      rejectCapability("Swipe path is covered by another window");
     }
     return;
   }

@@ -16,7 +16,9 @@ TapHound Journey 是本项目自研的 JSON 协议，拥有独立的 Recorder、
 
 ## 工作原理
 
-默认验证不需要预先创建 Journey、Contract 或 Project Context，也不会逐项询问用户。Agent 结合需求和源码建立验证预期，在指定设备上执行目标验证、原有相关单测、影响范围回归，并归档证据。UI 后端优先级为 Mobile MCP → Appium → ADB。
+默认验证不需要预先创建 Journey、Contract 或 Project Context，也不会逐项询问用户。Agent 结合需求和源码建立验证预期，在指定设备上执行目标验证、原有相关单测、影响范围回归，并归档证据。Plan v2 需要 ADB，从 Mobile MCP、Android CLI 和 ADB 中选择适用的读取后端。Appium 仍可通过 v1 使用。
+
+跨会话继续开发时，先看 [交接记录与路线图](docs/roadmap.md)，再按需查阅 [架构决策](docs/skills-first-architecture.md) 和 [Plan v2 设计](docs/plan-v2-design.md)。
 
 ```text
 “验收这次修改” → tap-check → Target + Existing Tests + Regression

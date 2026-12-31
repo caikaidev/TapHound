@@ -1,6 +1,22 @@
 # TapHound Repository Guide
 
-TapHound is an ESM TypeScript/Node.js CLI for recording, generating, and
+## Start here for Field Skills
+
+For work on tap-check, tap-fix or Plan v2, begin with the
+[handoff and roadmap](docs/roadmap.md). Check the current branch and PR
+before relying on a recorded milestone. Read the [architecture decisions](docs/skills-first-architecture.md)
+for product boundaries and the [Plan v2 design](docs/plan-v2-design.md) for runtime changes.
+Keep the handoff current when decisions, test evidence or next steps change.
+
+The default workflows ship as independent ZIPs with private copies of the
+same runtime. They require no global TapHound installation or sibling Skill.
+Use `node scripts/pack-standalone.mjs` to build them. The default
+`taphound init` profile also installs these two workflows.
+See [Field Skills](field-skills/README.md) for packaging and verification.
+
+## Optional Core and legacy workflows
+
+TapHound Core is an ESM TypeScript/Node.js CLI for recording, generating, and
 deterministically verifying native Android journeys. It uses its own strict JSON
 Journey protocol, not Android CLI's Journey format. TapHound Core does not invoke
 AI models or use visual guessing during replay. External agents may analyze
@@ -8,10 +24,10 @@ source and propose generation steps, but TapHound binds state, enforces risk
 policy, executes actions, replays the result, and publishes evidence
 deterministically.
 
-TapHound does not build or install APKs. The target package must already be
+Journey Core does not build or install APKs. The target package must already be
 installed before recording, generation, or verification.
 
-`taphound init` scans `assets/skills/` and installs every skill directory
+`taphound init --profile legacy` scans `assets/skills/` and installs every skill directory
 containing a `SKILL.md`. Six skills ship with TapHound:
 
 - `taphound-journey-generator` drives one deterministic Journey generation session.

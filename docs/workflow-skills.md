@@ -13,8 +13,10 @@ Start either workflow with a natural-language request.
 - `tap-fix` confirms the reported RED before a minimal fix, replays the
   identical GREEN oracle, and checks related existing tests and regressions.
 
-The embedded runtime supplies Mobile MCP → Appium → ADB execution and
-  a versioned feedback journal.
+For new device workflows, use [Plan v2](../field-skills/taphound-flash/references/plan-v2.md).
+It requires ADB and supports Mobile MCP, Android CLI and ADB readers.
+Appium remains on the v1 path. Both workflows keep a versioned feedback journal.
+See the [maintainer handoff](roadmap.md) for scope and open verification work.
 
 The **Target / Existing Tests / Regression** gates decide default completion.
 Routine verification requires no Journey, Contract, Project Context or human

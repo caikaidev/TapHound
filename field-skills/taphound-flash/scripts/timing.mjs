@@ -20,13 +20,14 @@ function category(run){
   return run.deviceVerification||run.type==='device'?'verification':'other';
 }
 
+export const workPhases=['requirements','source-analysis','planning','coding','diagnosis','review','preparation'];
+
 // Declared work can overlap commands. Count only its union inside journal gaps.
 function reportedWork(events,gaps){
-  const phases=['requirements','source-analysis','planning','coding','diagnosis','review','preparation'];
   const active=new Map(),intervals=[];
   let unmatched=0;
   for(const event of events){
-    if(!phases.includes(event.phase))continue;
+    if(!workPhases.includes(event.phase))continue;
     const at=Date.parse(event.at);
     if(event.type==='phase-started'){
       if(active.has(event.phase))unmatched++;
@@ -41,7 +42,9 @@ function reportedWork(events,gaps){
   intervals.sort((a,b)=>a.start-b.start);
   const phaseMs={};
   let reportedMs=0;
-  for(const [left,right] of gaps){
+  for(const gap of gaps){
+    const {left,right}=gap;
+    const before=reportedMs;
     let cursor=left;
     for(const {start,end,phase} of intervals){
       const a=Math.max(start,left),b=Math.min(end,right);
@@ -50,6 +53,7 @@ function reportedWork(events,gaps){
       reportedMs+=Math.max(0,b-Math.max(cursor,a));
       cursor=Math.max(cursor,b);
     }
+    gap.reportedMs=reportedMs-before;
   }
   return {phaseMs,reportedMs,unmatched:unmatched+active.size};
 }
@@ -59,6 +63,11 @@ export const timingKeys=['command','uiPreflight','deviceCapture','git','apkCheck
   'recordStart','recordStop','reviewFrames','appLaunch','screenshot','compression','hierarchy','crashLog','beforeInput','expect','input','locate','parse','logChecks'];
 
 export function timingReport(manifest,runs,events=[]){
+  return analyzeTiming(manifest,runs,events).timing;
+}
+
+// Keep derived gap details separate from the sealed timing.json projection.
+export function analyzeTiming(manifest,runs,events=[]){
   const start=Date.parse(manifest.createdAt);
   const end=manifest.final?.finishedAt?Date.parse(manifest.final.finishedAt):Date.now();
   if(!Number.isFinite(end-start)||end<start)throw Error('Invalid case timestamps');
@@ -84,7 +93,7 @@ export function timingReport(manifest,runs,events=[]){
   }
   const byId=new Map(runs.map(run=>[run.name,run]));
   const gaps=[];
-  let cursor=start;
+  let cursor=start,previous=null;
   for(const a of attempts.sort((a,b)=>a.from-b.from)){
     const run=byId.get(a.id);
     const key=run.planSha256??run.commandSha256;
@@ -105,17 +114,20 @@ export function timingReport(manifest,runs,events=[]){
       if(Number.isFinite(value))summary[key]=(summary[key]??0)+value;
     }
     a.gapBeforeMs=Math.max(0,a.from-cursor);
-    if(a.gapBeforeMs)gaps.push([cursor,a.from]);
-    cursor=Math.max(cursor,a.to);
+    if(a.gapBeforeMs)gaps.push({left:cursor,right:a.from,after:previous,before:a.id});
+    if(a.to>=cursor){cursor=a.to;previous=a.id;}
     delete a.from;
     delete a.to;
   }
   const tailMs=end-cursor;
   const outsideMs=attempts.reduce((sum,a)=>sum+a.gapBeforeMs,tailMs);
-  gaps.push([cursor,end]);
+  if(tailMs)gaps.push({left:cursor,right:end,after:previous,before:null});
   const declaredWork=reportedWork(events,gaps);
-  return {schemaVersion:2,declaredWork,unattributedMs:outsideMs-declaredWork.reportedMs,final:!!manifest.final?.finishedAt,...summary,insideMs:end-start-outsideMs,
+  const timing={schemaVersion:2,declaredWork,unattributedMs:outsideMs-declaredWork.reportedMs,final:!!manifest.final?.finishedAt,...summary,insideMs:end-start-outsideMs,
     outsideMs,tailMs,unmeasured,attempts};
+  return {timing,gaps:gaps.map(({left,right,after,before,reportedMs})=>({
+    after,before,durationMs:right-left,reportedMs,unattributedMs:right-left-reportedMs
+  }))};
 }
 
 async function readJournal(dir){

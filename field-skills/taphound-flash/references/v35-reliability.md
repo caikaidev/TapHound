@@ -18,13 +18,13 @@ For one-off inspection (not a gate), use:
 node '<skill-root>/taphound-flash/scripts/ui-probe.mjs' find --device SERIAL --package com.example.app --desc Messages --match prefix
 ```
 
-`ui-probe.mjs tap` and `expect` are also available, but **production acceptance must still use `feedback.mjs run`** so the plan and evidence are frozen and replayable. Appium XPath uses exact/prefix/contains; regex falls back to a fresh Appium UI source + deterministic W3C pointer tap. Mobile MCP matches the same target syntax against its accessibility elements. No backend should silently select an ambiguous target.
+`ui-probe.mjs tap` and `expect` are also available, but **production acceptance must still use `feedback.mjs run`** so the plan and evidence are frozen and replayable. Mobile MCP matches the same target syntax against its accessibility elements. No backend should silently select an ambiguous target.
 
 ### Choosing points and reading an attempt
 
-ADB and Appium regex taps derive the point from the current accessibility hierarchy. A clickable ancestor can receive a tap on its label. When a different visible, enabled clickable node also covers the chosen point, the runner records `TAP_POINT_AMBIGUOUS` and stops before injection. Overlap elsewhere in the rectangles is allowed. A flat MCP list may omit parentage and clickability. Another named element covering the point with unknown clickability makes that hit inconclusive. Coverage depends on which nodes the backend exposes.
+Android CLI and ADB taps derive the point from the current accessibility hierarchy. A clickable ancestor can receive a tap on its label. When a different visible, enabled clickable node also covers the chosen point, the runner records `TAP_POINT_AMBIGUOUS` and stops before injection. Overlap elsewhere in the rectangles is allowed. A flat MCP list may omit parentage and clickability. Another named element covering the point with unknown clickability makes that hit inconclusive. Coverage depends on which nodes the backend exposes.
 
-Inspect `steps[].tap` in `field-result.json`. Coordinate actions record the selector, matched bounds, `boundsSource: "accessibility"`, point, and any blocking candidates. Native Appium clicks record the session element handle. The driver can acknowledge a dispatch, or its outcome can be unconfirmed. Use an independent assertion to verify the effect. Accessibility rectangles do not establish layout dimensions. Flash v1 rejects step fields `expectedBounds` and `boundsKind` during validation.
+Inspect `steps[].tap` in `field-result.json`. Coordinate actions record the selector, matched bounds, `boundsSource: "accessibility"`, point, and any blocking candidates. The driver can acknowledge a dispatch, or its outcome can be unconfirmed. Use an independent assertion to verify the effect. Accessibility rectangles do not establish layout dimensions. Flash v1 rejects step fields `expectedBounds` and `boundsKind` during validation.
 
 A normal `expect` can pass on one matching observation. To verify that an error banner stays absent for 500 ms after an action, freeze the duration in the plan.
 
@@ -77,4 +77,4 @@ Every script adjustment must be recorded with `feedback.mjs event --type plan-ch
 
 ## 5. Bound device always wins over backend selection
 
-Use `--device SERIAL` at case start and throughout. If the specified device is absent, BLOCK, even if another connected device is available. Mobile MCP → Appium → ADB is the **UI backend** order, not permission to switch devices. ADB may collect screenshots, Logcat, Crash and package identity on that same serial. Do not use unscoped Gradle connected-device tests or absolute adb calls to operate other devices. Custom external tools are not confined by PATH, so if binding cannot be verified, stop.
+Use `--device SERIAL` at case start and throughout. If the specified device is absent, BLOCK, even if another connected device is available. Mobile MCP → Android CLI is the **UI backend** order, not permission to switch devices. ADB may collect screenshots, Logcat, Crash and package identity on that same serial. Do not use unscoped Gradle connected-device tests or absolute adb calls to operate other devices. Custom external tools are not confined by PATH, so if binding cannot be verified, stop.

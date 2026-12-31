@@ -1,8 +1,23 @@
 # TapHound 跨会话交接与路线图
 
-**[PR #34](https://github.com/caikaidev/TapHound/pull/34) · Field 3.28 已加入[回归导航复用](../field-skills/taphound-flash/references/session-flow.md)，保留[验收报告、可选录像和项目历史](../field-skills/taphound-flash/references/case-report.md)。下一步在获授权的真实项目试点两个 Skill，先看本地报告，再按[反馈分析指南](field-feedback-analysis.md) 分享审查过的摘要。** 默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
+**Field 3.30** · 两个独立 Skill 自动选择 Mobile MCP，预检失败且能力允许时回退到官方 Android CLI。 [阶段计时与反馈分析](field-feedback-analysis.md) 支持多案例、多尝试和 macOS 文件选择器。[PR #34](https://github.com/caikaidev/TapHound/pull/34) 的 3.28 [回归导航复用](../field-skills/taphound-flash/references/session-flow.md)、[验收报告、可选录像和项目历史](../field-skills/taphound-flash/references/case-report.md) 继续保留。默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
 
 本轮工作从 [Plan v2 验收清单](plan-v2-design.md#下一轮验收清单)继续，已完成的对照与未验证项见[进度记录](#验收报告与重复回归进度)。
+
+## Field 3.30 · 简化 UI 后端
+
+- [PR #36](https://github.com/caikaidev/TapHound/pull/36) 在 3.29 的反馈改进上移除 Field 的 Appium 会话、服务地址和 XPath 定位。两版计划和受管脚本的默认顺序一致，执行中不切换后端。ADB 继续负责设备绑定、输入、截图及日志，只有显式指定时才用它读屏。测速只比较 Mobile MCP 与 Android CLI，旧版自动测速缓存失效。独立 Journey Core 保持原样。
+- 旧归档中的 Appium 标签和错误码仅由仓库离线分析器识别。打开的任务应先用原包完成或导出，再用 3.30 建案。自定义脚本声明驱动时，在已绑定设备上仍须核对 APK 身份。
+- 本地 `npm run check:field` 通过 305 项测试和打包安装检查，安装器 15 项测试、构建、类型检查和 ESLint 也已通过。两份独立 ZIP 均通过完整性检查，包内没有 Appium 引用。解压后使用模拟设备分别运行两版计划，覆盖 Mobile MCP 首选与 Android CLI 回退，共 8 组通过。未操作真机。下一步在获授权设备上核对自动选择、实际读屏和设备证据。
+
+## Field 3.29 · 间隔归因与离线分析
+
+- [`6d5b9e0` 的 CI](https://github.com/caikaidev/TapHound/actions/runs/52938180916/job/163897461379) 已通过。后续评审修订统一现场提示和离线摘要的探测脱敏规则，补齐 Plan v1 全部后端不可用时的 Appium 诊断，保留 Plan v2 原有后端顺序。新增模拟测试覆盖点击点冲突、参数冲突、阶段切换边界、Gradle 包装命令和 macOS 的 Node 版本检查。两份独立 ZIP 均通过完整性检查，未进行真机验收。
+- [PR #36](https://github.com/caikaidev/TapHound/pull/36) 的[首轮 CI](https://github.com/caikaidev/TapHound/actions/runs/52936653979/job/163892366420) 在 ESLint 的 `no-control-regex` 检查失败。分析器改用字符串识别粘贴起止标记，覆盖实际 ESC 和可见的 `^[` 两种形式。本地 `npm run lint` 和 `node --test field-skills/tests/analyze-feedback.test.mjs` 的 12 项测试通过。
+- `codex/field-329-feedback` 基于 PR #34 合并提交 `243968d`。两个工作流共用 `start --phase source-analysis` 和 `phase --to NAME|stop`。Agent 在实际阶段变化时标记时间，仍写入原来的成对事件。若操作被中断，未闭合阶段不计时。运行遇到预检失败、断言失败或点击点冲突时提供排查提示，不重放输入。新包使用新目录，已有任务先用原包完成或导出。
+- 两份 3.26 摘要分别显示较长的未标记间隔和既有测试。尚未复核原始归档。下次先看未归因最大的三段间隔、相邻尝试、命令耗时和 Gradle 参数。对照宿主等待记录与实际任务列表，确认哪些时间可以减少。保持测试范围、复现、复验和回归门禁，暂不调整后端优先级、超时或点击规则。
+- 合入主分支的环境诊断改动前，本地 `npm run check:field` 通过 302 项测试和打包安装检查，安装器单测通过 15 项。两份 3.29 独立 ZIP 在临时目录分别模拟建案、切换阶段、执行、封存和分析。原版 3.26（`5e2d62a`）模拟包及 9 份 3.24 / 3.25 Demo 包可离线读取。macOS 选择器通过脚本编译，模拟多选和取消。未操作设备。
+- 同一份 3.24 Demo 归档（`benchmark-MnIFay/3.24/round-1`）查询 001–004，交替 7 轮，逐个启动与一次传入四个编号的中位数为 165 ms 和 42 ms。含 Node 启动和本地校验。仅反映离线分析器的调用成本，真实业务任务端到端收益待测。
 
 ## 新会话从这里开始
 

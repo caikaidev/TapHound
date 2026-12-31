@@ -25,10 +25,10 @@ export function indexFreshnessChecks(steps) {
   return byAction;
 }
 
-export function createActionFreshness(steps, {packageName, readNodes, find}) {
+export function createActionFreshness(steps, {packageName, readNodes}) {
   const byAction = indexFreshnessChecks(steps), proofs = new Map();
   return {
-    // Called after any target polling/handle acquisition and before sending input.
+    // Called after any target polling and before sending input.
     // Coordinate hits already carry the exact layout used to choose the point.
     async dispatch(index, send, hitNodes, recordDispatch, readFrame = readNodes) {
       const inject=()=>{
@@ -38,9 +38,10 @@ export function createActionFreshness(steps, {packageName, readNodes, find}) {
       const checks = byAction.get(index);
       if (!checks) return inject();
       const nodes = hitNodes ?? await readFrame?.();
+      if(!Array.isArray(nodes))throw failure('FRESHNESS_UNVERIFIED','Missing pre-action hierarchy');
       for (const check of checks) {
         const target = steps[check].target;
-        const matches = nodes === undefined ? await find(target) : selectMatches(nodes,target,packageName);
+        const matches = selectMatches(nodes,target,packageName);
         if (matches.length > 1) throw failure('TARGET_AMBIGUOUS', `Freshness target for expect[${check}] is ambiguous before action[${index}]; input not sent`);
         if (matches.length === 1) throw failure('STALE_EXPECTATION', `Target for expect[${check}] already exists before action[${index}]; input not sent`);
       }

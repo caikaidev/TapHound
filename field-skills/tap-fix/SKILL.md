@@ -2,10 +2,10 @@
 name: tap-fix
 description: >-
   复现并修复 Android Bug / Crash / ANR：用户说“复现修复”“修这个闪退”“排查问题并验证”时使用。Reproduce the reported failure before modifying code, compare identical RED/GREEN oracles, run existing unit tests and impacted behavioral regressions, and generate an auditable feedback ZIP. Not for standalone feature acceptance (use tap-check).
-compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
+compatibility: Node.js 22+, Android project build tools, Mobile MCP or Android CLI for automatic UI selection, ADB for device access and evidence. Logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.28-copy-ready"
+  version: "3.30-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior
@@ -16,7 +16,9 @@ Use the bundled `./taphound-flash/scripts/feedback.mjs` for every attempt. Resol
 
 For optional environment diagnostics, run `node ./taphound-flash/scripts/doctor.mjs [--device SERIAL] [--package APP] [--json]`. It checks ADB shell access without reading the screen. A successful check provides no acceptance evidence.
 
-Start the journal before source analysis. Label attempts with --phase build, install, target-validation, existing-tests or regression. For substantial work outside attempts, pair phase-started and phase-finished events using the [journal timing guide](./taphound-flash/references/feedback-workflow.md#timing-and-diagnostics). Record retry-decision with the failed attempt and changed input. Leave unknown intervals unattributed.
+Start the journal before source analysis. If analysis starts immediately, use `start --phase source-analysis`. Mark actual changes of work with `phase --dir "$FB" --to planning`, `coding`, `diagnosis` or `review`. Use `--to stop` before waiting, running attempts or finishing. Leave unknown intervals unattributed. See [journal timing](./taphound-flash/references/feedback-workflow.md#timing-and-diagnostics).
+
+Label attempts with --phase build, install, target-validation, existing-tests or regression. On failure inspect the hint, probe codes and last screen before repeating a command. Record retry-decision with the failed attempt and changed input. Add --label retry for actual retries only. Keep intended RED/GREEN checks separate.
 
 ## Reports and project history
 
@@ -28,7 +30,7 @@ Read the [local review guide](./taphound-flash/references/case-report.md) for ca
 2. Trace the requirement through the smallest relevant source path, callers, shared state, persistence and existing tests. Register source-backed expected behavior with `oracle` before verification. Keep independent outcomes for the target and each affected flow. Record uncertainty instead of inventing expectations.
 3. Run the original test before editing code. Confirm the reported failure with evidence using a reproduction-confirmed event. A setup error, missing UI or unrelated crash cannot establish RED. If the trigger succeeds without reproducing the bug, record reproduction-not-observed and finish NOT_REPRODUCED. Stop on insufficient evidence.
 4. Make the smallest fix, record code-change, register impact, then build and install on the same serial. Repeat the exact frozen RED plan and oracle on the fixed APK for GREEN. Re-establish RED if the oracle must change.
-5. Use discover and execute all relevant existing tests against final source. Prefer direct ./gradlew tasks via exec --gradle-tests on Gradle 7.6+. Keep fresh JUnit/TAP reports. Run affected regressions separately from the target. Mark each regression assertion with its scenario ID.
+5. Use discover and execute all relevant existing tests against final source. On Gradle 7.6+, batch compatible tasks and all required classes in one `exec --gradle-tests` plan. Use --check-only to inspect task-scoped --rerun. Keep the full suite when required. Keep fresh JUnit/TAP reports. Run affected regressions separately from the target. Mark each regression assertion with its scenario ID.
 6. Link each essential expectation to measured evidence with assertion-evaluated. Record target, existing-tests and regression gates. Only use NOT_APPLICABLE with supporting discovery or impact evidence. Resolve blocking risks before finish.
 
 ## Repeated regressions
@@ -37,14 +39,16 @@ For compatible regressions in this open journal, prefer [session navigation reus
 
 ## Device verification
 
-Plan v2 and managed scripts in auto mode try Mobile MCP first, then Android CLI and ADB at preflight only. Check ui.probes for MCP_BENCHMARK_INELIGIBLE. A saved benchmark can warn about a past failure without changing this order.
+Both plan versions and managed scripts in auto mode try Mobile MCP first, then Android CLI at preflight only. If neither is usable, stop and check the probes. ADB screen reading requires an explicit pin. Check ui.probes for MCP_BENCHMARK_INELIGIBLE. A saved benchmark can warn about a past failure without changing this order.
 
 Prefer [Plan v2](./taphound-flash/references/plan-v2.md). Use waitAll for simultaneous conditions, holdMs for sustained state and newSinceAction for newly produced content. Keep sequential transitions separate. Use launchMode current only after establishing the starting screen. Keep cold launches for restart checks.
 
 ```bash
 JOURNAL="<absolute directory containing this SKILL.md>/taphound-flash/scripts/feedback.mjs"
 FB=".taphound/feedback/<unique-id>"
-node "$JOURNAL" start --dir "$FB" --skill tap-fix --task "$TASK" --device "$SERIAL"
+node "$JOURNAL" start --dir "$FB" --skill tap-fix --task "$TASK" --device "$SERIAL" --phase source-analysis
+# Trace source, then close the phase before waiting or running commands.
+node "$JOURNAL" phase --dir "$FB" --to stop
 # Register the oracle and prepare the APK before the device attempt.
 node "$JOURNAL" run --dir "$FB" --device "$SERIAL" --plan "$PLAN" --apk "$APK" --phase target-validation
 ```

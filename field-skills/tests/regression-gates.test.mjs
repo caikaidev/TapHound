@@ -267,6 +267,10 @@ test('host unit tests share a bound case; implicit device access requires an exp
   assert.equal((await readFile(join(base,'device-pids'),'utf8')).trim(),'4001');
 
   assert.equal(exec(['--package','dev.second.app','--apk',apk,'--',process.execPath,'-v']).exit,0);
+  for(const label of ['android-cli','external-ui']){
+    const declared=exec(['--backend',label,'--',process.execPath,'-v']);
+    assert.equal(declared.failure?.code,'APK_IDENTITY_REQUIRED');
+  }
   const multiple=exec(['--','env','ANDROID_SERIAL=FAKE123','bash',script]);
   assert.equal(multiple.failure?.code,'APK_IDENTITY_REQUIRED');
   assert.match(multiple.failure.message,/--package/);

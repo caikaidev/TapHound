@@ -16,8 +16,8 @@ test('runtime identity, delayed archive, explicit export, read-only status and f
  const start=call(root,fb,'start','--skill','tap-check','--task','Review');
  assert.equal(start.exit,0,JSON.stringify(start));
  const runtime=JSON.parse(await readFile(join(fb,'runtime-context.json'),'utf8'));
- assert.equal(runtime.skillVersion,'3.28-copy-ready');
- assert.equal(runtime.feedbackRevision,'3.28');
+ assert.equal(runtime.skillVersion,'3.30-copy-ready');
+ assert.equal(runtime.feedbackRevision,'3.30');
  assert.equal(runtime.flashVersion,runtime.skillVersion);
  assert.match(runtime.scriptsSha256,/^[a-f0-9]{64}$/);
  const initial=await readFile(join(fb,'feedback.zip'));
@@ -113,4 +113,36 @@ test('oracle replacements retain changed requirements and potential coverage los
  assert.equal(diff.changed[0].before.then,'row renders');
  assert.equal(diff.changed[0].after.then,'badge changes');
  assert.deepEqual(diff.potentialCoverageLoss,['b','a']);
+}));
+
+test('explicit phase changes pair existing events, avoid duplicates and preserve sealed journals',()=>sandbox(async root=>{
+  const fb=join(root,'case');
+  const phase=name=>call(root,fb,'phase','--to',name);
+  assert.equal(call(root,fb,'start','--skill','tap-fix','--task','Fix','--phase','build').code,'USAGE');
+  assert.equal(call(root,fb,'start','--skill','tap-fix','--task','Fix','--phase','source-analysis').exit,0);
+  assert.equal(phase('coding').previous,'source-analysis');
+  assert.equal(phase('coding').status,'unchanged');
+  assert.equal(phase('PRIVATE').code,'USAGE');
+  assert.equal(phase('stop').previous,'coding');
+  assert.equal(phase('stop').status,'unchanged');
+  const events=(await readFile(join(fb,'timeline.jsonl'),'utf8')).trim().split('\n').map(JSON.parse).filter(e=>e.type.startsWith('phase-'));
+  assert.deepEqual(events.map(e=>[e.type,e.phase]),[
+    ['phase-started','source-analysis'],['phase-finished','source-analysis'],['phase-started','coding'],['phase-finished','coding']
+  ]);
+  assert.equal(events[1].at,events[2].at);
+  const timing=JSON.parse(await readFile(join(fb,'timing.json')));
+  assert.equal(timing.declaredWork.unmatched,0);
+  assert.ok(timing.declaredWork.phaseMs.coding>0);
+  for(const name of ['planning','review']){
+    assert.equal(call(root,fb,'event','--type','phase-started','--phase',name,'--summary','Begin').exit,0);
+  }
+  assert.equal(phase('stop').code,'PHASE_OVERLAP');
+  assert.equal(call(root,fb,'finish','--status','INCONCLUSIVE','--summary','Review').exit,0);
+  assert.equal(phase('diagnosis').code,'ALREADY_FINISHED');
+  const archive=join(fb,'feedback.zip');
+  const analyzer=join(dirname(feedback),'../../../scripts/analyze-feedback.mjs');
+  const share=spawnSync(process.execPath,[analyzer,'--share',archive],{encoding:'utf8'});
+  assert.equal(share.status,0,share.stderr);
+  assert.match(share.stdout,/未配对的阶段事件 2 条/);
+  assert.match(share.stdout,/间隔内已标记 .*编码/);
 }));

@@ -55,6 +55,62 @@ function diagnostics(c,id){
   return lines;
 }
 
+function portion(value,total){
+  return Number.isFinite(value)&&value>=0&&total>0?'（'+(100*value/total).toFixed(1)+'%）':'';
+}
+
+function elapsed(value){
+  if(!Number.isFinite(value)||value<60000)return ms(value);
+  const seconds=Math.round(value/1000);
+  return ms(value)+' ≈ '+Math.floor(seconds/60)+' 分 '+seconds%60+' 秒';
+}
+
+function testLine(test){
+  const parts=['既有测试 #'+test.id+' '+ms(test.durationMs),'命令 '+ms(test.commandMs)];
+  if(test.reports!==null)parts.push('保存报告 '+test.reports+' 份');
+  if(test.gradle){
+    const g=test.gradle;
+    parts.push('Gradle --tests '+g.filters+' 次');
+    if(g.rerunTasks)parts.push('--rerun-tasks');
+    if(g.rerun)parts.push('--rerun');
+    if(g.noBuildCache)parts.push('--no-build-cache');
+  }
+  return parts.join('，');
+}
+
+function timingLines(c){
+  const t=c.timing;
+  const lines=['建案到判定 '+elapsed(t.totalMs)+'，尝试内 '+ms(t.insideMs)+'，间隔 '+ms(t.outsideMs)+
+    '，其中未归因 '+ms(t.unattributedMs)+portion(t.unattributedMs,t.totalMs)+'，导出 '+ms(c.exportMs)];
+  const gaps=c.gaps.filter(g=>g.unattributedMs>0).sort((a,b)=>b.unattributedMs-a.unattributedMs);
+  for(const gap of gaps.slice(0,3)){
+    const start=gap.after?'#'+gap.after:'建案',end=gap.before?'#'+gap.before:'判定';
+    const phases=[gap.after,gap.before].filter(Boolean).map(id=>phaseName(t.attempts.find(a=>a.id===id)?.phase));
+    lines.push('间隔 '+start+' → '+end+' 共 '+ms(gap.durationMs)+'，未归因 '+elapsed(gap.unattributedMs)+
+      (phases.length?'（相邻尝试阶段 '+phases.join(' → ')+'）':''));
+  }
+  if(t.declaredWork.reportedMs)lines.push('间隔内已标记 '+phases(t.declaredWork.phaseMs));
+  if(t.declaredWork.unmatched)lines.push('未配对的阶段事件 '+t.declaredWork.unmatched+' 条');
+  if(t.attempts.length){
+    const longest=t.attempts.reduce((a,b)=>a.durationMs>=b.durationMs?a:b);
+    lines.push('最长尝试 #'+longest.id+' '+phaseName(longest.phase)+' '+elapsed(longest.durationMs)+portion(longest.durationMs,t.totalMs));
+  }
+  if(c.existingTests.length){
+    const longest=c.existingTests.reduce((a,b)=>a.durationMs>=b.durationMs?a:b);
+    lines.push('最长'+testLine(longest));
+  }
+  if(c.sessions.length){
+    const selected=[...new Set(c.sessions.map(s=>s.selected).filter(Boolean))];
+    const measured=c.sessions.filter(s=>s.reads>0&&s.readMs!==null);
+    const count=measured.reduce((n,s)=>n+s.reads,0);
+    const mean=count?Math.round(measured.reduce((n,s)=>n+s.readMs,0)/count):null;
+    lines.push('实测后端 '+(selected.join(' / ')||'未选中')+
+      '，回退 '+c.sessions.filter(s=>s.fallback).length+' 次，UI 读取 '+reads(t.uiReads)+'，耗时 '+ms(t.uiReadMs)+
+      portion(t.uiReadMs,t.totalMs)+'，平均每次读取 '+ms(mean)+'，预检 '+ms(t.uiPreflightMs)+'，采证 '+ms(t.deviceCaptureMs));
+  }
+  return lines;
+}
+
 function attemptLines(c,id){
   const attempt=c.timing.attempts.find(a=>a.id===id);
   if(!attempt&&!c.timing.unmeasured.includes(id))throw Error('Unknown attempt');
@@ -65,6 +121,8 @@ function attemptLines(c,id){
     lines.push(phaseName(attempt.phase)+' '+ms(attempt.durationMs)+'，此前间隔 '+ms(attempt.gapBeforeMs));
     const costs=Object.entries(attempt.timingsMs).map(([key,value])=>key+'='+ms(value));
     if(costs.length)lines.push('分项 '+costs.join('，'));
+    const test=c.existingTests.find(row=>row.id===id);
+    if(test)lines.push(testLine(test));
   }else lines.push('本次尝试缺少完整计时');
   if(session){
     lines.push('后端请求 '+(session.requested??'未知')+'，选中 '+(session.selected??'未记录')+
@@ -84,8 +142,7 @@ function caseLines(c){
     '门禁 · 目标 '+g.target+'，既有测试 '+g['existing-tests']+'，回归 '+g.regression,
     '证据 · 判定 '+c.verdictEvidenceStatus+'，计时 '+c.performanceEvidenceStatus+'，诊断 '+c.diagnosticEvidenceStatus,
     coverage.expected?'预期 '+coverage.expected+' 项，缺少证据关联 '+coverage.missing+' 项':'未记录业务预期',
-    '建案到判定 '+ms(t.totalMs)+'，尝试内 '+ms(t.insideMs)+'，间隔 '+ms(t.outsideMs)+
-      '，其中未归因 '+ms(t.unattributedMs)+'，导出 '+ms(c.exportMs),
+    ...timingLines(c),
     '尝试 '+t.attemptCount+' 次，未计时 '+t.unmeasured.length+' 次，声明重试 '+t.retryCount+
       ' 次，失败后重复 '+t.repeatedAfterFailureCount+' 次，门禁拒绝 '+t.gateFailures.count+' 次'
   ];
@@ -98,29 +155,21 @@ function caseLines(c){
       a=>'#'+a.ordinal+'（'+(a.strength??'未评估或未知')+'）'));
   }
   if(c.reproduction.red)lines.push('复现 #'+c.reproduction.red+(c.reproduction.green?'，复验 #'+c.reproduction.green:''));
-  if(t.attempts.length){
-    lines.push('阶段 '+phases(t.phaseMs));
-    const longest=t.attempts.reduce((a,b)=>a.durationMs>=b.durationMs?a:b);
-    lines.push('最长尝试 #'+longest.id+' '+phaseName(longest.phase)+' '+ms(longest.durationMs));
-  }
-  if(t.declaredWork.reportedMs)lines.push('间隔内已标记 '+phases(t.declaredWork.phaseMs));
-  if(c.sessions.length){
-    const selected=[...new Set(c.sessions.map(s=>s.selected).filter(Boolean))];
-    lines.push('实测后端 '+(selected.join(' / ')||'未选中')+
-      '，回退 '+c.sessions.filter(s=>s.fallback).length+' 次，UI 读取 '+reads(t.uiReads)+'，耗时 '+ms(t.uiReadMs)+
-      '，预检 '+ms(t.uiPreflightMs)+'，采证 '+ms(t.deviceCaptureMs));
-  }
+  if(t.attempts.length)lines.push('阶段 '+phases(t.phaseMs));
+  const repeats=t.attempts.filter(a=>a.repeatedAfter);
+  if(repeats.length)lines.push('相同计划或命令再次执行 '+limited(repeats,5,a=>
+    '#'+a.repeatedAfter+' → #'+a.id+(c.status==='FIXED'&&a.repeatedAfter===c.reproduction.red&&a.id===c.reproduction.green?'（RED → GREEN）':'')));
   if(c.missingSteps.length)lines.push('缺少完整步骤日志 '+limited(c.missingSteps,5,id=>'#'+id));
   if(c.missingCapture.length)lines.push('预检或采证耗时不完整 '+limited(c.missingCapture,5,id=>'#'+id));
   return [...lines,...diagnostics(c)];
 }
 
-export function shareReport(cases,groups,attempt){
+export function shareReport(cases,groups,attempts=[]){
   const lines=['# TapHound 本地分析摘要',''];
   if(cases.length===1){
     const c=cases[0];
     lines.push('Field '+c.revision+' · '+c.skill+' · '+c.status,'',
-      ...(attempt?attemptLines(c,attempt):caseLines(c)).map(line=>'- '+line));
+      ...(attempts.length?attempts.flatMap(id=>attemptLines(c,id)):caseLines(c)).map(line=>'- '+line));
   }else{
     lines.push('共 '+cases.length+' 个案例。成功耗时只统计 PASS 和 FIXED。','');
     for(const g of groups){
@@ -130,7 +179,11 @@ export function shareReport(cases,groups,attempt){
     }
     const failures=cases.flatMap(c=>c.failures.map(f=>'案例 '+c.id+' '+failureLabel(c,f)+' '+f.domain+' '+f.code));
     if(failures.length)lines.push('- 未通过尝试 '+limited(failures,6,f=>f));
+    for(const c of cases){
+      lines.push('','## 案例 '+c.id+' · '+c.skill+' · '+c.status+' · Field '+c.revision+' · 计时 '+c.performanceEvidenceStatus,'',
+        ...timingLines(c).map(line=>'- '+line));
+    }
   }
-  lines.push('','仅含本地统计，分项可能重叠。业务语义和请求到答复的总耗时需另行核对。');
+  lines.push('','占比以建案到判定为分母，分项可能重叠。未归因间隔可能含等待、中断或未计时尝试。业务语义和请求到答复的总耗时需另行核对。');
   return lines.join('\n')+'\n';
 }

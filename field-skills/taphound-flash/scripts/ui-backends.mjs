@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {backends,cachedProfile,digest,benchmarkSummary} from './local-history.mjs';
+import {autoBackends,backends,cachedProfile,digest,benchmarkSummary} from './local-history.mjs';
 import {openMobile} from './mobile-session.mjs';
 import {androidLayout} from './android-layout.mjs';
 import {hasAppContent,parseUiXml,selectMatches} from './ui-locator.mjs';
@@ -69,13 +69,14 @@ function mobileBenchmarkWarning(saved){
 
 export async function chooseReader(device,kind,profile,pkg){
   // Only an explicit profile may move another reader ahead of Mobile MCP.
-  let order=kind==='auto'?[...backends]:[kind];
+  if(kind!=='auto'&&!backends.includes(kind))throw Error('Unsupported UI backend');
+  let order=kind==='auto'?autoBackends:[kind];
   let saved;
   if(profile){
     saved=JSON.parse(await readFile(profile,'utf8'));
     if(saved?.packageKey!==undefined && saved.packageKey!==digest(pkg??''))
       throw Error('UI benchmark profile is for another application');
-    if(saved?.device!==device || !backends.includes(saved.recommended))
+    if(kind!=='auto'||saved?.device!==device||!autoBackends.includes(saved.recommended))
       throw Error('UI benchmark profile has no recommendation for this device');
     order=[saved.recommended,...order.filter(x=>x!==saved.recommended)];
   }else{
@@ -115,7 +116,7 @@ export async function chooseReader(device,kind,profile,pkg){
 // Sample Mobile MCP last. Its on-device service may outlive the host client.
 export async function benchmark(device,count,target,pkg){
   const results=[];
-  for(const kind of [...backends].reverse()){
+  for(const kind of [...autoBackends].reverse()){
     const result={backend:kind,samplesMs:[],visibleCounts:[],targetMatches:[]};
     results.push(result);
     let reader;

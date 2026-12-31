@@ -70,7 +70,7 @@ test('benchmark checks a required selector and binds the profile to the serial',
   const {run,exec,path,read,journal}=await setup(t);
   const result=await run('th-ui.mjs','benchmark','--device','FAKE123','--id','title','--samples','1','--output','profile.json');
   assert.equal(result.recommended,'android-cli',JSON.stringify(result));
-  assert.equal(result.results.length,3);
+  assert.deepEqual(result.results.map(r=>r.backend),['android-cli','mobile-mcp']);
   const cached=await run('th-ui.mjs','benchmark','--device','FAKE123','--id','title','--samples','1');
   assert.equal(cached.reused,true);
   assert.equal(cached.createdAt,result.createdAt);
@@ -91,9 +91,11 @@ test('benchmark checks a required selector and binds the profile to the serial',
   assert.equal(selected.ui.preference,'explicit');
   assert.deepEqual(selected.ui.probes,[]);
   assert.match(await read('android.log'),/--no-idle/);
-  await writeFile(path('profile.json'),JSON.stringify({...result,device:'OTHER'}));
-  const wrong=await exec('auto','touch should-not-run','--ui-profile','profile.json');
-  assert.equal(wrong.failure.code,'UI_PREFLIGHT_FAILED');
+  for(const invalid of [{device:'OTHER'},{recommended:'adb'},{recommended:'appium'}]){
+    await writeFile(path('profile.json'),JSON.stringify({...result,...invalid}));
+    const wrong=await exec('auto','touch should-not-run','--ui-profile','profile.json');
+    assert.equal(wrong.failure.code,'UI_PREFLIGHT_FAILED');
+  }
   await journal('export');
   const summary=JSON.parse((await invoke('unzip',['-p',path('journal/feedback.zip'),'metrics.json'])).stdout).benchmark;
   assert.equal(summary.recommended,'android-cli');
@@ -211,7 +213,7 @@ test('expired benchmarks and wrong serials fall back to fresh detection',async t
     await journal('export');
     assert.equal(JSON.parse(await read('journal/metrics.json')).benchmark,null);
   }
-  await writeFile(path(file),JSON.stringify({...saved,readerRevision:4}));
+  await writeFile(path(file),JSON.stringify({...saved,readerRevision:5}));
   assert.equal((await run('th-ui.mjs',...args)).reused,false);
   await writeFile(path(file),JSON.stringify({...saved,createdAt:'2000-01-01T00:00:00Z'}));
   assert.equal((await run('th-ui.mjs',...args)).reused,false);
@@ -393,12 +395,16 @@ test('Plan v2 refuses to combine two different screens or tap ambiguous hints',a
   const a=item('A',1),b=item('B',50);
   for(const [first,frames,code] of [
     [{action:'waitAll',targets:[{text:'A'},{text:'B'}],timeoutMs:900},[[a],[b]],'EXPECT_FAILED'],
-    [{action:'tapIfPresent',target:{text:'A'}},[[a,a]],'TARGET_AMBIGUOUS']
+    [{action:'tapIfPresent',target:{text:'A'}},[[a,a]],'TARGET_AMBIGUOUS'],
+    [{action:'tapIfPresent',target:{text:'A'}},[[a,item('B',1)]],'TAP_POINT_AMBIGUOUS']
   ]){
     const {launch,path,read}=await planCase(t,[first,{action:'expect',target:{text:'B'}}]);
     await writeFile(path('mcp-config.json'),JSON.stringify({devices:['FAKE123'],sessionFrames:[[a],...frames]}));
     const r=await launch('mobile-mcp');
     assert.equal(r.failure?.code,code,JSON.stringify(r));
+    if(code==='EXPECT_FAILED')assert.match(r.hint,/frozen oracle/);
+    if(code==='TAP_POINT_AMBIGUOUS')assert.match(r.hint,/window overlap/);
+    assert.equal(Object.hasOwn(r,'probes'),false);
     assert.doesNotMatch(await read('trace'),/mobile_click/);
   }
 });
@@ -696,6 +702,16 @@ test('Plan v2 reserves time for foreground confirmation after a timely absence c
   assert.equal(r.ui.reads,2);
 });
 
+test('retired backend pins fail before device access or script execution',async t=>{
+  for(const version of [1,2]){
+    const ctx=await planCase(t,[title],{version,launchMode:'launcher'});
+    assert.equal((await ctx.launch('appium')).code,'USAGE');
+    assert.equal((await ctx.run('field-runner.mjs','probe','plan.json','--backend','appium')).code,'USAGE');
+    assert.equal((await ctx.exec('appium','touch should-not-run')).code,'USAGE');
+    for(const file of ['adb.log','trace','android.log','should-not-run'])await assert.rejects(ctx.read(file),{code:'ENOENT'});
+  }
+});
+
 test('current mode checks app before probing and preserves failed backend diagnostics',async t=>{
   for(const code of ['APP_NOT_RUNNING','LEFT_APP','NO_BACKEND']){
     const ctx=await planCase(t,[title]);
@@ -707,6 +723,12 @@ test('current mode checks app before probing and preserves failed backend diagno
     assert.ok(r.evidence.screenshot);
     assert.deepEqual(JSON.parse(await ctx.read('out/field-result.json')),r);
     assert.deepEqual(r.probes.map(p=>p.backend),code==='NO_BACKEND'?['android-cli']:[]);
+    if(code==='NO_BACKEND'){
+      const attempt=await ctx.launch('android-cli');
+      assert.equal(attempt.failure.code,code);
+      assert.match(attempt.hint,/bound device/);
+      assert.deepEqual(attempt.probes.map(p=>p.backend),['android-cli']);
+    }
   }
 });
 
@@ -734,18 +756,19 @@ test('Plan v2 auto skips raw frames with unprovable app scope before input',asyn
   }
 });
 
-test('managed auto checks MCP scope despite a successful benchmark and falls through foreign Android CLI to ADB',async t=>{
+test('managed auto checks MCP scope despite a successful benchmark and stops at a foreign Android CLI layout',async t=>{
   const ctx=await setup(t);
   await rawConfig(ctx,[rawView('dev.taphound.demo:id/unique')]);
   const profile=await ctx.run('th-ui.mjs','benchmark','--device','FAKE123','--samples','1','--package','dev.taphound.demo','--id','unique');
   assert.equal(profile.recommended,'mobile-mcp',JSON.stringify(profile));
   await rawConfig(ctx,[rawDialog]);
   await writeFile(ctx.path('android'),(await ctx.read('android')).replaceAll('dev.taphound.demo','other.app'));
-  const r=await ctx.exec('auto','th-ui wait --id chat --timeout 1500');
-  assert.equal(r.status,'passed',JSON.stringify(r.failure));
-  assert.equal(r.ui.preference,'default');
-  assert.equal(r.ui.backend,'adb');
-  assert.deepEqual(r.ui.probes.map(p=>p.backend),['mobile-mcp','android-cli']);
+  const r=await ctx.exec('auto','touch should-not-run');
+  assert.equal(r.status,'inconclusive');
+  assert.equal(r.failure.code,'UI_PREFLIGHT_FAILED');
+  assert.deepEqual(r.probes.map(p=>p.backend),['mobile-mcp','android-cli']);
+  await assert.rejects(ctx.read('should-not-run'),{code:'ENOENT'});
+  assert.equal((await ctx.exec('adb','th-ui wait --id chat --timeout 1500')).status,'passed');
 });
 
 test('benchmark scopes all samples, selectors and cache reuse without storing package names',async t=>{
@@ -830,6 +853,8 @@ test('managed preflight failures retain probes and count toward target time',asy
   assert.equal(run.requestedBackend,'mobile-mcp');
   assert.equal(run.backend,null);
   assert.equal(run.probes[0].code,'ENOENT');
+  assert.deepEqual(r.probes,[{backend:'mobile-mcp',code:'ENOENT'}]);
+  assert.match(r.hint,/bound device/);
   assert.equal(run.ui.candidates[0].selected,false);
   const events=(await read('journal/timeline.jsonl')).trim().split('\n').map(JSON.parse);
   assert.equal(events.find(e=>e.type==='verification-gap').evidence,'attempts/001/attempt.json');

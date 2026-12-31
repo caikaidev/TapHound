@@ -2,20 +2,23 @@
 // Repository-side, offline analysis. Only allowlisted values leave the raw archive.
 import console from 'node:console';
 import process from 'node:process';
-import {mkdir,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {parseArgs,isDeepStrictEqual} from 'node:util';
 import {shareReport} from './feedback-share.mjs';
 import {digest,readFeedback,requireEvidence} from './feedback-archive.mjs';
-import {reason,stepSummary} from '../field-skills/taphound-flash/scripts/feedback-diagnostics.mjs';
-import {timingReport} from '../field-skills/taphound-flash/scripts/timing.mjs';
+import {backends} from '../field-skills/taphound-flash/scripts/local-history.mjs';
+import {reason as fieldReason,stepSummary} from '../field-skills/taphound-flash/scripts/feedback-diagnostics.mjs';
+import {analyzeTiming} from '../field-skills/taphound-flash/scripts/timing.mjs';
 import {evidenceStatus} from '../field-skills/taphound-flash/scripts/feedback-pack-policy.mjs';
 import {coverageProjection,missingLinks} from '../field-skills/taphound-flash/scripts/feedback-projections.mjs';
 
 const allowed=(value,list,fallback=null)=>list.includes(value)?value:fallback;
 const number=value=>Number.isSafeInteger(value)&&value>=0?value:null;
-const drivers=['mobile-mcp','android-cli','adb','appium'];
+// Archived Field runs can contain retired drivers. These labels never enable execution.
+const drivers=[...backends,'appium'];
 const backend=value=>allowed(value,drivers);
+const reason=value=>allowed(value,['APPIUM_NOT_READY','APPIUM_URL_INVALID','APPIUM_ERROR'],fieldReason(value));
 function counts(values){
   const result={};
   for(const key of values)result[key]=(result[key]??0)+1;
@@ -29,8 +32,7 @@ function median(values){
 
 function summarizeBackend(run){
   const ui=run.ui;
-  const probes=(ui?.probes??run.probes??[]).map(p=>({backend:backend(p.backend),code:reason(p.code),
-    warning:p.code==='MCP_BENCHMARK_INELIGIBLE'}));
+  const probes=(ui?.probes??run.probes??[]).map(p=>({backend:backend(p?.backend),code:reason(p?.code),warning:p?.code==='MCP_BENCHMARK_INELIGIBLE'}));
   const selected=backend(ui?.backend);
   return {id:run.name,requested:allowed(ui?.requestedBackend??run.requestedBackend,['auto',...drivers]),
     selected,preference:allowed(ui?.preference,['explicit','pinned','default']),capabilityPin:ui?.capabilityPin===true,
@@ -47,19 +49,38 @@ function stepsFor(archive,run){
   const retained=archive.records.has(path);
   const steps=retained?archive.lines(path):run.ui?.slowSteps??[];
   if(retained&&run.ui)requireEvidence(steps.length===run.ui.steps,'UI step count mismatch');
-  return steps.map(step=>({attempt:run.name,source:retained?'log':'summary',...stepSummary(step)}));
+  return steps.map(step=>({attempt:run.name,source:retained?'log':'summary',...stepSummary(step,reason)}));
 }
+
+// Inspect only literal switches of direct Gradle commands. Never emit argv or parse shell bodies.
+function existingTests(runs,timing){
+  const byId=new Map(runs.map(run=>[run.name,run]));
+  return timing.attempts.filter(a=>a.phase==='existing-tests').map(a=>{
+    const run=byId.get(a.id);
+    const command=Array.isArray(run.command)?run.command:[];
+    const gradle=['gradle','gradlew','gradlew.bat','gradle.bat'].includes(command[0])?{
+      rerunTasks:command.includes('--rerun-tasks'),rerun:command.includes('--rerun'),
+      noBuildCache:command.includes('--no-build-cache'),
+      filters:command.filter(arg=>typeof arg==='string'&&(arg==='--tests'||arg.startsWith('--tests='))).length
+    }:null;
+    return {id:a.id,durationMs:a.durationMs,commandMs:number(a.timingsMs.command),
+      reports:Array.isArray(run.testReports)?run.testReports.length:null,gradle};
+  });
+}
+
+class ShareError extends Error {}
 
 async function analyze(files,seen,id,receipt){
   const archive=await readFeedback(files,receipt);
   const {records,manifest,index,events,runs,pack,json}=archive;
-  requireEvidence(manifest.runId&&!seen.has(manifest.runId),'Duplicate or missing run ID');
+  if(seen.has(manifest.runId))throw new ShareError('重复案例，请只选择一次同一份反馈。');
+  requireEvidence(manifest.runId,'Missing run ID');
   seen.add(manifest.runId);
   const revision=json('runtime-context.json').feedbackRevision;
   const skill=allowed(manifest.skill,['tap-check','tap-fix','taphound-bug-fix','taphound-verify-change']);
   const status=allowed(manifest.final.status,['PASS','FIXED','BLOCKED','INCONCLUSIVE','NOT_REPRODUCED','FAIL','FAILED']);
   requireEvidence(skill&&status&&typeof revision==='string'&&/^\d{1,3}\.\d{1,3}$/.test(revision));
-  const timing=timingReport(manifest,runs,events);
+  const {timing,gaps}=analyzeTiming(manifest,runs,events);
   const metrics=json('metrics.json');
   requireEvidence(metrics.attemptCount===runs.length&&metrics.totalDurationMs===timing.totalMs,'Inconsistent case metrics');
   const [major,minor]=revision.split('.').map(Number);
@@ -122,7 +143,7 @@ async function analyze(files,seen,id,receipt){
   const coldPlans=runs.some(r=>typeof r.forceStopped==='boolean')?runs.filter(r=>r.forceStopped===true).length:null;
   const {red,green}=snapshot.reproduction;
   return {id,revision,skill,status,success,driver,gates,reproduction:{red,green},verdictEvidenceStatus:pack.verdictEvidenceStatus,...evidence,
-    timing,failures,sessions,steps,coldPlans,exportMs:number(receipt?.packagingDurationMs),phaseCounts:counts(timing.attempts.map(a=>a.phase)),
+    timing,gaps,existingTests:existingTests(runs,timing),failures,sessions,steps,coldPlans,exportMs:number(receipt?.packagingDurationMs),phaseCounts:counts(timing.attempts.map(a=>a.phase)),
     coverage:{source:'agent-attestation',expected:assertions.length,missing:missing.length,assertions}};
 }
 
@@ -185,6 +206,10 @@ function markdown(cases,groups,backends){
       '- Declared retries '+t.retryCount+', repeats after failure '+t.repeatedAfterFailureCount+', confirmed plan force-stops '+(c.coldPlans??'unmeasured'),
       '- Recorded attempts by phase — '+Object.entries(c.phaseCounts).map(([k,v])=>k+' × '+v+' ('+t.phaseMs[k]+' ms)').join(', '));
     const [largest]=Object.entries(t.phaseMs).sort((a,b)=>b[1]-a[1]);
+    for(const gap of c.gaps.toSorted((a,b)=>b.unattributedMs-a.unattributedMs).slice(0,3)){
+      if(gap.unattributedMs)lines.push('- Gap '+(gap.after??'start')+' → '+(gap.before??'verdict')+
+        ' · '+gap.unattributedMs+' of '+gap.durationMs+' ms unattributed');
+    }
     if(t.unmeasured.length)lines.push('- Unmeasured attempts '+t.unmeasured.join(', '));
     if(c.missingSteps.length)lines.push('- Only step summaries retained for '+c.missingSteps.join(', '));
     if(c.coverage.missing)lines.push('- Review expectation numbers '+c.coverage.assertions.filter(a=>!a.linked).map(a=>a.ordinal).join(', '));
@@ -198,21 +223,46 @@ function markdown(cases,groups,backends){
   return lines.join('\n')+'\n';
 }
 
+async function inputFile(file){
+  if(!file.trim())throw new ShareError('输入路径为空，请直接指定本地 ZIP 或反馈目录。');
+  const info=await stat(file);
+  if(info.isFile())return file;
+  if(info.isDirectory()){
+    const zip=join(file,'feedback.zip');
+    if((await stat(zip)).isFile())return zip;
+  }
+  throw new ShareError('请选择本地 ZIP 文件或包含 feedback.zip 的目录。');
+}
+
 async function main(){
+  // Terminals can pass bracketed paste markers as ESC bytes or visible caret notation.
+  const pasteMarkers=['\x1b[200~','\x1b[201~','^[[200~','^[[201~'];
+  if(process.argv.slice(2).some(arg=>pasteMarkers.some(marker=>arg.includes(marker))))
+    throw new ShareError('检测到终端粘贴控制符，请按 Ctrl+C 后重新输入单行命令。');
   const {values,positionals}=parseArgs({allowPositionals:true,options:{
-    out:{type:'string'},parts:{type:'boolean'},receipt:{type:'string'},share:{type:'boolean'},attempt:{type:'string'}
+    out:{type:'string'},parts:{type:'boolean'},receipt:{type:'string'},share:{type:'boolean'},attempt:{type:'string',multiple:true}
   }});
-  requireEvidence(positionals.length,'Usage: node scripts/analyze-feedback.mjs [--out NEW_DIR | --share [--attempt NNN]] [--parts] [--receipt FILE] feedback.zip [...]');
-  requireEvidence(!values.share||values.out===undefined,'Choose --share or --out');
-  requireEvidence(values.attempt===undefined||values.share&&/^\d{3,4}$/.test(values.attempt)&&(values.parts||positionals.length===1),
-    'Use --share --attempt NNN with one case');
-  requireEvidence(!values.receipt||values.parts||positionals.length===1,'Use one receipt for one case');
+  if(values.share&&!positionals.length)throw new ShareError('请指定本地 ZIP 或反馈目录。');
+  requireEvidence(positionals.length,'Usage: node scripts/analyze-feedback.mjs [--out NEW_DIR | --share [--attempt 001,002]] [--parts] [--receipt FILE] feedback.zip [...]');
+  if(values.share&&values.out!==undefined)throw new ShareError('--share 和 --out 不能同时使用。');
+  const attempts=[...new Set((values.attempt??[]).flatMap(arg=>arg.split(',')))];
+  if(attempts.length&&(!values.share||!attempts.every(id=>/^\d{3,4}$/.test(id))||(!values.parts&&positionals.length!==1)))
+    throw new ShareError('单个案例使用 --share --attempt 001,002，编号为三至四位数字。');
+  if(values.receipt!==undefined&&!values.parts&&positionals.length>1)
+    throw new ShareError('--receipt 仅适用于单个案例。分析同一案例的多个分片时请加 --parts。');
   const receipt=values.receipt?JSON.parse(await readFile(values.receipt,'utf8')):undefined;
   if(values.receipt)requireEvidence(number(receipt?.packagingDurationMs)!==null,'Invalid export receipt');
   const cases=[],seen=new Set();
-  for(const files of values.parts?[positionals]:positionals.map(file=>[file]))cases.push(await analyze(files,seen,cases.length+1,receipt));
+  for(const files of values.parts?[positionals]:positionals.map(file=>[file])){
+    cases.push(await analyze(await Promise.all(files.map(inputFile)),seen,cases.length+1,receipt));
+  }
+  if(attempts.length){
+    const {timing}=cases[0];
+    const ids=new Set([...timing.attempts.map(a=>a.id),...timing.unmeasured]);
+    if(attempts.some(id=>!ids.has(id)))throw new ShareError('尝试编号不存在。请去掉 --attempt 查看案例摘要。');
+  }
   const groups=compare(cases);
-  const share=shareReport(cases,groups,values.attempt);
+  const share=shareReport(cases,groups,attempts);
   if(values.share){
     process.stdout.write(share);
     return;
@@ -226,7 +276,7 @@ async function main(){
     coldPlans:c.coldPlans,exportMs:c.exportMs,phaseCounts:c.phaseCounts,totalMs:c.timing.totalMs,unattributedMs:c.timing.unattributedMs
   }));
   const output={'share.md':share,'report.md':markdown(cases,groups,backends),'analysis.json':{schemaVersion:1,groups,backends,cases:summaries},
-    'timing.json':cases.map(({id,timing,steps})=>({id,timing,steps})),
+    'timing.json':cases.map(({id,timing,gaps,existingTests,steps})=>({id,timing,gaps,existingTests,steps})),
     'failures.json':cases.map(({id,failures})=>({id,failures})),
     'backend.json':cases.map(({id,sessions})=>({id,sessions})),
     'coverage.json':cases.map(({id,coverage})=>({id,coverage}))};
@@ -239,7 +289,14 @@ async function main(){
 }
 main().catch(error=>{
   // File-system and parser errors can echo private paths, option values or input bytes.
-  if(process.argv.some(arg=>arg==='--share'||arg.startsWith('--share=')))console.error('无法生成摘要。请在本地核对参数、封存包、分片和回执。');
+  if(process.argv.some(arg=>arg==='--share'||arg.startsWith('--share='))){
+    let hint='归档校验失败，请确认已封存、分片齐全且回执匹配。';
+    if(error instanceof ShareError)hint=error.message;
+    else if(['ENOENT','ENOTDIR'].includes(error.code))hint='找不到输入文件，请检查 ZIP、反馈目录或回执路径。';
+    else if(['EACCES','EPERM'].includes(error.code))hint='没有读取权限，请检查输入文件权限。';
+    else if(error.code?.startsWith('ERR_PARSE_ARGS_'))hint='参数格式有误，请使用 --share 跟本地 ZIP 路径。';
+    console.error('无法生成摘要。'+hint);
+  }
   else console.error(error.code==='EEXIST'?'Choose a new output directory':error instanceof SyntaxError?'Invalid feedback JSON':error.message);
   process.exitCode=1;
 });

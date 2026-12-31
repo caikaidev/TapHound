@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {validateTarget,parseUiXml,selectMatches,centerOf,targetXpath} from '../taphound-flash/scripts/ui-locator.mjs';
+import {validateTarget,parseUiXml,selectMatches,centerOf} from '../taphound-flash/scripts/ui-locator.mjs';
 import {discoverTests} from '../taphound-flash/scripts/test-discovery.mjs';
 const dir=dirname(fileURLToPath(import.meta.url));
 const scripts=join(dir,'..','taphound-flash','scripts');
@@ -28,17 +28,11 @@ test('locator supports regex, contains, and rejects malformed target or ambiguou
   assert.equal(selectMatches(nodes,{text:'nbo',match:'contains'}).length,1);
   assert.throws(()=>validateTarget({desc:'hi',match:'regex',text:'x'}),/exactly one/);
   assert.throws(()=>validateTarget({desc:'[',match:'regex'}),/regex/);
-  assert.match(targetXpath({desc:'Messages',match:'prefix'},pkg),/starts-with/);
 });
 test('XML parser decodes numeric entities and clips touch to ancestors',()=>{
   const nodes=parseUiXml(`<hierarchy><node package="${pkg}" bounds="[10,10][100,100]" clickable="true"><node package="${pkg}" text="A&#44; B&#x26; C" bounds="[50,50][300,400]" enabled="true"/></node></hierarchy>`,pkg);
   const found=selectMatches(nodes,{text:'A, B& C'});
   assert.equal(found.length,1);assert.deepEqual(centerOf(found[0]),{x:75,y:75});
-});
-test('Appium hierarchy variant can be parsed for regex matching',()=>{
-  const source=`<hierarchy><android.widget.FrameLayout package="${pkg}" bounds="[0,0][1000,1200]" clickable="true"><android.widget.TextView package="${pkg}" content-desc="Messages, 46 new notifications" bounds="[20,40][220,140]"/></android.widget.FrameLayout></hierarchy>`;
-  const matches=selectMatches(parseUiXml(source,pkg,{appium:true}),{desc:'Messages, [0-9]+ new',match:'regex'});
-  assert.equal(matches.length,1);assert.deepEqual(centerOf(matches[0],{requireClickable:false}),{x:120,y:90});
 });
 test('device guard parses global selector only; adb logcat -d is allowed',()=>sandbox(async root=>{
   const fake=join(root,'fake-adb.mjs'),output=join(root,'args.txt');

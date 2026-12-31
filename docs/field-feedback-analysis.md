@@ -4,6 +4,8 @@
 
 ## 先分享本地摘要
 
+macOS 用户可以直接在 Finder 中双击 [analyze-feedback.command](../scripts/analyze-feedback.command)，按住 Command 选择一份或多份完整的本地 ZIP。启动器先检查 Node.js 版本。若 Finder 找不到 Node.js 22 或更新版本，请在已启用该版本的终端中执行下方命令。结果显示在终端，按回车结束。分片请使用下方的 `--parts` 命令。
+
 在 TapHound 仓库根目录用 Node.js 22+ 运行。把 `FB` 换成反馈目录。已有 Field 3.26 独立包可以直接使用，分析器只需更新仓库代码。
 
 ```bash
@@ -19,13 +21,17 @@ node scripts/analyze-feedback.mjs --share "$FB/feedback.zip"
 - 若要判断断言是否符合需求、页面为何点错或是否误判通过，在本地对照原始证据。可补充脱敏后的预期与实际差异、匹配数量或相关日志结论。完整 ZIP 也无法还原未采集、超预算省略的内容或未记录的人工操作。
 
 ```bash
-node scripts/analyze-feedback.mjs --share --attempt 002 "$FB/feedback.zip"
+node scripts/analyze-feedback.mjs --share --attempt 002,003,006 "$FB/feedback.zip"
 node scripts/analyze-feedback.mjs --share --receipt "$FB/export-metrics.json" "$FB/feedback.zip"
 node scripts/analyze-feedback.mjs --share --parts "$FB"/feedback.part-*.zip
-node scripts/analyze-feedback.mjs --share "$A/feedback.zip" "$B/feedback.zip"
+node scripts/analyze-feedback.mjs --share "$A" "$B"
 ```
 
-`--attempt` 仅用于 `--share` 的单案例模式，也支持整套分片。多案例输出按版本、Skill 和实测后端分组，分别展示成功案例和全部案例的耗时中位数。`FIXED` 中已确认的复现尝试标为 RED，便于和其他失败区分。摘要只列出部分失败和最慢的步骤，完整记录可在本地报告中按编号查阅。
+输入可以是完整的 ZIP 路径，也可以是包含 `feedback.zip` 的目录。每个案例列出未归因时间最多的三段间隔、最长尝试、最长既有测试尝试和可用的读屏统计。占比的分母为建案到判定。间隔按已计时的尝试划分，包含首尾。未计时的尝试可能位于某段间隔内。单次读取均值只对同时有读取次数和耗时的会话按次数加权。
+
+`--attempt` 仅用于 `--share` 的单案例模式，也支持整套分片。多个编号用英文逗号分隔或重复传参。分析器只读取一次归档，按首次出现的顺序展示。编号不存在时整批停止输出。若遇到粘贴控制符，可取消当前输入，直接双击上述脚本。
+
+多案例输出按版本、Skill 和实测后端分组，分别展示成功案例和全部案例的耗时中位数。`FIXED` 中已确认的复现尝试标为 RED，便于和其他失败区分。摘要只列出部分失败和最慢的步骤，完整记录可在本地报告中按编号查阅。
 
 ## 采集
 
@@ -52,12 +58,18 @@ node scripts/analyze-feedback.mjs --out comparison "$A/feedback.zip" "$B/feedbac
 | `share.md` | 和相同输入下的 `--share` 输出一致。检查后可单独粘贴 |
 | `report.md` | 案例结论、三道门禁、未归因时间、失败与慢步骤。按编号回原始包查证 |
 | `analysis.json` | Skill、反馈版本、实测后端分组，任务成功率、耗时中位数、失败分类、回退、证据完整性 |
-| `timing.json` | 每个案例的阶段、间隔、重试、UI 读取、输入和采证。步骤编号从 0 开始 |
+| `timing.json` | 每个案例的阶段、间隔、重试、UI 读取、输入和采证。分析器在封存计时之外另列全部 `gaps` 和 `existingTests`。步骤编号从 0 开始 |
 | `failures.json` | 失败或中断的 attempt、类别、已知错误码和步骤。断言失败需要诊断才能归因 |
 | `backend.json` | 请求、选择、探测失败、测速警告、候选耗时和实际读取。警告不计作回退 |
 | `coverage.json` | 当前预期的序号、范围、证据强度和关联缺口。序号从 1 开始，对照原始 Oracle |
 
 输出只投影允许的统计和类别。未知错误码归为 `OTHER`，自定义脚本自行声明的驱动不算实测。分享分析结果前仍需审查。保留原始包以核对详细错误、选择器和业务语义。
+
+## 先查耗时最大的部分
+
+- 间隔占比高时，对照相邻尝试和宿主记录。3.29 建案时可用 `start --phase source-analysis`，切换工作时用 `phase --dir "$FB" --to diagnosis`，等待或结束前用 `--to stop`。只标记实际发生的工作。未配对的开始事件不会延伸到封存。
+- 既有测试较慢时，先核对命令耗时和保存的测试报告数量。直接调用 Gradle 时只展示 `--tests` 的出现次数以及是否有 `--rerun`、`--rerun-tasks`、`--no-build-cache`。这些参数不能证明实际执行的测试数或缓存命中率。包装脚本不解析。确认所需测试范围后，可在 Gradle 7.6+ 用 `exec --gradle-tests` 合并兼容任务，并保留每个必需测试的新报告。
+- 失败后重复执行可能包含预期的 RED/GREEN 验证。先检查编号和探测记录。遇到 `EXPECT_FAILED` 时核对最后一帧和预期转场，遇到 `TAP_POINT_AMBIGUOUS` 时核对遮挡。不要自动重放输入或降低断言要求。
 
 ## 判读规则
 

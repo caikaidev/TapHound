@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
-  mkdir, mkdtemp, readdir, readFile, rm, writeFile
+  mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -93,6 +93,21 @@ function run(project: string, ...args: string[]): { code: number; stdout: string
 }
 
 describe("feedback-pack script", () => {
+  it("redacts both the supplied project symlink and its physical path", async () => {
+    const project = await fixture();
+    const alias = join(project, "alias");
+    await symlink(project, alias, "dir");
+    const file = ".taphound/build/generations/gen-1/paths.json";
+    await put(project, file, [alias, await realpath(project)]);
+    const out = join(project, "feedback.tgz");
+    expect(run(project, "--project", alias, "--out", out).code).toBe(0);
+    const result = spawnSync("tar", ["-xOf", out, `taphound-feedback/${file}`], {
+      encoding: "utf8"
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(["<project>", "<project>"]);
+  });
+
   it("packs redacted generation JSON and keeps the mapping outside the archive", async () => {
     const project = await fixture();
     const out = join(project, "out", "feedback.tgz");

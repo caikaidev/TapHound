@@ -24,10 +24,10 @@ import {
 function descriptor(sdkLevel: number): UiBackendDescriptor {
   return {
     id: "android-cli",
-    adapterVersion: "android-cli-layout-v1",
+    adapterVersion: "android-cli-layout-v2",
     engineVersion: `android-api-${String(sdkLevel)}`,
     configSha256: createHash("sha256")
-      .update(JSON.stringify({ command: "android layout", version: 1 }))
+      .update(JSON.stringify({ command: "android layout", version: 2 }))
       .digest("hex")
   };
 }

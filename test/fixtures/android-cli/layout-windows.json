@@ -1,0 +1,205 @@
+[
+  {
+    "window-title": "item1",
+    "package": "example.app2",
+    "type": "SYSTEM",
+    "bounds": "[0,2274][1080,2400]",
+    "content": [
+      {
+        "class": "item3",
+        "resource-id": "item4",
+        "content-desc": "item5",
+        "interactions": [
+          "CLICKABLE",
+          "LONG_CLICKABLE"
+        ],
+        "bounds": "[125,2279][332,2395]",
+        "center": "[228,2337]"
+      },
+      {
+        "class": "item3",
+        "resource-id": "item6",
+        "content-desc": "item7",
+        "interactions": [
+          "CLICKABLE",
+          "LONG_CLICKABLE"
+        ],
+        "bounds": "[434,2279][644,2395]",
+        "center": "[539,2337]"
+      },
+      {
+        "class": "item3",
+        "resource-id": "item8",
+        "content-desc": "item9",
+        "interactions": [
+          "CLICKABLE",
+          "LONG_CLICKABLE"
+        ],
+        "bounds": "[746,2279][953,2395]",
+        "center": "[849,2337]"
+      }
+    ]
+  },
+  {
+    "window-title": "",
+    "package": "example.app10",
+    "type": "SYSTEM",
+    "bounds": "[0,0][1080,132]",
+    "content": [
+      {
+        "class": "item11",
+        "resource-id": "item12",
+        "text": "item13",
+        "content-desc": "item14",
+        "bounds": "[42,45][147,88]",
+        "center": "[94,66]"
+      },
+      {
+        "class": "item3",
+        "content-desc": "item15",
+        "bounds": "[147,1][205,132]",
+        "center": "[176,66]"
+      },
+      {
+        "class": "item3",
+        "resource-id": "item16",
+        "content-desc": "item17",
+        "bounds": "[891,46][930,85]",
+        "center": "[910,65]"
+      },
+      {
+        "class": "item18",
+        "resource-id": "item19",
+        "content-desc": "item20",
+        "bounds": "[930,37][969,95]",
+        "center": "[949,66]"
+      },
+      {
+        "class": "item21",
+        "resource-id": "item22",
+        "content-desc": "item23",
+        "bounds": "[985,49][1005,83]",
+        "center": "[995,66]"
+      }
+    ]
+  },
+  {
+    "window-title": "",
+    "package": "example.app2",
+    "type": "APPLICATION",
+    "bounds": "[0,0][1080,2400]",
+    "content": [
+      {
+        "class": "item24",
+        "resource-id": "item25",
+        "interactions": [
+          "SCROLLABLE"
+        ],
+        "bounds": "[0,0][1080,2400]",
+        "center": "[540,1200]",
+        "children": [
+          {
+            "class": "item26",
+            "resource-id": "item27",
+            "content-desc": "item28",
+            "interactions": [
+              "FOCUSABLE"
+            ],
+            "bounds": "[23,160][1057,536]",
+            "center": "[540,348]",
+            "children": [
+              {
+                "package": "example.app29",
+                "class": "item3",
+                "resource-id": "item30",
+                "interactions": [
+                  "CLICKABLE"
+                ],
+                "bounds": "[48,285][174,411]",
+                "center": "[111,348]"
+              },
+              {
+                "package": "example.app29",
+                "class": "item11",
+                "resource-id": "item31",
+                "interactions": [
+                  "CLICKABLE",
+                  "FOCUSABLE"
+                ],
+                "bounds": "[174,291][1021,405]",
+                "center": "[597,348]"
+              }
+            ]
+          },
+          {
+            "class": "item11",
+            "text": "item32",
+            "content-desc": "item33",
+            "interactions": [
+              "CLICKABLE",
+              "LONG_CLICKABLE",
+              "FOCUSABLE"
+            ],
+            "bounds": "[230,1664][437,2040]",
+            "center": "[333,1852]"
+          }
+        ]
+      },
+      {
+        "class": "item34",
+        "resource-id": "item35",
+        "content-desc": "item7",
+        "bounds": "[0,132][1080,2274]",
+        "center": "[540,1203]"
+      },
+      {
+        "class": "item11",
+        "text": "item36",
+        "content-desc": "item37",
+        "interactions": [
+          "CLICKABLE",
+          "LONG_CLICKABLE",
+          "FOCUSABLE"
+        ],
+        "bounds": "[23,2106][230,2272]",
+        "center": "[126,2189]"
+      },
+      {
+        "class": "item11",
+        "text": "item38",
+        "content-desc": "item39",
+        "interactions": [
+          "CLICKABLE",
+          "LONG_CLICKABLE",
+          "FOCUSABLE"
+        ],
+        "bounds": "[230,2106][437,2272]",
+        "center": "[333,2189]"
+      },
+      {
+        "class": "item11",
+        "text": "item40",
+        "content-desc": "item41",
+        "interactions": [
+          "CLICKABLE",
+          "LONG_CLICKABLE",
+          "FOCUSABLE"
+        ],
+        "bounds": "[644,2106][851,2272]",
+        "center": "[747,2189]"
+      },
+      {
+        "class": "item11",
+        "text": "item42",
+        "content-desc": "item43",
+        "interactions": [
+          "CLICKABLE",
+          "LONG_CLICKABLE",
+          "FOCUSABLE"
+        ],
+        "bounds": "[851,2106][1057,2272]",
+        "center": "[954,2189]"
+      }
+    ]
+  }
+]

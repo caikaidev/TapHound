@@ -53,7 +53,20 @@ fs.writeFileSync(file,'0000ftyp0000mdat');
     start:()=>startVideo('fake',prefix),
     video:join(await mediaDirectory(),prefix+'-pending.mp4'),
     async interrupt(signal){process.kill(Number(await readFile(path('shell'))),signal);},
-    async finishEarly(){await writeFile(path('limit'),'');},
+    async finishEarly(){
+      await writeFile(path('limit'),'');
+      const pid=Number(await readFile(path('pid')));
+      // Some shells reap background jobs only after the blocking read ends.
+      // A zombie has exited, but kill(pid, 0) succeeds until the shell waits.
+      for(let i=0;i<100;i++){
+        try{
+          process.kill(pid,0);
+          if(process.platform==='linux'&&/^State:\s+Z/m.test(await readFile('/proc/'+pid+'/status','utf8')))return;
+        }catch(e){if(['ESRCH','ENOENT'].includes(e.code))return;throw e;}
+        await sleep(25);
+      }
+      assert.fail('Recorder did not exit naturally');
+    },
     async verifyEnd(reason){
       const pid=Number(await readFile(path('pid')));
       for(let i=0;i<100;i++){
@@ -70,9 +83,10 @@ fs.writeFileSync(file,'0000ftyp0000mdat');
 test('natural time limit before host stop preserves the completed clip',async t=>{
   const r=await recorder(t,'natural');
   const stop=await r.start();
-  await r.finishEarly();
+  let result;
+  try{await r.finishEarly();}finally{result=await stop();}
   await r.verifyEnd('natural');
-  assert.equal((await stop()).status,'pending');
+  assert.equal(result.status,'pending');
   assert.equal(await readFile(r.video,'utf8'),'0000ftyp0000mdat0000moov');
   await r.verifyClean();
 });

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Core waits for queued replay progress writes before recording a verification failure or cancellation. A failed progress write leaves the original replay error intact.
+
 - Field 3.26 retains allowlisted actions, errors and detailed timings in slow-step summaries. Offline review checks mandatory timing and retention records from revision 3.26 onward, distinguishes skipped preflight from missing measurements and reports invalid verdict snapshots.
 
 - Field Skills 3.26 seal timing.json with the verdict, account for failed preflights and capture per-attempt backend selection, UI cost and diagnostic retention. Finish or export open journals before switching versions. Use the repository's offline `node scripts/analyze-feedback.mjs feedback.zip` for local case review and grouped comparisons.

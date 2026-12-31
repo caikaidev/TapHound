@@ -736,6 +736,44 @@ describe("GenerationFinalizer", () => {
     });
   });
 
+  it("drains queued replay progress before reading the session to record failure", async () => {
+    const test = await fixture();
+    const read = vi.spyOn(test.store, "read");
+    let release: (() => void) | undefined;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    let notify: (() => void) | undefined;
+    const writing = new Promise<void>((resolve) => { notify = resolve; });
+    const drained = vi.fn();
+    vi.spyOn(test.store, "updateVerificationPhase")
+      .mockImplementationOnce(() => {
+        notify?.();
+        return blocked;
+      })
+      .mockImplementationOnce(async () => {
+        await Promise.resolve();
+        drained();
+        throw new Error("progress write failed");
+      });
+    test.verify.mockImplementationOnce((verifyInput) => {
+      read.mockClear();
+      verifyInput.progress?.({ stage: "preparing" });
+      verifyInput.progress?.({ stage: "collecting" });
+      return Promise.reject(new Error("replay exploded"));
+    });
+
+    const result = test.finalize.finalize(input(test.root));
+    await writing;
+    release?.();
+    await expect(result).rejects.toMatchObject({
+      code: "VERIFICATION_FAILED",
+      message: "replay exploded"
+    });
+    expect(drained).toHaveBeenCalledBefore(read);
+    await expect(test.store.read("generation-1")).resolves.toMatchObject({
+      verification: { status: "failed", failure: { message: "replay exploded" } }
+    });
+  });
+
   it("fails verification durably when replay progress races a failing replay", async () => {
     const test = await fixture();
     const updatePhase = vi.spyOn(test.store, "updateVerificationPhase");

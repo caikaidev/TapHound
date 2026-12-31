@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {backends,cachedProfile,digest} from './local-history.mjs';
+import {backends,cachedProfile,digest,benchmarkSummary} from './local-history.mjs';
 import {openMobile} from './mobile-session.mjs';
 import {androidLayout} from './android-layout.mjs';
 import {hasAppContent,parseUiXml,selectMatches} from './ui-locator.mjs';
@@ -14,12 +14,15 @@ export async function adb(serial,args,timeout=10000,signal){
     {timeout,signal,maxBuffer:16*1024*1024});
   return stdout;
 }
-async function adbNodes(serial,ms,signal){
+async function adbNodes(serial,ms,signal,onParse){
   const file='/data/local/tmp/th-ui-'+randomUUID()+'.xml';
   try{
     const result=await adb(serial,['shell','uiautomator','dump',file],ms,signal);
     if(/ERROR:|FAILED|null root node/i.test(result))throw Error('UIAutomator dump failed');
-    return parseUiXml(await adb(serial,['exec-out','cat',file],ms,signal));
+    const raw=await adb(serial,['exec-out','cat',file],ms,signal);
+    const start=performance.now();
+    try{return parseUiXml(raw);}
+    finally{onParse?.(performance.now()-start);}
   }finally{
     await adb(serial,['shell','rm','-f',file],2000).catch(()=>{});
   }
@@ -39,8 +42,8 @@ async function openReader(kind,device){
     return {kind,device,mobile,initial:mobile.initialElements,read:mobile.elements,close:mobile.close};
   }
   const read=kind==='android-cli'
-    ? async(ms,signal)=>(await androidLayout(device,ms,signal)).nodes
-    : (ms,signal)=>adbNodes(device,ms,signal);
+    ? async(ms,signal,onParse)=>(await androidLayout(device,ms,signal,undefined,onParse)).nodes
+    : (ms,signal,onParse)=>adbNodes(device,ms,signal,onParse);
   return {kind,device,read,initial:await read(10000),close:async()=>{}};
 }
 
@@ -54,10 +57,8 @@ function usable(nodes,pkg){
 
 // A cached selector may describe another screen. Warn without changing live
 // selection or exposing the selector, package, serial or provider diagnostics.
-async function mobileBenchmarkWarning(device,pkg){
-  const saved=await cachedProfile(device);
-  if(!saved || saved.recommended==='mobile-mcp' ||
-     (saved.packageKey!==undefined && saved.packageKey!==digest(pkg??'')))return;
+function mobileBenchmarkWarning(saved){
+  if(!saved || saved.recommended==='mobile-mcp')return;
   const mobile=saved.results.find(r=>r?.backend==='mobile-mcp');
   if(mobile?.eligible!==false)return;
   const missed=Array.isArray(mobile.targetMatches) && mobile.targetMatches.some(n=>n!==1);
@@ -69,34 +70,46 @@ async function mobileBenchmarkWarning(device,pkg){
 export async function chooseReader(device,kind,profile,pkg){
   // Only an explicit profile may move another reader ahead of Mobile MCP.
   let order=kind==='auto'?[...backends]:[kind];
+  let saved;
   if(profile){
-    const saved=JSON.parse(await readFile(profile,'utf8'));
+    saved=JSON.parse(await readFile(profile,'utf8'));
     if(saved?.packageKey!==undefined && saved.packageKey!==digest(pkg??''))
       throw Error('UI benchmark profile is for another application');
     if(saved?.device!==device || !backends.includes(saved.recommended))
       throw Error('UI benchmark profile has no recommendation for this device');
     order=[saved.recommended,...order.filter(x=>x!==saved.recommended)];
+  }else{
+    saved=await cachedProfile(device);
+    if(saved?.packageKey!==undefined && saved.packageKey!==digest(pkg??''))saved=undefined;
   }
   const probes=[];
+  const selection={requestedBackend:kind,preference:profile?'explicit':kind==='auto'?'default':'pinned',
+    benchmark:benchmarkSummary(saved),candidates:[]};
   for(const candidate of order){
     let reader;
+    const start=performance.now();
     try{
       reader=await openReader(candidate,device);
       // Auto can try another backend only before the session starts. Fixed
       // CLI/ADB readers still allow diagnostic dumps of system-only frames.
       usable(reader.initial,kind==='auto'||reader.mobile?.raw?pkg:undefined);
       if(kind==='auto' && !profile && candidate==='mobile-mcp'){
-        const warning=await mobileBenchmarkWarning(device,pkg);
+        const warning=mobileBenchmarkWarning(saved);
         if(warning)probes.push(warning);
       }
-      return {...reader,probes,preference:profile?'explicit':kind==='auto'?'default':'pinned'};
+      selection.candidates.push({backend:candidate,selected:true,durationMs:Math.round(performance.now()-start)});
+      selection.serverVersion=reader.mobile?.serverVersion??null;
+      selection.connectMs=reader.mobile?.connectMs??null;
+      return {...reader,probes,selection};
     }catch(error){
       await reader?.close();
-      if(error.code==='DEVICE_CONFLICT')throw error;
-      probes.push({backend:candidate,error:error.message.slice(0,240)});
+      const code=error.code??'UI_PROBE_FAILED';
+      selection.candidates.push({backend:candidate,selected:false,durationMs:Math.round(performance.now()-start),code});
+      probes.push({backend:candidate,code,error:error.message.slice(0,240)});
+      if(code==='DEVICE_CONFLICT')throw Object.assign(error,{probes,selection});
     }
   }
-  throw Object.assign(Error('No usable UI backend. '+JSON.stringify(probes)),{code:'NO_BACKEND',probes});
+  throw Object.assign(Error('No usable UI backend. '+JSON.stringify(probes)),{code:'NO_BACKEND',probes,selection});
 }
 
 // Sample Mobile MCP last. Its on-device service may outlive the host client.

@@ -354,47 +354,52 @@ export class GenerationFinalizer {
       }
       if (begun.owned) {
         try {
-        if (input.signal?.aborted === true) {
-          throw failure(
-            "VERIFICATION_FAILED",
-            "verification",
-            "Generation finalization was cancelled"
+          if (input.signal?.aborted === true) {
+            throw failure(
+              "VERIFICATION_FAILED",
+              "verification",
+              "Generation finalization was cancelled"
+            );
+          }
+          const replayProgress = this.bridgeReplayProgress(
+            session.id,
+            expected.attemptId
           );
-        }
-        const replayProgress = this.bridgeReplayProgress(
-          session.id,
-          expected.attemptId
-        );
-        const replayConfig = session.idlePolicy === undefined
-          ? config
-          : { ...config, idle: session.idlePolicy };
-        const result = await this.dependencies.verifyRuntime.verify({
-          config: replayConfig,
-          journey,
-          projectRoot: canonicalProjectRoot,
-          devices: [{
-            role: journey.devices[0]?.role ?? DEFAULT_DEVICE_ROLE,
-            deviceSerial: input.deviceSerial
-          }],
-          toolVersions: input.toolVersions,
-          requireFocusedInput: true,
-          generatedReplayPolicy: true,
-          ...(input.manualReplay === undefined
-            ? {}
-            : { manualReplay: input.manualReplay }),
-          ...(input.signal === undefined ? {} : { signal: input.signal }),
-          progress: replayProgress.onEvent
-        } satisfies VerifyInput);
-        await replayProgress.settled();
-        replayed = true;
-        this.revalidate(input, config, context, project, session);
-        this.assertEligible(result, journey, expected);
-        verificationReport = TapHoundReportSchema.parse(result.report);
-        session = await this.persistPassedVerification(
-          session,
-          verificationReport,
-          expected
-        );
+          const replayConfig = session.idlePolicy === undefined
+            ? config
+            : { ...config, idle: session.idlePolicy };
+          let result: VerifyResult;
+          try {
+            result = await this.dependencies.verifyRuntime.verify({
+              config: replayConfig,
+              journey,
+              projectRoot: canonicalProjectRoot,
+              devices: [{
+                role: journey.devices[0]?.role ?? DEFAULT_DEVICE_ROLE,
+                deviceSerial: input.deviceSerial
+              }],
+              toolVersions: input.toolVersions,
+              requireFocusedInput: true,
+              generatedReplayPolicy: true,
+              ...(input.manualReplay === undefined
+                ? {}
+                : { manualReplay: input.manualReplay }),
+              ...(input.signal === undefined ? {} : { signal: input.signal }),
+              progress: replayProgress.onEvent
+            } satisfies VerifyInput);
+          } finally {
+            // Drain phase writes before either terminal transition takes the session lock.
+            await replayProgress.settled();
+          }
+          replayed = true;
+          this.revalidate(input, config, context, project, session);
+          this.assertEligible(result, journey, expected);
+          verificationReport = TapHoundReportSchema.parse(result.report);
+          session = await this.persistPassedVerification(
+            session,
+            verificationReport,
+            expected
+          );
         } catch (error) {
           if (
             session.verification.status === "running"

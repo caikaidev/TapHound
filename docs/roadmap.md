@@ -1,6 +1,6 @@
 # TapHound 跨会话交接与路线图
 
-**Field 3.25 默认使用 Mobile MCP。下一步在真实办公测试环境复核收益和窗口边界。** [PR #30](https://github.com/caikaidev/TapHound/pull/30) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
+**Field 3.26 已增加离线反馈分析。下一步在获授权的真实项目试点 tap-check 和 tap-fix，按 [反馈分析指南](field-feedback-analysis.md) 复核每个案例。** 默认 UI 后端沿用 Mobile MCP。[PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并。Field 3.24 在同一模拟器、同一 Demo 1.2 APK 和独立包上完成四场景对照。连续三轮的 journal 中位数从 Android CLI 的 42.701 s 降至 Mobile MCP 的 20.505 s，降低 51.98%。此口径只覆盖 Demo 从建案到封存判定，真实办公任务端到端 50% 目标仍未验证。测速缓存不再覆盖默认顺序。
 
 ## 新会话从这里开始
 
@@ -13,9 +13,9 @@ git status -sb
 git log -1 --oneline
 gh pr list --state open
 gh pr status
-gh pr view 30 --json number,url,state,headRefOid,baseRefName,mergeCommit,statusCheckRollup
-gh pr view 29 --json state,headRefName,headRefOid,baseRefName,mergeCommit
-gh pr checks 30
+gh pr view 31 --json number,url,state,headRefOid,baseRefName,mergeCommit,statusCheckRollup
+gh pr view --json number,url,state,headRefOid,baseRefName,statusCheckRollup
+gh pr checks
 ```
 
 ### 可核实的交接基线
@@ -25,7 +25,8 @@ gh pr checks 30
 | [PR #28](https://github.com/caikaidev/TapHound/pull/28) 合并提交 `cf1441c`，Field 3.22 | 双独立包、受管会话、Android CLI 窗口读取、按任务重跑 Gradle、计时和上传分片 | 可用于对照的旧版本，不能当作已测的新性能基准 |
 | [PR #29](https://github.com/caikaidev/TapHound/pull/29) 已合并，最终分支提交 `dac2941`，合并提交 `00f3ffb`，Field 3.23 | Plan v2、共享设备操作、可选点击、同屏断言、中文输入选择、按断言标记回归、前台重试和日志派发窗口。[PR 最终检查](https://github.com/caikaidev/TapHound/actions/runs/52876575652/job/163694752730) 通过 | 只作为固定对照版本。存在下述同包系统窗口误匹配 |
 | 2026-12-31，[PR #30](https://github.com/caikaidev/TapHound/pull/30) 已合并，最终分支提交 `41ec547`，合并提交 `435f984`，[quality 通过](https://github.com/caikaidev/TapHound/actions/runs/52894121810/job/163753059682)，Field 3.24 / feedbackRevision 3.24 | 修复窗口定位范围、Core 窗口解析、Core feedback-pack 对项目符号链接及 macOS 临时路径别名的脱敏。新增 Mobile MCP 模拟器校验和离线办公 Demo。更新两包与安装器测试 | 升级前先用原版本完成或导出旧任务，新版新建目录，重新测速 |
-| [PR #31](https://github.com/caikaidev/TapHound/pull/31)，分支 `codex/office-backend-benchmark`，基于 `435f984`，Field 3.25 / feedbackRevision 3.25 | 两个独立包的默认 UI 后端均为 Mobile MCP，支持显式覆盖。更新双后端采样与报告 | 用 `gh pr status` 和 `gh pr checks` 核对本分支最新检查。先用旧包完成或导出旧任务，升级后新建目录 |
+| [PR #31](https://github.com/caikaidev/TapHound/pull/31) 已合并，最终分支提交 `54cd2bd`，合并提交 `52d28da`，Field 3.25 / feedbackRevision 3.25 | 两个独立包的默认 UI 后端均为 Mobile MCP，支持显式覆盖。更新双后端采样与报告 | 真实项目仍需在相同门禁下比较两种后端 |
+| [PR #32](https://github.com/caikaidev/TapHound/pull/32)，Field 3.26 / feedbackRevision 3.26，分支 `codex/field-326-feedback` | 已基于 PR #31 合并后的 `main`（`52d28da`）。两个独立包和通用分析入口已完成本地验证 | 用 `gh pr checks` 核对当前分支的 CI。先用原包完成或导出旧任务，再新建反馈目录。尚无 3.26 真机结果 |
 
 PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输入未确认、断言后前台校验和 current 模式探测顺序的回归测试。第二轮复审修复覆盖启动闪退 RED、持续采样预算、dump 异常、被拦截点击和 ADB 输入未确认。详见 [失败分类表](plan-v2-design.md)。真机对照时额外核对启动进程、首次前台切换耗时、Compose 点击能力和 /data/local/tmp 的 dump 权限。
 
@@ -119,11 +120,26 @@ PR #29 第三轮复审增加指定 Activity 启动时的桌面过渡、MCP 输�
 - 两个独立 ZIP 用模拟服务验证了预检警告。故意让第二步断言查找缺失控件，两包都保留警告并正确返回 `EXPECT_FAILED`。跨时区、改变源文件时间戳后重新打包的字节相同，内容变更会改变摘要。本次复审未重新操作设备。
 - 复审后 `npm run check:field` 通过 250 项，含 Unix socket 受管会话，npm 打包和安装检查通过。`npm test` 通过 2350 项、跳过 4 项。类型检查、lint、构建、CLI 帮助、品牌重绘无差异、两个 ZIP 完整性检查均通过。
 
+### Field 3.26 反馈能力
+
+- [离线分析器](../scripts/analyze-feedback.mjs) 在仓库根目录运行 `node scripts/analyze-feedback.mjs --out NEW_DIR PATH/feedback.zip`。可使用全部分片、匹配回执或多份完整包。完整说明见 [反馈分析指南](field-feedback-analysis.md)。真实验证同时保留原始反馈和经授权的宿主计时，敏感包不入库。
+- 两包随最终判定原子发布 timing.json。阶段时长从分配算起，计入失败预检。记录真实的后端选择和当时适用的测速摘要、预检候选、Plan 启动与采证、UI 步骤、明确重试与未归因间隔。独立标记判定、性能与诊断完整性。没有改变门禁或后端顺序。
+- 已离线复核本机 3.24 两组各四份和 3.25 一份 Demo ZIP，共 9 份、36 次 attempt，全部保留 INCONCLUSIVE，成功任务中位数为空。历史包缺少的分项计时标记为部分可用。已用两个 3.26 ZIP 在独立临时目录完成模拟建案、执行、封存、回执与离线分析，包内计时和本地历史一致。本轮未操作设备。
+- 本地 `npm run check:field` 通过 257 项及打包安装检查，覆盖缺分片、损坏、回执错配、隐私字段、预检失败和跨应用缓存。 `npm test` 通过 2350 项、跳过 4 项。类型检查、lint、构建、CLI 帮助、品牌重绘无差异与两个独立包完整性检查通过。本机示例报告位于忽略目录 `examples/office-demo/build/feedback-analysis-326/report.md`。
+- 首批试点优先使用有明确成功和故意失败对照的 IM-02、IM-04、IM-05、MAIL-02。分别审查实际错误通过、未测区间、失败重试、回退、覆盖缺口和耗时最大的可避免步骤，再决定优化点。宿主总用时、人工干预与业务语义需要独立核对。
+
+### PR #32 复审
+
+- 3.26 的采集和离线分析共用动作与错误码白名单。实测模拟大日志超出单文件预算后，慢步骤摘要仍能定位到点击失败 `NOT_CLICKABLE`，未知命令和错误文本不会带入摘要。离线报告保留 `undetermined` 失败域。
+- 反馈版本按主、次版本数字比较。3.26 及以上强制检查计时与完整性标记。3.24 和 3.25 的 9 份 Demo 反馈包复核通过。缺少终态快照、门禁或复现记录的归档会被拒绝。
+- Logcat 等待耗时使用单调时钟。两份独立 ZIP 都用模拟 ADB 复现了 Plan v2 启动前应用未运行的场景。结果为 `APP_NOT_RUNNING`，预检未开始，采证时间存在，性能记录完整。缺少实际执行过的预检或采证计时仍标记为部分可用。本轮未操作设备。
+- Core 单独修复 [CI 失败记录](https://github.com/caikaidev/TapHound/actions/runs/52903006727) 对应的 GenerationFinalizer 竞态。通过可控 Promise 复现了回放失败后，终态读取早于进度写入完成的情况。现在成功、失败和取消路径均等待已排队的写入，进度写入异常不会覆盖回放错误。修复后单文件 45 项连续三轮通过，`npm run coverage` 通过 2351 项、跳过 4 项。合并前核对新提交的 CI。
+
 ## 当前优先级与完成条件
 
 | 顺序 | 工作 | 完成条件 |
 |---|---|---|
-| 1 | 真机复测并保存基线 | Demo 已完成两后端完整 journal 对照。真实办公环境先按相同 APK 复核两后端，再用 3.22、3.23 基线对照当前版本，报告首批场景的证据、耗时与不稳定项 |
+| 1 | 真机复测并保存基线 | Demo 已完成两后端完整 journal 对照。每次试点保存 feedback.zip 和导出回执。真实办公环境先按相同 APK 复核两后端，再用 3.22、3.23 基线对照当前版本，报告首批场景的证据、耗时与不稳定项 |
 | 2 | 按真实瓶颈优化 | 对最大可避免耗时给出步骤级证据。优先减少无效 attempt、重复冷启动、独立 dump 和 Agent 往返。相同业务断言及门禁继续通过，故意制造的失败仍被拦截 |
 | 3 | 逐步共享底层实现 | 已加入两代布局样本与 Core / Field 契约。继续补多窗口与遮挡边界，再迁移解析器、定位器和观测逻辑。保持独立安装、零额外 npm 运行依赖与可诊断性 |
 | 4 | 项目经验复用与中断恢复 | 小范围试点导航和定位器复用，确认失效回退、隐私隔离和新鲜证据。具备操作幂等性判断后再设计恢复 |

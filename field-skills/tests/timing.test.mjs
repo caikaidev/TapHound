@@ -29,3 +29,15 @@ test('gate rejection windows stop at registration and do not count overlapping r
   ]);
   assert.deepEqual(report.gateFailures,{count:3,byCode:{INVALID:2,GATE_INVALID:1},rejectedMs:18,recoveryMs:5000,unresolved:0});
 });
+
+test('declared work intersects gaps only and overlapping declarations count once',()=>{
+  const time=s=>new Date(s*1000).toISOString();
+  const work=(phase,start,end)=>[{type:'phase-started',phase,at:time(start)},{type:'phase-finished',phase,at:time(end)}];
+  const t=timingReport({createdAt:time(0),final:{finishedAt:time(30)}},[
+    {name:'001',allocatedAt:time(10),finishedAt:time(20),status:'passed'}
+  ],[...work('diagnosis',1,24),...work('review',5,26),...work('sensitive-name',0,30)]);
+  assert.deepEqual(t.declaredWork,{reportedMs:15000,phaseMs:{diagnosis:13000,review:11000},unmatched:0});
+  assert.equal(t.unattributedMs,5000);
+  assert.equal(t.uiPreflightMs,null);
+  assert.doesNotMatch(JSON.stringify(t),/sensitive/);
+});

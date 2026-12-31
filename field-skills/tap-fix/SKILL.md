@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools; Mobile MCP/Appium/ADB for UI; ADB for Crash/Logcat as available; logic-only bugs may use unit tests without a device.
 metadata:
   author: TapHound
-  version: "3.25-copy-ready"
+  version: "3.26-copy-ready"
 ---
 
 # tap-fix — reproduce, repair, preserve other behavior
@@ -13,6 +13,8 @@ metadata:
 When asked to diagnose/fix a specific Android bug or crash, **first prove the reported problem actually occurs**, then fix it, prove the exact original scenario no longer fails, and prove related usages B...N remain correct. Distinguish the reported failure from infrastructure errors or merely related UI problems. Never claim `FIXED` solely because an Agent changed code and a final script returned zero.
 
 Use the bundled `./taphound-flash/scripts/feedback.mjs` for every attempt. Resolve paths from this SKILL.md. Use a fresh feedback directory for each case. No global CLI, sibling Skill or npm install is needed.
+
+Start the journal before source analysis. Label attempts with --phase build, install, target-validation, existing-tests or regression. For substantial work outside attempts, pair phase-started and phase-finished events using the [journal timing guide](./taphound-flash/references/feedback-workflow.md#timing-and-diagnostics). Record retry-decision with the failed attempt and changed input. Leave unknown intervals unattributed.
 
 ## Workflow
 

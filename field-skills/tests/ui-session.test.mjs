@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile,readFile,copyFile,chmod} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,readFile,copyFile,chmod,truncate} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
@@ -334,6 +334,11 @@ test('Plan v2 runs an office workflow in one MCP session with fresh evidence',as
   assert.equal(result.ui.backend,'mobile-mcp');
   const dir='journal/attempts/001/evidence/';
   const report=JSON.parse(await read(dir+'field-result.json'));
+  for(const key of ['appLaunch','uiPreflight','deviceCapture','screenshot','compression','hierarchy','crashLog','input','locate'])
+    assert.ok(report.timingsMs[key]>=0,key);
+  assert.equal(report.uiPreflightStarted,true);
+  assert.ok(report.ui.connectMs>=0);
+  assert.equal(report.ui.candidates[0].selected,true);
   assert.equal(report.steps[0].observation.skipped,true);
   assert.equal(report.steps[4].observation.matched,2);
   assert.ok(report.steps[5].observation.consecutiveSamples>=2);
@@ -521,6 +526,7 @@ test('Plan v2 Logcat cannot count a skipped tap even when the next swipe emits t
   ctx.env.FAKE_LOG_ON_SWIPE='1';
   const r=await runPlan(ctx);
   assert.equal(r.status,'inconclusive',JSON.stringify(r.failure));
+  assert.ok(Number.isSafeInteger(r.timingsMs.logChecks)&&r.timingsMs.logChecks>=0);
   assert.deepEqual(r.logcat.checks.map(c=>c.status),['notRun','passed']);
   assert.equal(r.logcat.checks[1].windowStartMs,r.steps[1].dispatchedAtMs);
 });
@@ -597,6 +603,8 @@ test('Plan v2 startup distinguishes observed process death from an unavailable c
   assert.equal(attempt.exitCode,1,JSON.stringify(attempt));
   const evidence='attempts/001/evidence/field-result.json';
   const crash=JSON.parse(await ctx.read('journal/'+evidence));
+  assert.equal(crash.uiPreflightStarted,false);
+  assert.equal(JSON.parse(await ctx.read('journal/attempts/001/attempt.json')).uiPreflightStarted,false);
   assert.equal(crash.failure.stepIndex,null);
   assert.equal(crash.failure.code,'APP_CRASHED');
   assert.equal(crash.status,'failed');
@@ -795,4 +803,94 @@ test('package-specific profile cannot override another application’s reader',a
   await rawConfig(ctx,[rawView('dev.taphound.demo:id/result')]);
   const auto=await ctx.exec('auto','th-ui wait --id result');
   assert.equal(auto.ui.preference,'default');
+});
+
+test('feedback keeps only applicable benchmark observations from the time of selection',async t=>{
+  const {run,exec,read,journal,path}=await setup(t);
+  const benchmark=pkg=>run('th-ui.mjs','benchmark','--device','FAKE123','--package',pkg,'--samples','1','--id','title','--refresh');
+  await benchmark('dev.taphound.demo');
+  const a=await exec('auto','th-ui wait --id result');
+  assert.equal(a.ui.benchmark.scope,'application');
+  await rm(path('home/benchmarks/FAKE123.json'));
+  await journal('export');
+  assert.deepEqual(JSON.parse(await read('journal/metrics.json')).benchmark,a.ui.benchmark);
+  await benchmark('dev.unrelated.app');
+  const b=await exec('auto','th-ui wait --id result');
+  assert.equal(b.ui.benchmark,null);
+  assert.equal(JSON.parse(await read('journal/metrics.json')).benchmark,null);
+});
+
+test('managed preflight failures retain probes and count toward target time',async t=>{
+  const {exec,env,read,journal,path}=await setup(t);
+  env.TAPHOUND_MCP_COMMAND=path('missing');
+  const r=await exec('mobile-mcp','touch should-not-run','--phase','target-validation');
+  assert.equal(r.failure.code,'UI_PREFLIGHT_FAILED');
+  await journal('finish','--status','INCONCLUSIVE','--summary','no reader');
+  const run=JSON.parse(await read('journal/attempts/001/attempt.json'));
+  assert.equal(run.requestedBackend,'mobile-mcp');
+  assert.equal(run.backend,null);
+  assert.equal(run.probes[0].code,'ENOENT');
+  assert.equal(run.ui.candidates[0].selected,false);
+  const events=(await read('journal/timeline.jsonl')).trim().split('\n').map(JSON.parse);
+  assert.equal(events.find(e=>e.type==='verification-gap').evidence,'attempts/001/attempt.json');
+  const metrics=JSON.parse(await read('journal/metrics.json'));
+  const timing=JSON.parse(await read('journal/timing.json'));
+  assert.equal(metrics.timedAttemptCount,1);
+  assert.deepEqual(metrics.attemptPhaseMs,timing.phaseMs);
+  assert.ok(timing.phaseMs['target-validation']>0);
+  assert.equal(timing.deviceCaptureMs,null);
+  assert.equal(timing.uiReads,null);
+  assert.equal(timing.uiPreflightMs,run.timingsMs.uiPreflight);
+});
+
+test('offline backend totals separate advisory warnings, failed probes, fallbacks and passed attempts',async t=>{
+  const ctx=await planCase(t,[{action:'expect',target:{text:'Hello'}}]);
+  await ctx.run('th-ui.mjs','benchmark','--device','FAKE123','--samples','1','--package','dev.taphound.demo','--id','title');
+  const a=await ctx.launch();
+  assert.equal(a.ui.probes[0].code,'MCP_BENCHMARK_INELIGIBLE');
+  ctx.env.TAPHOUND_MCP_COMMAND=ctx.path('missing');
+  const b=await ctx.launch();
+  assert.equal(b.ui.backend,'android-cli');
+  assert.equal(b.ui.candidates[0].selected,false);
+  await ctx.journal('finish','--status','INCONCLUSIVE','--summary','private');
+  const cli=join(import.meta.dirname,'../../scripts/analyze-feedback.mjs');
+  await invoke(process.execPath,[cli,'--out',ctx.path('analysis'),ctx.path('journal/feedback.zip')]);
+  const analysis=JSON.parse(await ctx.read('analysis/analysis.json'));
+  assert.equal(analysis.groups[0].fallbacks,1);
+  assert.equal(analysis.cases[0].driver,'mixed');
+  assert.equal(analysis.cases[0].performanceEvidenceStatus,'complete');
+  const mobile=analysis.backends.find(b=>b.driver==='mobile-mcp');
+  assert.equal(mobile.probes,2);
+  assert.equal(mobile.warnings,1);
+  assert.equal(mobile.selectionRate,0.5);
+  assert.equal(mobile.attemptPassRate,1);
+  assert.doesNotMatch(await ctx.read('analysis/backend.json'),/private|Hello|FAKE123|dev.taphound.demo|missing/);
+});
+
+test('over-budget UI logs retain safe slow actions, failures and sub-timings in offline reports',async t=>{
+  const ctx=await setup(t);
+  await writeFile(ctx.path('android'),(await ctx.read('android')).replace('CLICKABLE','FOCUSABLE'));
+  const run=await ctx.exec('android-cli','th-ui tap --id title || true; th-ui back');
+  const tap=run.ui.slowSteps.find(s=>s.index===0);
+  assert.equal(tap.action,'tap');
+  assert.equal(tap.error,'NOT_CLICKABLE');
+  assert.ok(tap.parseMs>=0&&tap.locateMs>=0);
+  assert.ok(run.ui.slowSteps.find(s=>s.index===1).inputMs>=0);
+  await truncate(ctx.path('journal/attempts/001/evidence/ui-steps.jsonl'),33*1024*1024);
+  await ctx.journal('finish','--status','INCONCLUSIVE','--summary','private');
+  const cli=join(import.meta.dirname,'../../scripts/analyze-feedback.mjs');
+  await invoke(process.execPath,[cli,'--out',ctx.path('analysis'),ctx.path('journal/feedback.zip')]);
+  const [row]=JSON.parse(await ctx.read('analysis/timing.json'));
+  assert.deepEqual(row.steps.find(s=>s.index===0),{attempt:'001',source:'summary',...tap});
+  assert.match(await ctx.read('analysis/report.md'),/001\/0 · tap .*NOT_CLICKABLE/);
+});
+
+test('slow step summaries never copy unknown command or error text',async t=>{
+  const {deviceSession}=await import('../taphound-flash/scripts/device-session.mjs');
+  const ctx=await setup(t);
+  const session=deviceSession({kind:'adb'},'dev.taphound.demo',ctx.path('.'));
+  await assert.rejects(session.record('PRIVATE_COMMAND',()=>{throw Object.assign(Error('PRIVATE_MESSAGE'),{code:'PRIVATE_CODE'});}));
+  assert.equal(session.stats.slowSteps[0].action,'other');
+  assert.equal(session.stats.slowSteps[0].error,'OTHER');
+  assert.doesNotMatch(JSON.stringify(session.stats.slowSteps),/PRIVATE/);
 });

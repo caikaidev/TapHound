@@ -82,13 +82,18 @@ export async function openPlanSession(plan,opts,serial,activity){
   const pkg=plan.packageName;
   const readActivity=(ms,signal)=>activity(serial,pkg,ms,signal);
   const launch={},probed=[];
-  let reader,session;
+  let reader,session,failedSelection;
+  let uiPreflightStarted=false;
+  const timingsMs={};
   async function connect(){
+    uiPreflightStarted=true;
+    const start=performance.now();
     try { reader=await chooseReader(serial,kind,undefined,pkg); }
     catch(error){
+      failedSelection={...error.selection,backend:null,probes:error.probes??[]};
       probed.push(...(error.probes??[]));
       throw error;
-    }
+    }finally{timingsMs.uiPreflight=Math.round(performance.now()-start);}
     probed.push(...reader.probes);
     session=deviceSession(reader,pkg,opts.out);
   }
@@ -97,10 +102,17 @@ export async function openPlanSession(plan,opts,serial,activity){
   const runner={
     device:serial, crashSerial:serial, launch,
     get kind(){return reader?.kind??kind;},
-    get stats(){return session?.stats;},
+    timingsMs,
+    get uiPreflightStarted(){return uiPreflightStarted;},
+    get stats(){
+      const stats=session?.stats??failedSelection;
+      return stats&&{...stats,requestedBackend:opts.backend,capabilityPin:kind!==opts.backend};
+    },
     close:()=>reader?.close(),
     async start(){
-      await launchApp(serial,plan,launch);
+      const start=performance.now();
+      try{await launchApp(serial,plan,launch);}
+      finally{timingsMs.appLaunch=Math.round(performance.now()-start);}
       if(!reader)await connect();
     },
     screenshot:async file=>{

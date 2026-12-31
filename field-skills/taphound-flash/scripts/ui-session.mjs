@@ -59,5 +59,5 @@ export async function startSession(device,pkg,kind,profile,evidenceDir){
     await once(server,'listening');
     return {path,stats,close,finishCommands:async()=>{closing=true;await active;},
       capture:async phase=>(phase==='before'?reader.initial:await reader.read(10000)).map(compact)};
-  }catch(e){await close();throw e;}
+  }catch(e){await close();throw Object.assign(e,{selection:reader.selection,probes:reader.probes});}
 }

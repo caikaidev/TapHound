@@ -1,5 +1,11 @@
 ## Unreleased
 
+- Core waits for queued replay progress writes before recording a verification failure or cancellation. A failed progress write leaves the original replay error intact.
+
+- Field 3.26 retains allowlisted actions, errors and detailed timings in slow-step summaries. Offline review checks mandatory timing and retention records from revision 3.26 onward, distinguishes skipped preflight from missing measurements and reports invalid verdict snapshots.
+
+- Field Skills 3.26 seal timing.json with the verdict, account for failed preflights and capture per-attempt backend selection, UI cost and diagnostic retention. Finish or export open journals before switching versions. Use the repository's offline `node scripts/analyze-feedback.mjs feedback.zip` for local case review and grouped comparisons.
+
 - Field Skills 3.25 default to Mobile MCP for Plan v2 and managed auto sessions. Cached benchmarks no longer override backend order. Auto sessions warn when the applicable benchmark found Mobile MCP ineligible and recommended another backend. Android CLI and ADB remain preflight fallbacks. Explicit backend pins and managed profiles still take precedence. Finish or export open journals before upgrading.
 
 - Field auto selection rechecks target application visibility before accepting a reader. Unscoped Mobile MCP raw frames cannot prove absence or qualify for a benchmark recommendation. Use `th-ui benchmark --package APP` for package-specific measurements.
@@ -17,7 +23,7 @@
 
 - Batch simultaneous checks with `th-ui wait-all`, overlap device evidence collection and report attempt gaps with `timing.mjs`.
 
-- Field Skills `3.25-copy-ready` (feedback revision `3.25`) support isolated installations. Run `node scripts/pack-standalone.mjs` to generate independent `tap-check.zip` and `tap-fix.zip` uploads in `artifacts/standalone/` with the Flash runtime included. Default init bundles the runtime separately inside each workflow. Move prior Field directories aside before upgrading.
+- Field Skills `3.26-copy-ready` (feedback revision `3.26`) support isolated installations. Run `node scripts/pack-standalone.mjs` to generate independent `tap-check.zip` and `tap-fix.zip` uploads in `artifacts/standalone/` with the Flash runtime included. Default init bundles the runtime separately inside each workflow. Move prior Field directories aside before upgrading.
 - Add managed UI sessions, Android CLI layout reads, early custom evidence validation and standalone upload parts for large feedback archives.
 
 ## 0.2.0-dev.23 — 2026-12-25

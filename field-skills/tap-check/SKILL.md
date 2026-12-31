@@ -5,7 +5,7 @@ description: >-
 compatibility: Node.js 22+, Android project build tools, optional mobile-mcp/Appium, ADB for source-derived Logcat and APK evidence; no TapHound CLI required.
 metadata:
   author: TapHound
-  version: "3.25-copy-ready"
+  version: "3.26-copy-ready"
 ---
 
 # tap-check — acceptance AND behavior preservation
@@ -13,6 +13,8 @@ metadata:
 Use when the user asks to **verify a completed Android change**. The goal is not just to pass the changed scenario A, but to identify other scenarios B...N using the modified code and check that their previously intended behavior still works. Do not trigger for code review, brainstorming or before implementation. For reproduce-first fixes, use `tap-fix`.
 
 Use the bundled `./taphound-flash/scripts/feedback.mjs` for every attempt. Resolve paths from this SKILL.md. Use a fresh feedback directory for each case. No global CLI, sibling Skill or npm install is needed.
+
+Start the journal before source analysis. Label attempts with --phase build, install, target-validation, existing-tests or regression. For substantial work outside attempts, pair phase-started and phase-finished events using the [journal timing guide](./taphound-flash/references/feedback-workflow.md#timing-and-diagnostics). Record retry-decision with the failed attempt and changed input. Leave unknown intervals unattributed.
 
 ## Workflow
 

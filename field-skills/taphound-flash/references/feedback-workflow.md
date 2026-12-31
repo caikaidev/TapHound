@@ -250,3 +250,23 @@ Register impact normally after preview. The Gradle preview resolves class lists 
 Use gate --check-only with the same flags as the final gate. This checks reports, attempt separation and evidence without recording a gate. For custom checks add exec --scenario ID for each scenario in that execution. Capture independent observation JSON with a measurements object keyed by assertion ID. Attach both scenario results and observations at the gate. Never manufacture observations from the assertion report.
 
 metrics.json contains benchmark (device-local cache summary when available) and gateFailures. rejectedMs measures rejected gate calls. recoveryMs sums intervals from the first rejection for each gate until its next registration. These windows can overlap, include real testing or human input, and are already part of elapsed time. The benchmark section omits serials, paths, selectors and raw errors. Other feedback files can still contain sensitive data.
+
+## Timing and diagnostics
+
+Start before analysis. Use the same phase name at both ends of a substantial activity outside an attempt. Supported names are requirements, source-analysis, planning, preparation, coding, diagnosis and review. Use the existing journal events only when the activity actually occurs. Keep summaries free of customer data.
+
+```bash
+node "$JOURNAL" event --dir "$FB" --type phase-started --phase source-analysis --summary "Trace affected handlers"
+# Inspect source and tests.
+node "$JOURNAL" event --dir "$FB" --type phase-finished --phase source-analysis --summary "Identified affected consumers"
+# Only for a real retry of attempt 001
+node "$JOURNAL" event --dir "$FB" --type retry-decision --attempt 001 --summary "Recheck after correcting the test fixture"
+```
+
+Keep the business phase on run or exec. Mark an explicit retry with `--label retry`. A RED/GREEN pair may repeat a plan intentionally. The retry count, decisions and repeats after failure are separate measures.
+
+Read timing.json inside the sealed feedback.zip. Attempt durations start at allocation and include preflight failures. Declared work counts the union of marked intervals within gaps. Individual phase totals can overlap. Unattributed time includes unmeasured work, waiting and interruptions. Never assign it to model thinking. Null or absent measurements are unknown. Read, parse, locate, input, preflight and capture durations can overlap larger intervals. The journal ends at the verdict. Retain export-metrics.json separately for packaging time and archive digest. Only the host can establish total request-to-reply time.
+
+Check verdictEvidenceStatus, performanceEvidenceStatus and diagnosticEvidenceStatus in zip-manifest.json separately. A partial archive can omit logs or step details. Inspect missingSteps and missingCapture. When step logs are omitted, each managed attempt retains up to three slow steps with allowlisted actions, errors and available timings. A Plan v2 launch failure with uiPreflightStarted=false still requires capture timing. The UI probe did not run in that case. Use each attempt's ui.candidates, ui.probes and ui.benchmark for backend attribution. Device-wide benchmarks are labeled separately from application-specific samples. The MCP server version comes from initialization when available. Explicit shell driver labels are unverified.
+
+The local archive can contain source patches, UI text, identifiers and test data. Review before sharing. Keep all upload parts together. No analysis command needs a device or network access.

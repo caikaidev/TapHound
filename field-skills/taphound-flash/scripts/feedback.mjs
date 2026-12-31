@@ -4,9 +4,9 @@
  */
 import {validatePlan} from './plan-schema.mjs';
 import {checkCapabilities} from './plan-v2.mjs';
-import {timingReport,gateFailures} from './timing.mjs';
+import {timingReport,gateFailures,timingKeys} from './timing.mjs';
 import {gradlePlan,reportStamp,protectPipeline} from './gradle-tests.mjs';
-import {savePerformance,benchmarkSummary} from './local-history.mjs';
+import {savePerformance} from './local-history.mjs';
 import {startSession} from './ui-session.mjs';
 import {backends} from './ui-backends.mjs';
 import {appProcessState} from './adb-process.mjs';
@@ -23,7 +23,7 @@ import {internalEntry,checkPublication,sealJournal,withJournalWriter} from './jo
 import process from 'node:process';
 import {captureTestReports,checkScenarioFiles, regressionHint, saveImpact, gate as recordGate, validateCompletion, readGates, testTotals, codeFingerprint} from './regression-gates.mjs';
 import {discoverTests} from './test-discovery.mjs';
-import {MAX_FILE_BYTES,selectForArchive} from './feedback-pack-policy.mjs';
+import {MAX_FILE_BYTES,selectForArchive,evidenceStatus} from './feedback-pack-policy.mjs';
 import {isDeviceWrapper,priorApkBindings,validateArtifactAttempt} from './artifact-binding.mjs';
 import {saveOracleReview,readOracleReview} from './oracle-review.mjs';
 import {runtimeContext,feedbackMetrics,coverageProjection,missingLinks,oracleDiff} from './feedback-projections.mjs';
@@ -290,11 +290,16 @@ async function summary(dir,output=dir,checkpoint=false) {
   const gateState=await readGates(dir);
   const impact=await readJson(join(dir,'impact','plan.json')).catch(()=>undefined);
   const oracle=await readJson(join(dir,'oracle','current.json')).catch(()=>undefined);
-  const metrics=feedbackMetrics(manifest,runs,ev);
+  const timing=timingReport(manifest,runs,ev);
+  const metrics=feedbackMetrics(manifest,runs,ev,timing);
   const review=await readJson(join(dir,'oracle','plan.json')).catch(()=>null);
   const totals=manifest.final?.testTotals??testTotals(gateState['existing-tests']?.reports);
   metrics.testTotals=totals;
-  metrics.benchmark=await benchmarkSummary(manifest.deviceBinding?.serial)??null;
+  // A profile summary only describes the most recent reader selection.
+  const latest=runs.findLast(r=>r.ui?.candidates);
+  metrics.benchmark=latest?.ui.benchmark??null;
+  metrics.benchmarkAttempt=metrics.benchmark?latest.name:null;
+  await atomicJson(join(output,'timing.json'),timing);
   metrics.gateFailures=gateFailures(ev);
   const coverage=coverageProjection(review,oracle?.sha256,ev);
   coverage.missingLinks=missingLinks(coverage,gateState);
@@ -361,9 +366,10 @@ async function summary(dir,output=dir,checkpoint=false) {
   await atomicJson(join(output,'index.json'),{schemaVersion:1,final:manifest.final??null,attempts:runs.map(({name,type,status,classification,exitCode,backend,planSha256,commandSha256,oracleSha256,deviceEvidence,apkAgreement})=>({name,type,status,classification,exitCode,backend,planSha256,commandSha256,oracleSha256,deviceEvidence,apkAgreement})),events:ev.length,deviceBinding:manifest.deviceBinding??null,gates:gateState,impact:impact?{target:impact.target,scenarios:impact.scenarios,existingTests:impact.existingTests,risks:impact.risks}:null});
   await writeFile(join(output,'summary.md'),report.join('\n')+'\n', {mode:0o600});
   if(checkpoint){
-    const {warning}=await publishTiming(manifest,runs,ev);
+    const {warning}=await publishTiming(manifest,timing);
     return warning?{performanceWarning:warning}:{};
   }
+  return timing;
 }
 async function listFiles(dir, relativeDir='') {
   const entries=await readdir(join(dir,relativeDir),{withFileTypes:true});let files=[];
@@ -436,11 +442,12 @@ async function zipFeedback(dir,mode='review',output=dir) {
     if(current?.versionPath)requiredPaths.add(current.versionPath);
   }
   const policy=selectForArchive(candidates,{maxFile:MAX_FILE_BYTES,maxTotal:MAX_ZIP_BYTES-128*1024,requiredPaths:[...requiredPaths],mode});
+  const completeness=evidenceStatus(await loadAttempts(dir),policy,await readJson(source('timing.json')));
   const omissions=policy.omitted.map(e=>`${e.path} (${e.reason}, ${e.size} bytes)`);
   await writeFile(join(output,'zip-omissions.txt'),omissions.length
     ? `Excluded from feedback.zip; files remain on disk:\n${omissions.join('\n')}\n`
     : 'No files omitted from feedback.zip.\n',{mode:0o600});
-  const required=['manifest.json','summary.md','timeline.jsonl','index.json','metrics.json','coverage.json'];
+  const required=['manifest.json','summary.md','timeline.jsonl','index.json','metrics.json','timing.json','coverage.json'];
   const journalSha256=sha(await readFile(join(output,JSONL)));
   const criticalChanged=[];
   for(const [rel,digests] of expectedHashes){
@@ -448,7 +455,7 @@ async function zipFeedback(dir,mode='review',output=dir) {
     const actual=await fileDigest(source(rel));if(digests.size!==1||!digests.has(actual))criticalChanged.push(rel);
   }
   const criticalMissing=[...new Set([...policy.criticalOmitted,...required.filter(name=>!policy.included.some(e=>e.path===name)),...criticalChanged])];
-  await writeFile(join(output,'zip-manifest.json'),JSON.stringify({version:1,createdAt:now(),journalSha256,mode,status:criticalMissing.length?'incomplete':'complete',archiveStatus:policy.omitted.length||criticalMissing.length?'partial':'complete',verdictEvidenceStatus:criticalMissing.length?'incomplete':'complete',selection:'critical-first',included:policy.included.map(e=>e.path),omitted:policy.omitted,criticalMissing,criticalChanged,uncompressedBytes:policy.bytes},null,2)+'\n',{mode:0o600});
+  await writeFile(join(output,'zip-manifest.json'),JSON.stringify({version:1,createdAt:now(),journalSha256,mode,...completeness,status:criticalMissing.length?'incomplete':'complete',archiveStatus:policy.omitted.length||criticalMissing.length?'partial':'complete',verdictEvidenceStatus:criticalMissing.length?'incomplete':'complete',selection:'critical-first',included:policy.included.map(e=>e.path),omitted:policy.omitted,criticalMissing,criticalChanged,uncompressedBytes:policy.bytes},null,2)+'\n',{mode:0o600});
   const files=[...policy.included.map(x=>x.path),'zip-omissions.txt','zip-manifest.json'].sort();
   staged.add('zip-omissions.txt');
   staged.add('zip-manifest.json');
@@ -702,15 +709,17 @@ async function commandRun(o) {
     }
     if(message)return preflightFailure('APK_IDENTITY_REQUIRED',message,'apk-preflight');
   }
-  async function preflightFailure(code,message,basis){
+  async function preflightFailure(code,message,basis,cause){
       const failure = {code,message};
       await atomicJson(join(attempt,'attempt.json'), {
         schemaVersion:3,type,status:'inconclusive',exitCode:4,allocatedAt,timingsMs,finishedAt:now(),phase:o.flags.phase??null,
         label:o.flags.label??null,device:serial??null,deviceVerification:true,command,commandSha256,oracleSha256,
         classification:'INCONCLUSIVE',failureDomain:'verification',classificationBasis:basis,
+        ...(cause?{requestedBackend:uiRequest,backend:null,probes:cause.probes??[],
+          ui:{requestedBackend:uiRequest,backend:null,probes:cause.probes??[],...cause.selection}}:{}),
         failureCode:failure.code,failure,apkAgreement:apk.agreement,deviceEvidence:'notRequested'
       });
-      await timeline(o.dir,{type:'verification-gap',attempt:number,summary:message,evidence:`attempts/${number}/apk-identity.json`});
+      await timeline(o.dir,{type:'verification-gap',attempt:number,summary:message,evidence:`attempts/${number}/${cause?'attempt':'apk-identity'}.json`});
       await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:basis+' inconclusive; verification did not start'});
       const checkpoint=await summary(o.dir,o.dir,true);
       return {...checkpoint,status:'inconclusive',attempt:number,exitCode:4,failure,evidenceDir,zip:join(o.dir,'feedback.zip')};
@@ -722,7 +731,7 @@ async function commandRun(o) {
   if(uiRequest){
     try{
       ui=await timed('uiPreflight',()=>startSession(serial,packageName,uiRequest,o.flags['ui-profile'],evidenceDir));
-    }catch(e){return preflightFailure('UI_PREFLIGHT_FAILED',errText(e),'ui-preflight');}
+    }catch(e){return preflightFailure('UI_PREFLIGHT_FAILED',errText(e),'ui-preflight',e);}
   }
   try{
   if(ui){
@@ -873,6 +882,11 @@ async function commandRun(o) {
   const oracleChangedDuringRun=oracleFilesAfter.some(x=>oracle.oracleFiles.find(y=>y.path===x.path)?.sha256!==x.sha256);
   const deviceEvidenceStatus=captureDevice?(preEvidence?.status==='complete'&&postEvidence?.status==='complete'&&logcatResult?.status==='captured'?'complete':'partial'):(type==='device'?'runner-managed':'notRequested');
   const failure=scopeFailure??runnerResult?.failure;
+  const uiStats=ui?.stats??runnerResult?.ui;
+  for(const key of timingKeys){
+    const value=runnerResult?.timingsMs?.[key]??uiStats?.timingsMs?.[key];
+    if(timingsMs[key]===undefined&&Number.isSafeInteger(value)&&value>=0)timingsMs[key]=value;
+  }
   if(type==='device' && Array.isArray(runnerResult?.steps)){
     for(const step of runnerResult.steps){
       if(Number.isFinite(step.dispatchedAtMs)){
@@ -882,7 +896,27 @@ async function commandRun(o) {
       }
     }
   }
-  const detail={schemaVersion:3,type,status,...(testReports?{testReports}:{}),...(ui?{ui:ui.stats}:runnerResult?.ui?{ui:runnerResult.ui}:{}),allocatedAt,timingsMs,requiredCrashCheck:!!o.flags['require-crash-check'],phase:o.flags.phase??null,label:o.flags.label??null,oracleReview:oracleReview?{sha256:oracleReview.sha256,versionPath:oracleReview.versionPath}:null,deviceVerification:deviceVerification||!!undeclaredDevice,device:serial??runnerResult?.device??null,deviceIsolation:isolation,classification,failureDomain,classificationBasis,failureCode,explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,startedAt,finishedAt:now(),exitCode:code,command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,oracleSha256,oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,gitPatch,...(commandLifecycle?{commandLifecycle}:{}),...(planSha256?{planSha256}:{}),...(o.flags.backend?{requestedBackend:o.flags.backend}:{}),backend:runnerResult?.backend??ui?.stats.backend??(type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown'),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),...(failure?{failure}:{}),...(spawnError?{spawnError}:{})};
+  const effectiveBackend=uiStats?.backend===null?null:runnerResult?.backend??uiStats?.backend??
+    (type==='command'?(o.flags.backend?`${o.flags.backend} (declared)`:'external-command (unverified)'):'unknown');
+  const detail={
+    schemaVersion:3,type,status,allocatedAt,startedAt,finishedAt:now(),timingsMs,exitCode:code,
+    phase:o.flags.phase??null,label:o.flags.label??null,requiredCrashCheck:!!o.flags['require-crash-check'],
+    deviceVerification:deviceVerification||!!undeclaredDevice,device:serial??runnerResult?.device??null,
+    deviceIsolation:isolation,deviceEvidence:deviceEvidenceStatus,apkAgreement:apk.agreement,
+    classification,failureDomain,classificationBasis,failureCode,
+    command:command.map((arg,i)=>i===0?basename(arg):arg),commandSha256,gitPatch,
+    oracleReview:oracleReview?{sha256:oracleReview.sha256,versionPath:oracleReview.versionPath}:null,
+    explicitOracleCount:oracle.explicitOracleCount,oracleChangedDuringRun,oracleSha256,
+    oracleFiles:oracle.oracleFiles.map(({path,sha256,available})=>({path,sha256,available})),
+    requestedBackend:uiRequest??o.flags.backend??(type==='device'?'auto':null),backend:effectiveBackend,
+    ...(inputPlan?.version===2?{
+      forceStopped:runnerResult?.evidence?.forceStopped===true,
+      uiPreflightStarted:runnerResult?.uiPreflightStarted
+    }:{}),
+    ...(uiStats?{ui:uiStats}:{}),...(runnerResult?.probes?{probes:runnerResult.probes}:{}),
+    ...(planSha256?{planSha256}:{}),...(testReports?{testReports}:{}),
+    ...(commandLifecycle?{commandLifecycle}:{}),...(failure?{failure}:{}),...(spawnError?{spawnError}:{})
+  };
   await writeFile(join(attempt,'attempt.json'),JSON.stringify(detail,null,2)+'\n',{flag:'wx'});
   await timeline(o.dir,{type:'attempt-finished',attempt:number,summary:`${status} (exit ${code})`,...(detail.failure?{details:detail.failure.code??errText(detail.failure)}:{})});
   if(classification==='UNDETERMINED_FAILURE'||classification==='INCONCLUSIVE'||classification==='LOGCAT_EVIDENCE_UNAVAILABLE')
@@ -942,13 +976,10 @@ async function recordVerificationGate(o) {
   await refresh(o.dir);
   return {status:'recorded',...result,zip:join(o.dir,'feedback.zip')};
 }
-async function publishTiming(manifest,runs,history){
-  try{
-    const report=timingReport(manifest,runs,history);
-    const {attempts,...summary}=report;
-    try{return {...summary,path:await savePerformance(manifest.runId,report)};}
-    catch(error){return {...summary,warning:'Performance report unavailable: '+(error.code??'write error')};}
-  }catch{return {warning:'Invalid performance timestamps'};}
+async function publishTiming(manifest,report){
+  const {attempts,...summary}=report;
+  try{return {...summary,path:await savePerformance(manifest.runId,report)};}
+  catch(error){return {...summary,warning:'Performance report unavailable: '+(error.code??'write error')};}
 }
 async function finish(o) {
   const m=await loaded(o.dir);
@@ -994,13 +1025,14 @@ async function finish(o) {
     impactSha256:impact?.sha256??null,oracleSha256:oracle?.sha256??null,
     gates:Object.fromEntries(Object.entries(gatesAtFinish).map(([key,g])=>[key,g?{status:g.status,impactSha256:g.impactSha256,oracleSha256:g.oracleSha256??null,codeFingerprint:g.codeFingerprint}:null]))
   }};
+  let finalTiming;
   const exported=await sealJournal(o.dir,async stage=>{
     await atomicJson(join(stage,'manifest.json'),m);
     await timeline(stage,{type:'finish',summary:status+': '+finalSummary});
-    await summary(o.dir,stage);
+    finalTiming=await summary(o.dir,stage);
     return zipFeedback(o.dir,o.flags.mode??'review',stage);
   });
-  const performance=await publishTiming(m,attempts,existingEvents);
+  const performance=await publishTiming(m,finalTiming);
   return {status,performance,testTotals:totals,attempts:attempts.length,zip:join(o.dir,'feedback.zip'),zipCurrent:true,exportMetrics:exported};
 }
 async function main(){

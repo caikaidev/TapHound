@@ -23,6 +23,22 @@ async function checkAnalysis(dir,home){
   assert.equal(r.status,0,r.stderr);
   const group=JSON.parse(r.stdout).groups[0];
   assert.equal(group.successful,1);
+  const share=await read(dir,'analysis/share.md');
+  assert.match(share,/预期 1 项，缺少证据关联 0 项/);
+  assert.doesNotMatch(share,/form submit|dev.example.app|new-behavior|Done|frozen scenario/i);
+  assert.match(share,/direct 1，composite 0，proxy 0，未评估或未知 0/);
+  const other=join(dir,'other');
+  assert.equal(invoke(dir,['start','--dir',other,'--skill','tap-check','--task','Other case']).exit,0);
+  assert.equal(invoke(dir,['finish','--dir',other,'--status','INCONCLUSIVE','--summary','Skipped']).exit,0);
+  const multi=spawnSync(process.execPath,[cli,'--share',join(home,'feedback.zip'),join(other,'feedback.zip')],{cwd:dir,encoding:'utf8'});
+  assert.equal(multi.status,0,multi.stderr);
+  if(group.statusCounts.FIXED){
+    assert.match(share,/复现 #001，复验 #002/);
+    assert.match(multi.stdout,/案例 1 #001（已确认复现 RED） product/);
+  }else{
+    assert.match(multi.stdout,/案例 1 #001 product/);
+    assert.doesNotMatch(multi.stdout,/已确认复现/);
+  }
   assert.equal(group.successfulJournalMedianMs,JSON.parse(await read(home,'timing.json')).totalMs);
   assert.equal(JSON.parse(await read(dir,'analysis/coverage.json'))[0].coverage.missing,0);
   assert.equal(JSON.parse(await read(dir,'analysis/failures.json'))[0].failures[0].domain,'product');
@@ -504,6 +520,13 @@ test('interrupted exec keeps live output and allows notes only for allocated att
   assert.equal(invoke(dir,[...note,'001']).exit,0);
   assert.notEqual(invoke(dir,[...note,'002']).exit,0);
   await assert.rejects(read(home,'attempts/001/attempt.json'),{code:'ENOENT'});
+  assert.equal(invoke(dir,['finish','--dir',home,'--status','INCONCLUSIVE','--summary','Interrupted']).exit,0);
+  const cli=join(root,'../../scripts/analyze-feedback.mjs');
+  const focus=spawnSync(process.execPath,[cli,'--share','--attempt','001',join(home,'feedback.zip')],{cwd:dir,encoding:'utf8'});
+  assert.equal(focus.status,0,focus.stderr);
+  assert.match(focus.stdout,/尝试 #001 · interrupted/);
+  assert.match(focus.stdout,/本次尝试缺少完整计时/);
+  assert.doesNotMatch(focus.stdout,/step one|host timeout/);
 }));
 
 test('setup targets only the bound device and explicitly requested processes',()=>context(async dir=>{
